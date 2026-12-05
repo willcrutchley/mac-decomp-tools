@@ -1,0 +1,8 @@
+# Flags the original build used (from the public turbulenz_build repo, platform_macosx.mk)
+# Language: everything is compiled as Objective-C++ at C++14
+-x objective-c++ -std=c++14
+-target x86_64-apple-macosx10.9 -mmacosx-version-min=10.9   # SDK was 10.14
+-O3 -DNDEBUG -DMACOSX=1
+-fpascal-strings -fasm-blocks -fstrict-aliasing -fno-threadsafe-statics
+-msse3 -mssse3
+-fvisibility-inlines-hidden -fvisibility=hidden
