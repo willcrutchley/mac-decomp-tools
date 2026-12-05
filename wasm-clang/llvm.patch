@@ -144,9 +144,18 @@ index bd38dd88..4482ed1f 100644
  // better than VEH. Vectored exception handling catches all exceptions happening
  // on the thread with installed exception handlers, so it can interfere with
 diff --git a/lib/Support/LockFileManager.cpp b/lib/Support/LockFileManager.cpp
-index ec951f33..ce56f555 100644
+index ec951f33..35071012 100644
 --- a/lib/Support/LockFileManager.cpp
 +++ b/lib/Support/LockFileManager.cpp
+@@ -91,7 +91,7 @@ static std::error_code getHostID(SmallVectorImpl<char> &HostID) {
+   StringRef UUIDRef(UUIDStr);
+   HostID.append(UUIDRef.begin(), UUIDRef.end());
+ 
+-#elif LLVM_ON_UNIX
++#elif LLVM_ON_UNIX && !defined(__wasi__)
+   char HostName[256];
+   HostName[255] = 0;
+   HostName[0] = 0;
 @@ -108,7 +108,7 @@ static std::error_code getHostID(SmallVectorImpl<char> &HostID) {
  }
  
