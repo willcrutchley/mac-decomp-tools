@@ -354,7 +354,7 @@ export function detectTheme() {
     if (a === 0) continue;
     return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.45 ? 'dark' : 'light';
   }
-  return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  try { return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; } catch { return 'light'; }
 }
 
 export const chatPath = () => location.pathname.replace(/\/+$/, '') || '/';
