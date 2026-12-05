@@ -1,0 +1,73 @@
+// Myers diff over instruction lines, plus a compact report suited to sending back to a model.
+
+/** Returns an edit script: [{op: '=', a, b} | {op: '-', a} | {op: '+', b}] (indexes into A and B). */
+export function myers(A, B) {
+  const N = A.length, M = B.length, MAX = N + M;
+  const V = new Int32Array(2 * MAX + 2);
+  const trace = [];
+  const off = MAX + 1;
+  outer: for (let D = 0; D <= MAX; D++) {
+    trace.push(V.slice(off - D - 1, off + D + 2)); // only diagonals -D-1..D+1 can be read back
+    for (let k = -D; k <= D; k += 2) {
+      let x = (k === -D || (k !== D && V[off + k - 1] < V[off + k + 1])) ? V[off + k + 1] : V[off + k - 1] + 1;
+      let y = x - k;
+      while (x < N && y < M && A[x] === B[y]) { x++; y++; }
+      V[off + k] = x;
+      if (x >= N && y >= M) break outer;
+    }
+  }
+  // Backtrack.
+  const ops = [];
+  let x = N, y = M;
+  for (let D = trace.length - 1; D >= 0; D--) {
+    const t = trace[D], g = (kk) => t[kk + D + 1];
+    const k = x - y;
+    const prevK = (k === -D || (k !== D && g(k - 1) < g(k + 1))) ? k + 1 : k - 1;
+    const prevX = g(prevK), prevY = prevX - prevK;
+    while (x > prevX && y > prevY) { ops.push({ op: '=', a: --x, b: --y }); }
+    if (D > 0) {
+      if (x === prevX) ops.push({ op: '+', b: --y });
+      else ops.push({ op: '-', a: --x });
+    }
+  }
+  return ops.reverse();
+}
+
+/** Score like difflib's ratio: 2*matches / (len A + len B). */
+export function score(A, B) {
+  if (!A.length && !B.length) return 1;
+  const ops = myers(A, B);
+  const eq = ops.filter((o) => o.op === '=').length;
+  return { ratio: (2 * eq) / (A.length + B.length), equal: eq, ops };
+}
+
+/**
+ * Human/model-readable diff. target/mine are instruction arrays ({text, norm}).
+ * Only differing hunks with `context` lines around them are shown.
+ */
+export function report(target, mine, { context = 2, maxLines = 160 } = {}) {
+  const A = target.map((i) => i.norm), B = mine.map((i) => i.norm);
+  const { ratio, equal, ops } = score(A, B);
+  const exact = A.length === B.length && equal === A.length;
+  const lines = [];
+  const show = new Set();
+  ops.forEach((o, idx) => {
+    if (o.op !== '=') for (let j = Math.max(0, idx - context); j <= Math.min(ops.length - 1, idx + context); j++) show.add(j);
+  });
+  let last = -1, shown = 0;
+  for (let idx = 0; idx < ops.length; idx++) {
+    if (!show.has(idx)) continue;
+    if (shown >= maxLines) { lines.push(`  … ${ops.length - idx} more lines not shown`); break; }
+    if (idx !== last + 1) lines.push('  ⋯');
+    const o = ops[idx];
+    if (o.op === '=') lines.push(`  ${target[o.a].text}`);
+    else if (o.op === '-') lines.push(`- ${target[o.a].text}`);
+    else lines.push(`+ ${mine[o.b].text}`);
+    last = idx;
+    shown++;
+  }
+  return {
+    exact, ratio, equal, targetCount: A.length, mineCount: B.length,
+    text: lines.join('\n'),
+  };
+}

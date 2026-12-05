@@ -1,0 +1,115 @@
+// Engine facade: holds the target binary, the compiler, and the headers; compiles and compares.
+import { Target } from './target.js';
+import { ObjectFile } from './object.js';
+import { initX86 } from './x86.js';
+import { runWasi, buildTree, overlay, readFile } from './wasi.js';
+import { report } from './diff.js';
+
+/**
+ * The original game's build: Apple clang 10.0.0 (Xcode 10.0/10.1), -O3, Objective-C++ / C++14,
+ * flags from turbulenz_build platform_macosx.mk. This is the exact -cc1 line the clang driver
+ * produces for those flags.
+ */
+export function cc1Args({ input = '/work/unit.cpp', output = '/work/unit.o', lang = 'objective-c++', extra = [] } = {}) {
+  return [
+    'clang', '-cc1', '-triple', 'x86_64-apple-macosx10.9.0',
+    '-Wdeprecated-objc-isa-usage', '-Werror=deprecated-objc-isa-usage',
+    '-emit-obj', '-disable-free', '-disable-llvm-verifier', '-discard-value-names',
+    '-main-file-name', input.split('/').pop(),
+    '-mrelocation-model', 'pic', '-pic-level', '2', '-mthread-model', 'posix',
+    '-mdisable-fp-elim', '-masm-verbose', '-munwind-tables', '-faligned-alloc-unavailable',
+    '-target-cpu', 'core2', '-target-feature', '+sse3', '-target-feature', '+ssse3',
+    '-dwarf-column-info', '-debugger-tuning=lldb',
+    '-nostdsysteminc', '-nobuiltininc', '-resource-dir', '/sys/clang',
+    '-isystem', '/sys/libcxx/include/c++/v1',
+    '-isystem', '/sys/clang/include',
+    '-isystem', '/sys/sdk/usr/include',
+    '-isystem', '/sys/sdk',
+    '-I', '/proj/include',
+    '-D', 'MACOSX=1', '-D', 'NDEBUG',
+    '-stdlib=libc++', '-O3', '-std=c++14', '-fdeprecated-macro',
+    '-fdebug-compilation-dir', '/work', '-ferror-limit', '19', '-fmessage-length', '0',
+    '-fvisibility', 'hidden', '-fvisibility-inlines-hidden', '-stack-protector', '1',
+    '-fblocks', '-fencode-extended-block-signature', '-fno-threadsafe-statics',
+    '-fobjc-runtime=macosx-10.9.0', '-fobjc-exceptions', '-fcxx-exceptions', '-fexceptions',
+    '-fpascal-strings', '-fmax-type-align=16', '-fdiagnostics-show-option', '-fasm-blocks',
+    '-vectorize-loops', '-vectorize-slp',
+    ...extra,
+    '-o', output, '-x', lang, input,
+  ];
+}
+
+export class Engine {
+  /**
+   * assets: {iced: Uint8Array, clang: WebAssembly.Module, cxxfilt: WebAssembly.Module, sysFiles: {path: Uint8Array}}
+   */
+  async init(assets) {
+    await initX86(assets.iced);
+    this.clang = assets.clang || null;
+    this.cxxfilt = assets.cxxfilt || null;
+    this.sysTree = assets.sysFiles ? buildTree(assets.sysFiles) : new Map();
+    return this;
+  }
+
+  setClang(mod) { this.clang = mod; }
+  setSysFiles(files) { this.sysTree = buildTree(files); }
+
+  async loadTarget(u8, { demangled = null } = {}) {
+    this.target = new Target(u8);
+    if (demangled && demangled.length === this.target.functions.length) this.target.setDemangled(demangled);
+    else if (this.cxxfilt) this.target.setDemangled(await this.demangle(this.target.functions.map((f) => f.name)));
+    return this.target;
+  }
+
+  /** Demangle a batch of Mach-O names (leading underscore) with llvm-cxxfilt. */
+  async demangle(names) {
+    if (!this.cxxfilt) return names;
+    const r = await runWasi(this.cxxfilt, ['llvm-cxxfilt', '-_'], { stdin: names.join('\n') + '\n' });
+    const out = r.stdout.split('\n');
+    return names.map((n, i) => out[i] ?? n);
+  }
+
+  /**
+   * Compile one translation unit. headers: {"name.h": text} placed in /proj/include.
+   * Returns {ok, obj (ObjectFile), errors (stderr), ms}.
+   */
+  async compile(source, { headers = {}, lang = 'objective-c++', extra = [] } = {}) {
+    if (!this.clang) throw new Error('The compiler is not loaded yet (Setup → Download engine).');
+    const files = { '/work/unit.cpp': source };
+    for (const [n, t] of Object.entries(headers)) files['/proj/include/' + n.replace(/^\/+/, '')] = t;
+    const root = overlay(this.sysTree, files);
+    const r = await runWasi(this.clang, cc1Args({ lang, extra }), { root });
+    const obj = readFile(r.root, '/work/unit.o');
+    const errors = (r.stderr || '').replace(/\/work\/unit\.cpp/g, 'unit.cpp').replace(/\/proj\/include\//g, '').trim();
+    if (r.code !== 0 || !obj) return { ok: false, errors: errors || `compiler exited with ${r.code}`, ms: r.ms };
+    return { ok: true, obj: new ObjectFile(obj), objBytes: obj, errors, ms: r.ms };
+  }
+
+  /**
+   * Compile `source` and compare one or more functions against the target.
+   * fnRefs: names (mangled or demangled) or addresses. If empty, every function in the object that
+   * exists in the target is compared.
+   */
+  async check(source, fnRefs = [], opts = {}) {
+    const t = this.target;
+    if (!t) throw new Error('No binary loaded (Setup → Load binary).');
+    const c = await this.compile(source, opts);
+    if (!c.ok) return { ok: false, errors: c.errors, ms: c.ms, results: [] };
+    const obj = c.obj;
+    const wanted = fnRefs.length ? fnRefs.map((r) => t.resolveFunction(r)) : obj.functions.map((f) => t.fnByName.get(f.name)).filter(Boolean);
+    const results = [];
+    for (const tf of wanted) {
+      const names = [tf.name, ...(tf.aliases || [])];
+      const mf = names.map((n) => obj.functionByName(n)).find(Boolean);
+      if (!mf) {
+        results.push({ fn: tf, missing: true, have: obj.functions.map((f) => f.name) });
+        continue;
+      }
+      const rep = report(t.disasm(tf), obj.disasm(mf, t), opts.report);
+      results.push({ fn: tf, ...rep });
+    }
+    return { ok: true, errors: c.errors, ms: c.ms, results, objFunctions: obj.functions.map((f) => f.name) };
+  }
+}
+
+export { Target, ObjectFile, report };
