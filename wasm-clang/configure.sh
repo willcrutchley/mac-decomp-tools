@@ -8,6 +8,7 @@ F="-isystem $HERE/compat -include $HERE/compat/wasi_compat.h -D_WASI_EMULATED_MM
 mkdir -p "$OUT"; cd "$OUT"
 cmake -G Ninja "$SRC" \
  -DUNIX=1 \
+ ${CCACHE:+-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache} \
  -DCMAKE_TOOLCHAIN_FILE="$SDK/share/cmake/wasi-sdk.cmake" -DWASI_SDK_PREFIX="$SDK" \
  -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_C_FLAGS="$F" -DCMAKE_CXX_FLAGS="$F" \
  -DCMAKE_EXE_LINKER_FLAGS="-lwasi-emulated-mman -lwasi-emulated-signal -lwasi-emulated-process-clocks -lwasi-emulated-getpid -Wl,--max-memory=4294967296 -Wl,-z,stack-size=8388608" \

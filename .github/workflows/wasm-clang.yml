@@ -31,13 +31,20 @@ jobs:
 
       - name: Fetch sources and WASI SDK
         run: |
-          sudo apt-get install -y -qq ninja-build >/dev/null
+          sudo apt-get install -y -qq ninja-build ccache >/dev/null
           git clone -q --depth 1 --branch $TAG https://github.com/apple/swift-llvm.git llvm
           git clone -q --depth 1 --branch $TAG https://github.com/apple/swift-clang.git llvm/tools/clang
           (cd llvm && git apply ../wasm-clang/llvm.patch)
           if [ -s wasm-clang/clang.patch ]; then (cd llvm/tools/clang && git apply ../../../wasm-clang/clang.patch); fi
           curl -sL https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$WASI_SDK/wasi-sdk-$WASI_SDK.0-x86_64-linux.tar.gz | tar xz
           mv wasi-sdk-$WASI_SDK.0-x86_64-linux wasi-sdk
+
+      - name: Restore compiler cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-wasm-${{ env.TAG }}-${{ github.sha }}
+          restore-keys: ccache-wasm-${{ env.TAG }}-
 
       - name: Build native table generators
         run: |
@@ -50,13 +57,25 @@ jobs:
           ninja llvm-tblgen clang-tblgen
 
       - name: Configure wasm build
-        run: wasm-clang/configure.sh "$PWD/llvm" "$PWD/wasi-sdk" "$PWD/native/bin" "$PWD/wbuild"
+        env:
+          CCACHE: "1"
+        run: |
+          ccache --max-size=4G
+          wasm-clang/configure.sh "$PWD/llvm" "$PWD/wasi-sdk" "$PWD/native/bin" "$PWD/wbuild"
 
       - name: Build clang.wasm
         run: |
           cd wbuild
           ninja -k 0 clang 2>&1 | tee build.log | grep -E '^FAILED|error:|undefined symbol' | head -300 || true
+          ccache --show-stats | head -12
           test -f bin/clang-6.0 || test -f bin/clang
+
+      - name: Save compiler cache even on failure
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-wasm-${{ env.TAG }}-${{ github.sha }}-${{ github.run_attempt }}
 
       - name: Upload build log
         if: always()
