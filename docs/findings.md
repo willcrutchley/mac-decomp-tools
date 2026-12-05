@@ -11,7 +11,19 @@ Test: compile the ImGui fork the game bundles with public clang releases, using 
 | 11.0.0 | 145/499 | 80.8% |
 | 12.0.0 | 123/498 | 75.9% |
 
-Older is better, so the real compiler is probably Apple clang 10 (Xcode 10.x), built from Apple's LLVM branch. Public 7.1 is the closest public release. Not yet tested: clang 10, and Apple's own build.
+Apple's own builds (from `.github/workflows/apple-clang-native.yml`):
+
+| Apple clang | source tag | exact | avg similarity |
+|---|---|---|---|
+| **10.0.0 (Xcode 10.0/10.1)** | swift-4.2.1-RELEASE | **473/499** | **99.4%** |
+| 10.0.1 (Xcode 10.2/10.3) | swift-5.0.1-RELEASE | 244/499 | 90.7% |
+
+**The compiler is Apple clang 10.0.0, from Apple's swift-4.2 branch.**
+
+The 26 remaining differences are not the compiler:
+- 13 are `lea reg,[rip+x]` in the dylib vs `mov reg,[rip+x]` (GOT load) in the `.o`. The linker rewrites these when it links the dylib, so they match after linking.
+- 9 call `ImGui::MemFree` where our build inlines it (ImVector destructors, ImDrawList, ImGuiState). The shipped ImGui was built with a slightly different allocator setup or translation-unit split.
+- 4 load a float constant differently (SliderBehavior, DragBehavior, RoundScalar, CalcWordWrapPositionA) or similar, which points to a small source difference from the published branch.
 
 ## Bundled libraries
 - ImGui 1.48 WIP: turbulenz/imgui, branch `boundless_imgui` (same commit in monumentalco/imgui)

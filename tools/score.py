@@ -17,7 +17,7 @@ def disasm(path, start=None, stop=None):
 def norm(line):
     line = line.split('#')[0].strip()
     line = re.sub(r'<[^>]*>', '', line)
-    line = re.sub(r'\b(call|jmp|j[a-z]{1,3})\s+0x[0-9a-f]+', r'\1 T', line)
+    line = re.sub(r'\b(call|jmp|j[a-z]{1,3}|loop[a-z]{0,2})\s+0x[0-9a-f]+', r'\1 T', line)
     line = re.sub(r'\[rip [+-] 0x[0-9a-f]+\]', '[rip+R]', line)
     line = re.sub(r'\[rip\]', '[rip+R]', line)
     return re.sub(r'\s+', ' ', line).strip()
