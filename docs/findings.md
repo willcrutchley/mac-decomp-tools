@@ -32,3 +32,10 @@ The 26 remaining differences are not the compiler:
 - libwebsockets: turbulenz/libwebsockets, tags v2.1-tblz-1 / -2, unconfirmed
 - libcurl 7.62.0, libpng 1.6.18, LZ4, libjpeg, zlib: public upstream releases
 - Wwise (AK::): closed source, cannot be matched
+
+## WebAssembly build (verified)
+`.github/workflows/wasm-clang.yml` builds Apple clang 10.0.0 for wasm32-wasi (50 MB `clang.wasm`).
+Run under Node's WASI (`wasm-clang/run-under-node.mjs`) on ImGui with the exact `-cc1` command the native compiler uses:
+- `imgui.cpp.o` and `imgui_draw.cpp.o` are **byte-identical** to the native Apple clang's output (so the score is the same 473/499).
+- ~6 s for imgui.cpp, ~4 s for imgui_draw.cpp.
+Notes: WASI has no processes, so run `-cc1` directly (the driver can't spawn it). Not yet tested in Safari.
