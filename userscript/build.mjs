@@ -7,6 +7,7 @@ const banner = `// ==UserScript==
 // @namespace    mac-decomp-arena
 // @version      ${pkgVersion}
 // @description  Matching decompilation of a macOS x86-64 binary, driven by Arena's model: local disassembly, Apple clang 10 in WebAssembly, and function diffs.
+// @license      AGPL-3.0-or-later
 // @match        https://arena.ai/*
 // @match        https://www.arena.ai/*
 // @match        https://lmarena.ai/*

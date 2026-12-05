@@ -2,7 +2,7 @@
   "name": "mac-decomp-userscript",
   "private": true,
   "type": "module",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "scripts": { "build": "node build.mjs" },
   "devDependencies": { "esbuild": "^0.25.0" }
 }

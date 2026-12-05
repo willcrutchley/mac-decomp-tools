@@ -1,10 +1,33 @@
 # mac-decomp-tools
 
-Tools for a matching decompilation of a macOS x86-64 game dylib, driven from an AI chat in the browser.
+A matching-decompilation toolkit for a macOS x86-64 game dylib that runs **on an iPhone**, driven by an AI chat on [Arena](https://arena.ai). Arena's model calls local tools (disassemble, search, cross-reference, compile with the original compiler, diff) through a userscript, and the results go back to it automatically.
 
-Nothing from the game itself is stored here: no binaries, no disassembly, no symbol lists.
+Nothing from the game is stored in this repository: no binaries, disassembly or symbol lists.
 
-## Layout
-- `tools/score.py` compiles-and-compares: scores each function in compiled `.o` files against the same function in the original dylib (address-normalised instruction diff).
-- `tools/compile-flags.txt` the original build's compiler flags.
-- `docs/findings.md` what we know about the toolchain and bundled libraries.
+## What runs where
+- **Userscript** (`userscript/`, built to `mac-decomp.user.js`): runs in Safari on arena.ai through the Userscripts app. It finds ```` ```dc ```` tool blocks in the model's replies, runs them, and sends the results back. It also adds a **DC** panel with Setup, Functions and Headers tabs.
+- **Engine** (`engine/`): Mach-O parsing, symbolised x86-64 disassembly (iced-x86), Apple clang 10.0.0 compiled to WebAssembly and run under an in-memory WASI, and a function-level diff. The same code runs in Node for tests.
+- **Engine files** (built by `.github/workflows/wasm-clang.yml`, artifact `engine-files`): `clang.wasm.gz`, `cxxfilt.wasm.gz`, `iced.wasm.gz`, `sysroot.tar.gz` (clang builtin headers, libc++ 6.0.1 headers, open-source macOS SDK headers) and `manifest.json`.
+
+## Using it
+1. Install `mac-decomp.user.js` in the Userscripts app, and enable it for arena.ai.
+2. On arena.ai, tap **DC → Setup → Load engine files**, then pick all five engine files at once. If GitHub Pages is enabled for this repo, **Download** fetches them instead.
+3. **Load binary**: pick the game's dylib.
+4. **Test compiler**, then **Start in this chat**. That sends the model a brief covering its role, the compiler, the tools and the workflow.
+5. The model replies with ```` ```dc ```` blocks. They run automatically, and the results come back as a folded message tagged `⟦DC · results⟧`. The loop pauses after 30 automatic rounds; you can change that in Setup.
+
+## Tools the model can call
+`info`, `find <regex>`, `disasm <fn>`, `xrefs <fn>`, `strings <regex>`, `check [fn…]` + `=== source`, `header <name.h>` (+ `=== content`), `headers`, `source <fn>`, `note <fn>` + `=== text`, `status`.
+
+## The compiler
+Apple clang 10.0.0 (Xcode 10.0/10.1, Apple's `swift-4.2.1-RELEASE` sources). It was identified by compiling the game's bundled ImGui fork with candidate compilers and comparing the output (see `docs/findings.md`). The WebAssembly build's output is byte-identical to the native build's. Through the engine, 475 of 498 ImGui functions are identical to the shipped dylib.
+
+## Development
+```
+cd engine && npm ci
+node test/imgui.mjs <dylib> <clang.wasm> <cxxfilt.wasm> <clang-include-dir> <libcxx-include-dir> <sdk-dir> <imgui-dir>
+cd ../userscript && npm ci && npm run build      # -> dist/mac-decomp.user.js
+node test/tools.mjs <dylib> <clang.wasm> <cxxfilt.wasm> <sysroot-dir>
+```
+
+Licences: iced-x86 (MIT), browser_wasi_shim (MIT/Apache-2.0), LLVM/clang/libc++ (Apache-2.0 with LLVM exception), macOS headers (APSL 2.0). The userscript adapts LearnHarness for Arena's Arena integration and is therefore AGPL-3.0-or-later; the engine is MIT.
