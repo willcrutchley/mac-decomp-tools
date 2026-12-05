@@ -1,0 +1,34 @@
+diff --git a/tools/driver/cc1_main.cpp b/tools/driver/cc1_main.cpp
+index 1a16746..855dbc3 100644
+--- a/tools/driver/cc1_main.cpp
++++ b/tools/driver/cc1_main.cpp
+@@ -39,8 +39,10 @@
+ #include <cstdio>
+ 
+ #ifdef CLANG_HAVE_RLIMITS
++#ifndef __wasi__
+ #include <sys/resource.h>
+ #endif
++#endif
+ 
+ using namespace clang;
+ using namespace llvm::opt;
+@@ -139,6 +141,10 @@ static void ensureStackAddressSpace() {}
+ 
+ /// Attempt to ensure that we have at least 8MiB of usable stack space.
+ static void ensureSufficientStack() {
++#ifdef __wasi__
++  // WASI has no rlimits; the stack size is fixed at link time.
++  return;
++#else
+   struct rlimit rlim;
+   if (getrlimit(RLIMIT_STACK, &rlim) != 0)
+     return;
+@@ -162,6 +168,7 @@ static void ensureSufficientStack() {
+   // We should now have a stack of size at least kSufficientStack. Ensure
+   // that we can actually use that much, if necessary.
+   ensureStackAddressSpace();
++#endif
+ }
+ #else
+ static void ensureSufficientStack() {}
