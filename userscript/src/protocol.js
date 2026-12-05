@@ -1,0 +1,130 @@
+// The model drives local tools with fenced ```dc blocks; results come back as a tagged message.
+
+export const TOOLS = {
+  info: { args: '', about: 'binary facts, compiler, project progress' },
+  find: { args: '<regex|name|0xaddr>', about: 'search functions (demangled names); shows address, size and status' },
+  disasm: { args: '<function>', about: 'symbolised disassembly of one function (calls, strings and constants named)' },
+  xrefs: { args: '<function>', about: 'callers and callees (first use indexes the binary; takes a while once)' },
+  strings: { args: '<regex>', about: 'C strings in the binary and the functions that use them' },
+  check: { args: '[function …]', about: 'compile `=== source` with the original compiler and diff each function against the binary; no names = every function in the source that exists in the binary', sections: ['source'] },
+  header: { args: '<name.h>', about: 'show a project header, or create/replace it with `=== content` (shared by every check)', sections: ['content'] },
+  headers: { args: '', about: 'list project headers' },
+  source: { args: '<function>', about: 'the best source saved so far for a function' },
+  note: { args: '<function>', about: 'attach `=== text` to a function (what it is, struct layouts, open questions)', sections: ['text'] },
+  status: { args: '', about: 'progress: matched / attempted / total' },
+};
+
+const ALIASES = { search: 'find', dis: 'disasm', disassemble: 'disasm', asm: 'disasm', compile: 'check', diff: 'check', callers: 'xrefs', refs: 'xrefs', str: 'strings', progress: 'status', h: 'header' };
+
+export function isDcBlock(text, lang) {
+  if (lang === 'dc') return true;
+  return /^\s*%dc\b/.test(text || '');
+}
+
+/** Parse one ```dc block into commands: [{tool, args, sections: {name: text}, raw}] */
+export function parseBlock(text) {
+  const lines = String(text || '').replace(/\r/g, '').replace(/^\s*%dc[^\n]*\n?/, '').split('\n');
+  const cmds = [];
+  const errors = [];
+  let cur = null, sect = null, buf = [];
+  const flush = () => { if (cur && sect) cur.sections[sect] = buf.join('\n').replace(/\s+$/, ''); sect = null; buf = []; };
+  for (const line of lines) {
+    const m = /^===\s*([\w-]+)\s*$/.exec(line);
+    if (m) {
+      flush();
+      if (!cur) { errors.push(`Section "=== ${m[1]}" has no command before it.`); continue; }
+      sect = m[1].toLowerCase();
+      continue;
+    }
+    if (sect) { buf.push(line); continue; }
+    const t = line.trim();
+    if (!t || t.startsWith('#') || t.startsWith('//')) continue;
+    const mm = /^([A-Za-z_]+)\s*(.*)$/.exec(t);
+    if (!mm) { errors.push(`Can't read "${t.slice(0, 60)}".`); continue; }
+    let tool = mm[1].toLowerCase();
+    tool = ALIASES[tool] || tool;
+    if (!TOOLS[tool]) { errors.push(`Unknown tool "${mm[1]}". Tools: ${Object.keys(TOOLS).join(', ')}.`); continue; }
+    cur = { tool, args: mm[2].trim(), sections: {} };
+    cmds.push(cur);
+  }
+  flush();
+  return { cmds, errors };
+}
+
+export const marker = (projectId, kind) => `⟦DC · ${kind} · s:${projectId}⟧`;
+
+/** The opening message: role, compiler facts, tools, and how to work. */
+export function brief({ projectId, info, progress, headers = [], focus = '' }) {
+  const toolList = Object.entries(TOOLS).map(([n, t]) => `- \`${n}${t.args ? ' ' + t.args : ''}\` — ${t.about}`).join('\n');
+  return `${marker(projectId, 'start')}
+# Matching decompilation — you drive the tools
+
+You are reverse engineering a macOS game library into C++ source that compiles to **byte-identical machine code** (a "matching decompilation", like the Super Mario 64 or Zelda decomp projects). Tools run on my device against the original binary; you call them and I send the results back automatically.
+
+## The binary
+- ${info.id || 'dylib'} — x86-64 Mach-O, ${info.functions.toLocaleString('en')} functions, ${(info.textSize / 1048576).toFixed(1)} MB of code, min macOS ${info.minos}, SDK ${info.sdk}.
+- Symbols are present (C++ names demangle to full signatures). Game code is the Turbulenz engine (\`turbulenz::\`, mostly \`turbulenz::boundless::\`). Bundled libraries (ImGui 1.48 fork, OpenSSL 1.1.1b, jsoncpp, libwebsockets, curl 7.62, libpng 1.6.18) come from public source; Wwise (\`AK::\`) is closed — skip it.
+- Compiler, confirmed by matching: **Apple clang 10.0.0 (Xcode 10.0/10.1)**, \`-x objective-c++ -std=c++14 -O3 -DNDEBUG -msse3 -mssse3 -fno-threadsafe-statics -fvisibility=hidden -fvisibility-inlines-hidden -mmacosx-version-min=10.9\`, libc++ (Xcode 10). \`check\` compiles with exactly this.
+
+## Calling tools
+Put one or more fenced blocks with the language \`dc\` at the END of your reply. One command per line; a command that takes text is followed by \`=== section\` lines:
+
+${'```'}dc
+find GetBackerTierRank
+disasm turbulenz::boundless::GetBackerTierRank(turbulenz::boundless::BackerTier)
+${'```'}
+
+${'```'}dc
+check turbulenz::boundless::GetBackerTierRank(turbulenz::boundless::BackerTier)
+=== source
+#include "boundless_types.h"
+namespace turbulenz { namespace boundless {
+int GetBackerTierRank(BackerTier tier) { /* … */ }
+} }
+${'```'}
+
+Tools:
+${toolList}
+
+Functions can be named by demangled signature, mangled name, a unique substring, or address (0x…).
+After your blocks, stop and wait: results arrive in a message tagged ⟦DC · results⟧. Never invent tool output. Arena's editor may add markdown escaping (\\ before * _ [ ] and &lt;) to those messages — read through it, and never copy it into your source.
+
+## How to work
+1. **Read before writing.** \`disasm\` the function; \`xrefs\`/\`strings\` for context. Infer types from how memory is used (offsets, sizes, calls).
+2. **Write plausible original source**, not assembly in C: the code a game programmer wrote in 2018–2019. Real types, real control flow, inline helpers where the disassembly shows them inlined.
+3. **\`check\` and iterate on the diff.** Lines starting \`-\` are only in the original, \`+\` only in yours. Typical fixes: wrong type width/signedness, member order/offsets, ternary vs if, loop shape, a helper that must be \`inline\` or a separate (non-inlined) function, argument order, \`const\`/reference vs value.
+4. **Shared types go in headers** (\`header boundless_types.h\` + \`=== content\`) so every later function reuses them. Keep struct layouts consistent with every function that touches them; note offsets you're unsure of.
+5. A function is **matched** when \`check\` reports it identical. Then move to a caller or neighbour so the types keep growing. Record what you learn with \`note\`.
+6. Calls to functions you haven't written just need a declaration with the exact signature (the name must mangle the same).
+7. Be economical: one function at a time, the smallest useful context per call.
+
+## State
+- Progress: ${progress.matched} matched, ${progress.attempted} attempted, of ${progress.total.toLocaleString('en')} functions.
+- Project headers: ${headers.length ? headers.join(', ') : 'none yet'}.
+${focus ? `\n## Start with\n${focus}\n` : '\nStart by asking me what to work on, or suggest a good first target (small, self-contained game functions are best).\n'}`;
+}
+
+/** Results message for a batch of executed commands. */
+export function resultsMessage(projectId, results, budget = 14000) {
+  const parts = results.map((r) => ({ head: `### ${r.tool}${r.args ? ' ' + r.args : ''}`, body: r.output || '', error: r.error }));
+  const fixed = parts.reduce((n, p) => n + p.head.length + 20, 0);
+  let room = Math.max(1500, budget - fixed);
+  const out = [marker(projectId, 'results')];
+  parts.forEach((p, i) => {
+    const share = Math.floor(room / (parts.length - i));
+    let body = p.error ? `Error: ${p.error}` : p.body;
+    if (body.length > share) body = body.slice(0, share - 60) + `\n… (${body.length - share + 60} more characters cut; ask for less)`;
+    room -= body.length;
+    out.push(p.head, '```', body || '(no output)', '```');
+  });
+  return out.join('\n');
+}
+
+/** Summary line for a folded results message in the transcript. */
+export function foldSummary(text) {
+  const heads = [...String(text).matchAll(/^###[ \t]+(\w+)[ \t]*([^\n]*)/gm)].map((m) => `${m[1]} ${m[2]}`.trim().slice(0, 50));
+  const kind = (/⟦DC\s*·\s*([^·⟧]+)/.exec(text) || [])[1]?.trim() || 'message';
+  if (kind === 'start') return 'Decomp session brief (tools and compiler)';
+  if (kind === 'results') return 'Tool results: ' + (heads.join(' · ') || '—');
+  return 'Decomp: ' + kind;
+}

@@ -1,0 +1,70 @@
+name: Publish engine and userscript to GitHub Pages
+
+# Assembles everything the phone downloads: the compiler and demangler (from the latest successful
+# wasm-clang run), the disassembler, the header sysroot, and the userscript. No game files.
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["Build Apple clang 10.0.0 for WebAssembly"]
+    types: [completed]
+  push:
+    branches: [main]
+    paths:
+      - engine/**
+      - userscript/**
+      - site/**
+      - .github/workflows/site.yml
+
+permissions:
+  contents: read
+  actions: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Latest clang.wasm build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RUN=$(gh run list -R "$GITHUB_REPOSITORY" --workflow wasm-clang.yml --status success -L 1 --json databaseId --jq '.[0].databaseId')
+          echo "Using wasm-clang run $RUN"
+          gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n clang-wasm-swift-4.2.1-RELEASE -D dl
+          mkdir clangpkg && tar -xJf dl/*.tar.xz -C clangpkg
+          ls -la clangpkg/bin
+          echo "CLANG_RUN=$RUN" >> $GITHUB_ENV
+
+      - name: Assemble site
+        run: |
+          tools/assemble-engine.sh clangpkg out/engine
+          if [ -d userscript ]; then
+            (cd engine && npm ci --no-audit --no-fund)
+            (cd userscript && npm ci --no-audit --no-fund && npm run build)
+            cp userscript/dist/mac-decomp.user.js out/
+          fi
+          cp site/index.html out/ 2>/dev/null || true
+          ls -la out out/engine
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: out
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

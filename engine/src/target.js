@@ -103,6 +103,8 @@ export class Target {
 
   /** Name an address for display ({text}) and for comparison ({norm}). */
   resolveAddr(t, memSize = 0) {
+    const textSeg = this.m.segments.find((g) => g.name === '__TEXT');
+    if (textSeg && t === textSeg.vmaddr && this.m.filetype === 6) return { text: '___dso_handle', norm: '___dso_handle' };
     const slot = this.slots.get(t);
     if (slot) return slot.kind === 'stub' ? { text: slot.name, norm: slot.name, import: true } : { text: `GOT(${slot.name})`, norm: `GOT(${slot.name})`, import: true };
     const s = this.cstringAt(t);
@@ -148,8 +150,16 @@ export class Target {
     }
     if (this.fnByName.has(q)) return [this.fnByName.get(q)];
     if (this.fnByName.has('_' + q)) return [this.fnByName.get('_' + q)];
+    if (!this.prettyMap) {
+      this.prettyMap = new Map();
+      for (const f of this.functions) if (f.pretty && !this.prettyMap.has(f.pretty)) this.prettyMap.set(f.pretty, f);
+    }
+    if (this.prettyMap.has(q)) return [this.prettyMap.get(q)];
+    // Signatures contain regex metacharacters; treat anything with ( or :: as literal text.
+    const literal = /[()]|::|[<>]/.test(q);
     let re;
-    try { re = new RegExp(q, 'i'); } catch { re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'); }
+    try { re = literal ? null : new RegExp(q, 'i'); } catch { re = null; }
+    if (!re) re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
     const out = [];
     for (const f of this.functions) {
       if (re.test(f.pretty || f.name) || re.test(f.name)) { out.push(f); if (out.length >= limit) break; }

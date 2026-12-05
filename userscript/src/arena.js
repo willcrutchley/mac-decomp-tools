@@ -1,0 +1,361 @@
+// Arena page integration, ported from LearnHarness for Arena (same selectors and send strategy).
+
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const frames = (n = 2) => new Promise((r) => { const f = () => (--n <= 0 ? r() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+
+/** Our own UI (shadow hosts) is never treated as Arena's. */
+export const isOurs = (el) => !!el?.closest?.('[data-dc-host]');
+
+export function visible(el) {
+  if (!el?.isConnected || el.closest('[hidden],[aria-hidden="true"]')) return false;
+  const r = el.getBoundingClientRect();
+  if (r.width < 2 || r.height < 2) return false;
+  const cs = getComputedStyle(el);
+  return cs.visibility !== 'hidden' && cs.display !== 'none';
+}
+const usable = (el) => visible(el) || !!el?.closest?.('[data-dc-owned]');
+
+const EDITOR_SEL = [
+  'form .tiptap.ProseMirror[contenteditable="true"]',
+  '.tiptap.ProseMirror[contenteditable="true"]',
+  '.ProseMirror[contenteditable="true"]',
+  '[contenteditable="true"][role="textbox"]',
+  'form textarea:not([readonly]):not([disabled])',
+  'textarea:not([readonly]):not([disabled])',
+].join(',');
+
+export function findEditor() {
+  const all = [...document.querySelectorAll(EDITOR_SEL)].filter((e) => usable(e) && !isOurs(e) && !e.closest('[role="dialog"],.grecaptcha-badge'));
+  if (!all.length) return null;
+  const pm = all.filter((e) => e.classList.contains('ProseMirror'));
+  const list = pm.length ? pm : all;
+  list.sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom);
+  return list[0];
+}
+
+const isTextarea = (el) => el?.tagName === 'TEXTAREA' || el?.tagName === 'INPUT';
+export function readEditor(el) {
+  if (!el) return '';
+  if (isTextarea(el)) return el.value;
+  return (el.innerText || el.textContent || '').replace(/ /g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/** Arena sometimes swaps the composer for a "Was this task successful?" prompt. */
+const keepWorkingButton = () => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Keep working' && visible(b) && !isOurs(b)) || null;
+export function composerBlocked() {
+  return keepWorkingButton() ? 'Arena is asking “Was this task successful?” in place of its message box. Tap Keep working (or answer it), then try again.' : null;
+}
+export async function clearBlocker(timeout = 5000) {
+  const b = keepWorkingButton();
+  if (!b) return true;
+  b.click();
+  const t = Date.now();
+  while (Date.now() - t < timeout) {
+    await sleep(120);
+    if (!keepWorkingButton() && findEditor()) return true;
+  }
+  return !keepWorkingButton();
+}
+
+export const arenaModel = () => {
+  const t = document.querySelector('[data-perf-target="model_picker"]')?.textContent.trim();
+  return t && !/^model$/i.test(t) ? t : null;
+};
+export const arenaMode = () => document.querySelector('button[aria-label="Mode"]')?.textContent.trim() || null;
+
+// A page-world script talks to Arena's TipTap editor instance (not reachable from the content world).
+const BRIDGE = `(() => {
+  if (window.__dcBridge) return; window.__dcBridge = 1;
+  document.addEventListener('dc-bridge-set', (e) => {
+    let d = {}, ok = false, err = '', how = '';
+    try {
+      d = JSON.parse(e.detail);
+      const els = [...document.querySelectorAll('.ProseMirror[contenteditable="true"]')].filter((x) => x.editor && (x.getBoundingClientRect().height > 0 || x.closest('[data-dc-owned]')));
+      els.sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom);
+      const ed = els[0] && els[0].editor;
+      if (!ed) throw new Error('no TipTap editor on the page');
+      if (d.markdown && ed.markdown && typeof ed.markdown.parse === 'function') {
+        const doc = ed.markdown.parse(String(d.text));
+        if (doc && doc.type === 'doc') { ed.chain().setContent(doc, { emitUpdate: true }).focus('end').run(); how = 'tiptap-markdown'; ok = true; }
+      }
+      if (ok) throw null;
+      const blocks = String(d.text).split(/\\n{2,}/);
+      const withBreaks = { type: 'doc', content: blocks.map((b) => ({ type: 'paragraph', content: b.split('\\n').flatMap((ln, i) => [].concat(i ? [{ type: 'hardBreak' }] : [], ln ? [{ type: 'text', text: ln }] : [])) })) };
+      const perLine = { type: 'doc', content: String(d.text).split('\\n').map((ln) => ({ type: 'paragraph', content: ln ? [{ type: 'text', text: ln }] : [] })) };
+      try { ed.chain().setContent(withBreaks, { emitUpdate: true }).focus('end').run(); how = 'tiptap'; }
+      catch (x) { ed.chain().setContent(perLine, { emitUpdate: true }).focus('end').run(); how = 'tiptap-lines'; }
+      ok = true;
+    } catch (x) { if (x !== null) err = String((x && x.message) || x); }
+    document.dispatchEvent(new CustomEvent('dc-bridge-result', { detail: JSON.stringify({ id: d.id, ok, err, how }) }));
+  });
+})();`;
+let bridgeInstalled = false;
+function installBridge() {
+  if (bridgeInstalled) return;
+  bridgeInstalled = true;
+  try {
+    const s = document.createElement('script');
+    s.textContent = BRIDGE;
+    (document.head || document.documentElement).append(s);
+    s.remove();
+  } catch {}
+}
+function bridgeSet(text, markdown) {
+  installBridge();
+  return new Promise((resolve) => {
+    const id = Math.random().toString(36).slice(2);
+    const onResult = (e) => {
+      let d;
+      try { d = JSON.parse(e.detail); } catch { return; }
+      if (d.id !== id) return;
+      document.removeEventListener('dc-bridge-result', onResult);
+      clearTimeout(timer);
+      resolve(d);
+    };
+    const timer = setTimeout(() => { document.removeEventListener('dc-bridge-result', onResult); resolve({ ok: false, err: 'bridge timeout' }); }, Math.min(12000, 1500 + String(text).length / 8));
+    document.addEventListener('dc-bridge-result', onResult);
+    document.dispatchEvent(new CustomEvent('dc-bridge-set', { detail: JSON.stringify({ id, text, markdown: !!markdown }) }));
+  });
+}
+
+function selectAll(el) {
+  el.focus({ preventScroll: true });
+  if (isTextarea(el)) { el.setSelectionRange(0, el.value.length); return; }
+  const r = document.createRange();
+  r.selectNodeContents(el);
+  const s = getSelection();
+  s.removeAllRanges();
+  s.addRange(r);
+}
+const squash = (s) => String(s).replace(/\s+/g, '');
+const alnum = (s) => String(s).replace(/[^\p{L}\p{N}]+/gu, '');
+function editorHas(el, text, loose) {
+  const have = squash(readEditor(el)), want = squash(text);
+  if (!want) return !have;
+  if (loose) {
+    const h = alnum(have), w = alnum(want);
+    return h.includes(w.slice(0, 40)) && h.includes(w.slice(-40)) && h.length >= w.length * 0.85;
+  }
+  return have.includes(want.slice(0, 60)) && have.includes(want.slice(-60)) && have.length >= want.length * 0.9 && have.length <= want.length * 1.15 + 20;
+}
+function codeOnlyMatch(el, text) {
+  const have = alnum(readEditor(el)), want = alnum(text);
+  if (el.querySelectorAll(':scope > pre').length === 1 && el.children.length <= 2 && !/^\s*```/.test(text)) return false;
+  return have.includes(want.slice(-30)) && have.length >= want.length * 0.6;
+}
+const esc = (t) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+function pasteInto(el, text) {
+  if (typeof DataTransfer !== 'function' || typeof ClipboardEvent !== 'function') return false;
+  selectAll(el);
+  const dt = new DataTransfer();
+  dt.setData('text/plain', text);
+  const html = text.split(/\n{2,}/).map((p) => `<p>${p.split('\n').map(esc).join('<br>')}</p>`).join('');
+  dt.setData('text/html', `<meta charset="utf-8"><div data-pm-slice="0 0 []">${html}</div>`);
+  const ev = new ClipboardEvent('paste', { bubbles: true, cancelable: true, composed: true, clipboardData: dt });
+  if (!ev.clipboardData) try { Object.defineProperty(ev, 'clipboardData', { value: dt }); } catch {}
+  el.dispatchEvent(ev);
+  return true;
+}
+
+export let lastWriteMethod = '';
+export async function writeEditor(el, text, method = 'auto', { markdown = false } = {}) {
+  if (!el) return false;
+  if (isTextarea(el)) {
+    el.focus({ preventScroll: true });
+    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, text);
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+    await frames(2);
+    lastWriteMethod = 'textarea';
+    return editorHas(el, text);
+  }
+  const methods = method === 'auto' ? (markdown ? ['editor', 'editor-plain'] : ['editor', 'paste', 'type']) : [method];
+  for (const m of methods) {
+    if (m === 'editor' || m === 'editor-plain') {
+      const r = await bridgeSet(text, m === 'editor' && markdown);
+      if (!r.ok) continue;
+      await frames(3);
+      const md = r.how === 'tiptap-markdown';
+      if (editorHas(el, text, md) || (md && codeOnlyMatch(el, text))) { lastWriteMethod = md ? 'editor (markdown)' : 'editor'; return true; }
+      continue;
+    }
+    if (m === 'paste') pasteInto(el, text);
+    else { selectAll(el); document.execCommand('delete', false); document.execCommand('insertText', false, text); }
+    await frames(3);
+    if (editorHas(el, text)) { lastWriteMethod = m; return true; }
+  }
+  return false;
+}
+
+const label = (b) => [b.getAttribute('aria-label'), b.getAttribute('title'), b.getAttribute('data-testid'), b.textContent].filter(Boolean).join(' ').replace(/[_-]+/g, ' ').trim();
+const isStop = (b) => /^stop\b/i.test(b.getAttribute('aria-label') || '') || /\bstop (generat|respond|response|stream)/i.test(label(b));
+
+export function composerBox(editor = findEditor()) {
+  if (!editor) return null;
+  const f = editor.closest('form') || editor.closest('[data-perf-target="composer"]');
+  if (f) return f;
+  for (let p = editor.parentElement; p && p !== document.body; p = p.parentElement) {
+    if (p.querySelector('button[aria-label="Mode"],button[aria-label^="Add files"],[data-perf-target="model_picker"]')) return p;
+  }
+  return null;
+}
+
+export function findSendButton(editor) {
+  const box = composerBox(editor);
+  const ok = (b) => usable(b) && !isStop(b) && !isOurs(b) && !/rerun|retry|regenerat/i.test(label(b));
+  const perf = [...document.querySelectorAll('[data-perf-target="send"]')].filter(ok).find((b) => box && box.contains(b));
+  if (perf) return perf;
+  if (box) {
+    const b = [...box.querySelectorAll('button,[role="button"]')].find((x) => ok(x) && /\b(send|submit)\b/i.test(label(x)));
+    if (b) return b;
+  }
+  let p = editor;
+  for (let i = 0; i < 7 && p && (p = p.parentElement); i++) {
+    const b = [...p.querySelectorAll('button,[role="button"]')].filter((x) => usable(x) && !isOurs(x)).find((x) => /\b(send|submit)\b/i.test(label(x)) && !isStop(x) && !/rerun|retry/i.test(label(x)));
+    if (b) return b;
+    if (p.tagName === 'FORM') break;
+  }
+  return null;
+}
+
+/** True while the model is generating (a Stop button is showing). */
+export function isBusy() {
+  const box = composerBox();
+  if (box && [...box.querySelectorAll('button,[role="button"]')].some((b) => isStop(b) && usable(b))) return true;
+  if ([...document.querySelectorAll('[data-perf-target="send"]')].some((b) => isStop(b) && usable(b))) return true;
+  return [...document.querySelectorAll('button[aria-label]')].some((b) => !isOurs(b) && isStop(b) && visible(b));
+}
+
+export function stopGeneration() {
+  const b = [...document.querySelectorAll('[data-perf-target="send"],button[aria-label]')].find((x) => isStop(x) && usable(x) && !isOurs(x));
+  if (b) { b.click(); return true; }
+  return false;
+}
+
+const disabled = (b) => b.disabled || b.getAttribute('aria-disabled') === 'true';
+export const markdownComposer = () => /^\/agent(\/|$)/.test(chatPath()) || /agent/i.test(arenaMode() || '');
+
+/** Put text in Arena's composer and (optionally) press Send. */
+export async function sendToArena(text, { autoSend = true, method = 'auto' } = {}) {
+  const ed = findEditor();
+  if (!ed) return { ok: false, sent: false, reason: composerBlocked() ? 'blocked' : 'no-editor', message: composerBlocked() };
+  if (isBusy()) {
+    for (let i = 0; i < 40 && isBusy(); i++) await sleep(250);
+    if (isBusy()) return { ok: false, sent: false, reason: 'busy', message: 'The model is still replying. Wait for it to finish (or tap Stop), then try again.' };
+  }
+  if (!(await writeEditor(ed, text, method, { markdown: markdownComposer() }))) return { ok: false, sent: false, reason: 'write-failed' };
+  if (!autoSend) return { ok: true, sent: false, reason: 'manual' };
+  let btn = null;
+  for (let i = 0; i < 25 && !((btn = findSendButton(ed)) && !disabled(btn)); i++) await sleep(80);
+  if (btn && !disabled(btn)) btn.click();
+  else ed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+  for (let i = 0; i < 40; i++) {
+    await sleep(100);
+    const e2 = findEditor();
+    if (!e2 || squash(readEditor(e2)).length < squash(text).length * 0.3 || isBusy()) return { ok: true, sent: true };
+  }
+  return { ok: true, sent: false, reason: btn ? 'send-not-confirmed' : 'no-send-button' };
+}
+
+/** Outermost <pre> for nested code-block wrappers. */
+const outerPre = (pre) => { let o = pre; for (let p = pre.parentElement?.closest('pre'); p; p = p.parentElement?.closest('pre')) o = p; return o; };
+
+/** True for elements in a user's own message (code there is never executed). */
+export function inUserMessage(el) {
+  if (el.closest('.bg-surface-raised,[data-user-message-layout]')) return true;
+  let n = 0;
+  for (let p = el.parentElement; p && n < 12 && !p.matches('[data-perf-target="transcript"],[data-agent-transcript-message],main,body'); p = p.parentElement, n++) {
+    for (const c of p.children) if (c.tagName === 'BUTTON' && c.hasAttribute('aria-expanded') && !c.contains(el)) return true;
+  }
+  return false;
+}
+
+export function codeText(pre) {
+  const code = pre.querySelector('code') || pre;
+  const lines = code.querySelectorAll(':scope > .line');
+  return lines.length > 1 && !code.textContent.includes('\n') ? [...lines].map((l) => l.textContent).join('\n') : code.textContent;
+}
+
+export function codeLang(pre) {
+  const tag = (pre.querySelector('[data-code-block]') || pre.closest('[data-code-block]'))?.querySelector(':scope > div span');
+  if (tag && tag.textContent.trim()) return tag.textContent.trim().toLowerCase();
+  const code = pre.querySelector('code');
+  const m = /language-([\w-]+)/.exec(`${code?.className || ''} ${pre.className || ''}`);
+  return m ? m[1].toLowerCase() : (pre.getAttribute('data-language') || code?.getAttribute('data-language') || '').toLowerCase();
+}
+
+const shown = (el) => { const p = el?.parentElement; return !p || p.getClientRects().length > 0; };
+
+/** Sort elements top-to-bottom, left-to-right. */
+export function sortChrono(list, get = (x) => x) {
+  const pos = new Map(list.map((x, i) => { const r = get(x).getBoundingClientRect(); return [x, [r.top, r.left, i]]; }));
+  return list.slice().sort((a, b) => { const p = pos.get(a), q = pos.get(b); return p[0] - q[0] || p[1] - q[1] || p[2] - q[2]; });
+}
+
+/** All code blocks in model replies, in order: [{el, text, lang}]. */
+export function codeBlocks() {
+  const ed = findEditor();
+  const seen = new Set(), out = [];
+  for (const pre of document.querySelectorAll('pre')) {
+    if (isOurs(pre) || (ed && (ed.contains(pre) || pre.contains(ed)))) continue;
+    const o = outerPre(pre);
+    if (seen.has(o)) continue;
+    seen.add(o);
+    if (inUserMessage(o) || !shown(o)) continue;
+    out.push({ el: o, text: codeText(o), lang: codeLang(o) });
+  }
+  return sortChrono(out, (x) => x.el);
+}
+
+// ⟦DC · kind · s:project⟧ tags mark messages the harness sent for the user.
+export const MARKER_RE = /(?:⟦|\\?\[)?\s*DC\s*·\s*([^⟧\]\n]*?)\s*·\s*s:([a-z0-9_-]{4,})\s*(?:⟧|\\?\]|$)?/i;
+export function parseMarker(text) {
+  const s = String(text || '');
+  const m = MARKER_RE.exec(s.slice(0, 700)) || (s.length > 700 ? MARKER_RE.exec(s.slice(-700)) : null);
+  return m ? { kind: m[1].replace(/\s+/g, ' ').trim(), id: m[2] } : null;
+}
+const hasMarker = (el) => !!parseMarker((el.textContent || '').replace(/[​ ]/g, ' '));
+
+/** User bubbles that carry a DC marker (to fold them). */
+export function markerBubbles(root = document.body) {
+  const out = new Set();
+  const ed = findEditor();
+  const ok = (el) => el && !isOurs(el) && !(ed && (ed.contains(el) || el.contains(ed)));
+  for (const s of root.querySelectorAll('.bg-surface-raised, [data-user-message-layout], [data-user-message-body-row]')) {
+    const b = s.matches('.bg-surface-raised') ? s : s.querySelector('.bg-surface-raised') || s.querySelector('.prose');
+    if (b && ok(b) && !b.parentElement?.closest('.bg-surface-raised') && !b.closest('button,header') && hasMarker(b)) out.add(b);
+  }
+  const transcript = document.querySelector('[data-perf-target="transcript"]');
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (/⟦DC|\[DC/.test(n.nodeValue) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) });
+  for (let n; (n = walker.nextNode());) {
+    let el = n.parentElement;
+    if (!ok(el) || el.closest('pre,code,textarea,[contenteditable="true"],button,a,header,[role="menu"],[aria-haspopup]') || (transcript && !transcript.contains(el)) || [...out].some((b) => b.contains(el))) continue;
+    for (let i = 0; i < 4 && el && !hasMarker(el); i++) el = el.parentElement;
+    if (!el || !hasMarker(el)) continue;
+    let top = el;
+    for (let i = 0; i < 6; i++) {
+      const p = top.parentElement;
+      if (!p || p === document.body || p.matches('main,article,[role="article"],[role="log"],[data-agent-transcript-message],[data-perf-target="transcript"]') || !hasMarker(p) || p.querySelector('button,[role="button"],pre,img,[data-dc-host],textarea')) break;
+      top = p;
+    }
+    out.add(top);
+  }
+  return sortChrono([...out].filter(shown));
+}
+
+export function detectTheme() {
+  const h = document.documentElement;
+  if (h.classList.contains('dark') || h.dataset.theme === 'dark') return 'dark';
+  if (h.classList.contains('light') || h.dataset.theme === 'light') return 'light';
+  for (const el of [document.body, h]) {
+    const m = /rgba?\(([^)]+)\)/.exec(getComputedStyle(el).backgroundColor || '');
+    if (!m) continue;
+    const [r, g, b, a] = m[1].split(/[\s,/]+/).map(Number);
+    if (a === 0) continue;
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.45 ? 'dark' : 'light';
+  }
+  return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+export const chatPath = () => location.pathname.replace(/\/+$/, '') || '/';
+export const isConversation = (p = chatPath()) => /^\/(c|agent)\/[\w-]{6,}$/.test(p);

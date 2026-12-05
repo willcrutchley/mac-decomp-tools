@@ -1,0 +1,436 @@
+// Mac Decomp for Arena: an agent loop where Arena's model drives a local decompilation toolkit.
+import * as A from './arena.js';
+import { h, makeHost, diffPre, toast, setTheme } from './ui.js';
+import { isDcBlock, parseBlock, brief, resultsMessage, foldSummary, marker } from './protocol.js';
+import { makeTools } from './tools.js';
+import { loadProject, saveProject, loadSettings, saveSettings, blobGet, blobSet, kvGet, kvSet, Project } from './store.js';
+import { installEngine, installEngineFromFiles, engineInstalled, loadEngineAssets } from './assets.js';
+import { Engine } from '../../engine/src/engine.js';
+
+const VERSION = '__VERSION__';
+const S = {
+  settings: null, project: null, engine: null,
+  engineState: 'none', // none | installing | loading | ready | error
+  engineMsg: '', progress: null,
+  running: false, cards: new Map(), folds: new Map(),
+  seenAtLoad: new Map(), // chat path -> Set of block keys present when the chat was first scanned
+  paused: false, sheet: null, tab: 'setup',
+};
+
+const fnv = (s) => { let x = 2166136261; for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 16777619); } return (x >>> 0).toString(36); };
+const save = () => saveProject(S.project);
+const tools = () => makeTools({ engine: S.engine, project: S.project, save, onProgress: (label, f) => { S.progress = f >= 1 ? null : { label, f }; redrawCards(); drawSheet(); } });
+
+// ---------- engine & binary ----------
+
+async function sha256Hex(u8) {
+  const d = await crypto.subtle.digest('SHA-256', u8);
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+let enginePromise = null;
+function startEngine() {
+  if (enginePromise) return enginePromise;
+  enginePromise = (async () => {
+    if (!(await engineInstalled())) { S.engineState = 'none'; enginePromise = null; return null; }
+    S.engineState = 'loading'; drawAll();
+    try {
+      const assets = await loadEngineAssets((label, f) => { S.engineMsg = `Loading ${label}…`; S.progress = { label: S.engineMsg, f }; drawSheet(); });
+      const eng = await new Engine().init(assets);
+      const bin = await blobGet('binary');
+      if (bin) {
+        S.engineMsg = 'Reading the binary…'; drawSheet();
+        const sha = S.project.binary?.sha;
+        const dm = sha ? await kvGet('demangled:' + sha) : null;
+        const t = await eng.loadTarget(bin, { demangled: dm });
+        if (!dm && sha) await kvSet('demangled:' + sha, t.functions.map((f) => f.pretty));
+      }
+      S.engine = eng; S.engineState = 'ready'; S.engineMsg = ''; S.progress = null;
+      drawAll();
+      return eng;
+    } catch (e) {
+      console.error('[DC] engine', e);
+      S.engineState = 'error'; S.engineMsg = String(e.message || e); S.progress = null; enginePromise = null;
+      drawAll();
+      return null;
+    }
+  })();
+  return enginePromise;
+}
+
+async function loadBinaryFile(file) {
+  const u8 = new Uint8Array(await file.arrayBuffer());
+  const sha = await sha256Hex(u8);
+  await blobSet('binary', u8);
+  S.project.binary = { name: file.name, size: u8.length, sha };
+  saveProject(S.project, true);
+  if (S.engine) {
+    const dm = await kvGet('demangled:' + sha);
+    const t = await S.engine.loadTarget(u8, { demangled: dm });
+    if (!dm) await kvSet('demangled:' + sha, t.functions.map((f) => f.pretty));
+    drawAll();
+  } else {
+    enginePromise = null;
+    startEngine();
+  }
+  toast(`Loaded ${file.name} (${(u8.length / 1048576).toFixed(1)} MB).`);
+}
+
+// ---------- the tool loop ----------
+
+function blockKey(text, idx) { return A.chatPath() + '|' + fnv(text) + '|' + idx; }
+
+/** Run blocks whose commands haven't run yet, then send the results back. */
+async function runBlocks(cards, { auto }) {
+  if (S.running) return;
+  if (!S.engine) {
+    await startEngine();
+    if (!S.engine) { toast('The engine isn’t ready. Open the DC panel → Setup.', { label: 'Open', fn: () => openSheet('setup') }); return; }
+  }
+  if (!S.engine.target) { toast('Load the game binary first (DC panel → Setup).', { label: 'Open', fn: () => openSheet('setup') }); return; }
+  S.running = true;
+  const results = [];
+  try {
+    const t = tools();
+    for (const card of cards) {
+      card.state = 'running'; drawCard(card);
+      const out = [];
+      for (const e of card.parsed.errors) out.push({ tool: 'parse', args: '', error: e });
+      for (const c of card.parsed.cmds) {
+        card.current = `${c.tool} ${c.args}`.trim(); drawCard(card);
+        await new Promise((r) => setTimeout(r, 30));
+        try {
+          const r = await t[c.tool]({ args: c.args, sections: c.sections });
+          out.push({ tool: c.tool, args: c.args, output: r.output, summary: r.summary, data: r.data });
+        } catch (e) {
+          out.push({ tool: c.tool, args: c.args, error: String(e.message || e) });
+        }
+      }
+      card.results = out; card.state = 'done'; card.current = null;
+      S.project.ran[card.key] = { at: Date.now(), results: out.map((r) => ({ tool: r.tool, args: r.args, summary: r.summary, error: r.error, output: (r.output || '').slice(0, 20000), data: r.data })) };
+      results.push(...out);
+      drawCard(card);
+    }
+    save();
+  } finally {
+    S.running = false;
+  }
+  if (!results.length) return;
+  const msg = resultsMessage(S.project.id, results, S.settings.resultBudget);
+  if (auto) {
+    S.project.autoSteps = (S.project.autoSteps || 0) + 1;
+    if (S.project.autoSteps > S.settings.maxAutoSteps) {
+      S.paused = true;
+      toast(`Paused after ${S.settings.maxAutoSteps} automatic rounds.`, { label: 'Send results', fn: () => { S.project.autoSteps = 0; S.paused = false; send(msg); } }, 0);
+      return;
+    }
+  }
+  await send(msg);
+}
+
+async function send(text) {
+  await A.clearBlocker();
+  const r = await A.sendToArena(text, { autoSend: S.settings.autoSend });
+  if (!r.ok) {
+    try { await navigator.clipboard.writeText(text); toast('Couldn’t reach Arena’s message box, so the results are on your clipboard. Paste and send them.'); }
+    catch { toast(r.message || 'Couldn’t reach Arena’s message box.'); }
+  } else if (!r.sent) toast(S.settings.autoSend ? 'The results are in Arena’s message box, but Send didn’t go through. Tap Send.' : 'Results are ready in Arena’s message box. Review and tap Send.');
+  return r;
+}
+
+// ---------- scanning the transcript ----------
+
+let scanning = false;
+async function scan() {
+  if (scanning) return;
+  scanning = true;
+  try {
+    setTheme(A.detectTheme());
+    foldMessages();
+    const now = Date.now();
+    const busy = A.isBusy();
+    const path = A.chatPath();
+    const blocks = A.codeBlocks().filter((b) => isDcBlock(b.text, b.lang));
+    const firstScan = !S.seenAtLoad.has(path);
+    if (firstScan) S.seenAtLoad.set(path, new Set());
+    const seen = new Set();
+    const counts = new Map();
+    for (const b of blocks) {
+      const base = fnv(b.text);
+      const idx = counts.get(base) || 0;
+      counts.set(base, idx + 1);
+      const key = blockKey(b.text, idx);
+      seen.add(b.el);
+      let card = S.cards.get(b.el);
+      if (!card) {
+        const host = makeHost('card');
+        card = { el: b.el, ...host, key, raw: null, changed: now, state: 'pending', results: null };
+        S.cards.set(b.el, card);
+      }
+      if (card.host.nextElementSibling !== b.el || !card.host.isConnected) b.el.before(card.host);
+      if (!b.el.hasAttribute('data-dc-hidden')) b.el.setAttribute('data-dc-hidden', '');
+      if (b.text !== card.raw) { card.raw = b.text; card.key = key; card.changed = now; card.parsed = parseBlock(b.text); card.final = false; }
+      if (firstScan) S.seenAtLoad.get(path).add(key);
+      const ran = S.project.ran[card.key];
+      if (ran && card.state !== 'running') { card.state = 'done'; card.results = ran.results; }
+      if (!card.final && !busy && now - card.changed > 1200) card.final = true;
+      if (card.final && card.state === 'pending') card.state = S.seenAtLoad.get(path).has(card.key) ? 'old' : 'ready';
+      drawCard(card);
+    }
+    for (const [el, c] of S.cards) if (!seen.has(el) || !el.isConnected) { c.host.remove(); S.cards.delete(el); }
+    // Auto-run: every finished, never-run block that appeared while this page was open.
+    if (S.settings.autoRun && !S.running && !S.paused && !busy) {
+      const ready = [...S.cards.values()].filter((c) => c.state === 'ready' && c.final);
+      const stillStreaming = [...S.cards.values()].some((c) => !c.final);
+      if (ready.length && !stillStreaming) runBlocks(A.sortChrono(ready, (c) => c.el), { auto: true });
+    }
+  } catch (e) {
+    console.error('[DC] scan', e);
+  } finally {
+    scanning = false;
+  }
+}
+
+function foldMessages() {
+  if (!S.settings.fold) return;
+  for (const el of A.markerBubbles()) {
+    let f = S.folds.get(el);
+    if (!f) {
+      const host = makeHost('fold');
+      f = { ...host, open: false, text: el.innerText || el.textContent };
+      S.folds.set(el, f);
+      const draw = () => f.box.replaceChildren(
+        h('button.fold', { onclick: () => { f.open = !f.open; draw(); } }, h('span.tag', 'DC'), h('span.t', foldSummary(f.text)), h('span.muted.small', f.open ? 'Hide' : 'Show')),
+        f.open ? h('div.foldraw', f.text) : '',
+      );
+      draw();
+    }
+    if (!el.hasAttribute('data-dc-hidden')) el.setAttribute('data-dc-hidden', '');
+    if (f.host.nextElementSibling !== el) el.before(f.host);
+  }
+  for (const [el, f] of S.folds) if (!el.isConnected) { f.host.remove(); S.folds.delete(el); }
+}
+
+// ---------- in-chat cards ----------
+
+function redrawCards() { for (const c of S.cards.values()) drawCard(c); }
+
+function drawCard(card) {
+  const p = card.parsed || { cmds: [], errors: [] };
+  const sig = JSON.stringify([card.state, card.current, card.results?.length, card.open, card.raw?.length, S.progress?.f?.toFixed(2), S.engineState]);
+  if (sig === card.sig) return;
+  card.sig = sig;
+  const tag = { pending: ['…', ''], ready: ['queued', 'run'], running: ['running', 'run'], done: ['done', 'ok'], old: ['not run', 'warn'] }[card.state] || ['', ''];
+  const rows = p.cmds.map((c, i) => {
+    const r = card.results?.[i + p.errors.length] || card.results?.find((x) => x.tool === c.tool && x.args === c.args);
+    const sum = r ? (r.error ? h('span.tag.bad', 'error') : h('span.tag.ok', r.summary || 'ok')) : null;
+    return h('div.row', h('div.cmd.grow', `${c.tool} ${c.args.length > 70 ? c.args.slice(0, 70) + '…' : c.args}`), sum);
+  });
+  const body = [];
+  if (card.open && card.results) {
+    for (const r of card.results) {
+      body.push(h('div.small.muted', { style: { margin: '8px 0 4px' } }, `${r.tool} ${r.args}`));
+      if (r.error) body.push(h('pre', { style: { color: 'var(--bad)' } }, r.error));
+      else if (r.tool === 'check') body.push(diffPre(r.output || ''));
+      else body.push(h('pre', r.output || ''));
+    }
+  }
+  const actions = [];
+  if (card.results) actions.push(h('button.small.ghost', { onclick: () => { card.open = !card.open; drawCard(card); } }, card.open ? 'Hide output' : 'Show output'));
+  if (card.state === 'old' || (card.state === 'ready' && !S.settings.autoRun)) actions.push(h('button.small.primary', { onclick: () => runBlocks([card], { auto: false }) }, 'Run'));
+  if (card.state === 'done') actions.push(h('button.small', { onclick: () => { delete S.project.ran[card.key]; card.results = null; runBlocks([card], { auto: false }); } }, 'Run again'));
+  card.box.replaceChildren(h('div.card',
+    h('div.row', h('span.tag', 'dc'), h('div.grow.small.muted', card.current ? 'Running ' + card.current : `${p.cmds.length} command${p.cmds.length === 1 ? '' : 's'}`), h('span.tag.' + tag[1], tag[0])),
+    card.state === 'running' && S.progress ? h('div', { style: { margin: '6px 0' } }, h('div.small.muted', S.progress.label), h('div.bar', h('i', { style: { width: Math.round(S.progress.f * 100) + '%' } }))) : null,
+    rows, p.errors.map((e) => h('div.small', { style: { color: 'var(--bad)' } }, e)),
+    body,
+    actions.length ? h('div.row.end', { style: { marginTop: '6px' } }, actions) : null,
+  ));
+}
+
+// ---------- the panel ----------
+
+let launcher = null;
+function drawLauncher() {
+  if (!launcher) { launcher = makeHost('launcher'); document.body.append(launcher.host); }
+  if (!launcher.host.isConnected) document.body.append(launcher.host);
+  launcher.box.replaceChildren(h('button.launcher', { onclick: () => (S.sheet ? closeSheet() : openSheet()) , title: 'Mac Decomp' }, 'DC', S.engineState !== 'ready' || !S.engine?.target ? h('span.dot') : null));
+}
+
+function openSheet(tab) {
+  if (tab) S.tab = tab;
+  if (!S.sheet) { S.sheet = makeHost('sheet'); document.body.append(S.sheet.host); }
+  drawSheet();
+}
+function closeSheet() { S.sheet?.host.remove(); S.sheet = null; }
+function drawAll() { drawLauncher(); drawSheet(); redrawCards(); }
+
+function drawSheet() {
+  if (!S.sheet) return;
+  const tabs = [['setup', 'Setup'], ['fns', 'Functions'], ['headers', 'Headers']];
+  const body = S.tab === 'fns' ? fnsTab() : S.tab === 'headers' ? headersTab() : setupTab();
+  S.sheet.box.replaceChildren(h('div.sheet',
+    h('header', h('div.tabs', tabs.map(([id, label]) => h('button' + (S.tab === id ? '.on' : ''), { onclick: () => { S.tab = id; drawSheet(); } }, label))), h('button.small.ghost', { onclick: closeSheet }, 'Close')),
+    h('div.body', body),
+  ));
+}
+
+function filePick(accept, multiple, fn) {
+  const i = h('input', { type: 'file', accept, multiple, style: { display: 'none' }, onchange: () => { fn(i.files); i.remove(); } });
+  document.body.append(i);
+  i.click();
+}
+
+function setupTab() {
+  const st = S.engineState;
+  const engineLine = st === 'ready' ? h('span.tag.ok', 'ready') : st === 'loading' ? h('span.tag.run', 'loading') : st === 'installing' ? h('span.tag.run', 'installing') : st === 'error' ? h('span.tag.bad', 'error') : h('span.tag.warn', 'not installed');
+  const t = S.engine?.target;
+  const prog = S.progress ? h('div', { style: { margin: '8px 0' } }, h('div.small.muted', S.progress.label || S.engineMsg), h('div.bar', h('i', { style: { width: Math.round((S.progress.f || 0) * 100) + '%' } }))) : null;
+  const p = t ? S.project.progress(t.functions.length) : null;
+  const focus = h('input', { type: 'text', placeholder: 'Optional first target, e.g. turbulenz::boundless::GetBackerTierRank' });
+  return [
+    h('div.section', h('h3', 'Engine'),
+      h('div.row', h('div.grow', 'Compiler, demangler, disassembler and headers'), engineLine),
+      S.engineMsg && st !== 'ready' ? h('div.small', { style: { color: st === 'error' ? 'var(--bad)' : 'var(--muted)', margin: '6px 0' } }, S.engineMsg) : null,
+      prog,
+      h('div.row', { style: { marginTop: '8px' } },
+        h('button.primary', { onclick: () => filePick('', true, async (files) => {
+          try { S.engineState = 'installing'; S.engineMsg = 'Saving engine files…'; drawSheet(); await installEngineFromFiles(files); enginePromise = null; await startEngine(); }
+          catch (e) { S.engineState = 'error'; S.engineMsg = e.message; drawSheet(); }
+        }) }, 'Load engine files'),
+        h('button', { onclick: async () => {
+          try { S.engineState = 'installing'; drawSheet(); await installEngine(S.settings.engineBase, (label, f) => { S.progress = { label: 'Downloading ' + label, f }; drawSheet(); }); S.progress = null; enginePromise = null; await startEngine(); }
+          catch (e) { S.engineState = 'error'; S.engineMsg = 'Download failed: ' + e.message; S.progress = null; drawSheet(); }
+        } }, 'Download'),
+        st === 'ready' ? h('button', { onclick: testCompiler }, 'Test compiler') : null),
+      h('div.small.muted', { style: { marginTop: '6px' } }, 'Pick all five files at once: clang.wasm.gz, cxxfilt.wasm.gz, iced.wasm.gz, sysroot.tar.gz, manifest.json.')),
+    h('div.section', h('h3', 'Binary'),
+      t ? h('div.small', `${S.project.binary?.name || 'binary'} · ${t.functions.length.toLocaleString()} functions · SDK ${t.m.sdk}`) : h('div.small.muted', S.project.binary ? `${S.project.binary.name} saved; loads with the engine.` : 'Not loaded. Pick the game’s dylib (x86-64).'),
+      p ? h('div', { style: { margin: '8px 0' } }, h('div.small', `${p.matched} matched · ${p.attempted} attempted`), h('div.bar', h('i', { style: { width: Math.max(0.5, (100 * p.matched) / p.total) + '%' } }))) : null,
+      h('div.row', { style: { marginTop: '6px' } }, h('button', { onclick: () => filePick('', false, (f) => f[0] && loadBinaryFile(f[0]).catch((e) => toast('Couldn’t read that binary: ' + e.message))) }, t ? 'Replace binary' : 'Load binary'))),
+    h('div.section', h('h3', 'Session'),
+      h('div.small.muted', 'Sends the brief (role, compiler, tools) to the model in this Arena chat. Use a model that writes code well; agent mode works best.'),
+      h('div', { style: { margin: '8px 0' } }, focus),
+      h('button.primary', { onclick: async () => {
+        if (!t) return toast('Load the engine and binary first.');
+        S.project.autoSteps = 0; S.paused = false;
+        const r = await send(brief({ projectId: S.project.id, info: t.info(), progress: S.project.progress(t.functions.length), headers: Object.keys(S.project.headers), focus: focus.value.trim() }));
+        if (r.ok) closeSheet();
+      } }, 'Start in this chat')),
+    h('div.section', h('h3', 'Settings'),
+      toggle('Run tool blocks automatically', 'autoRun'), toggle('Send results automatically', 'autoSend'), toggle('Fold harness messages', 'fold'),
+      h('div.row', h('div.grow.small', 'Automatic rounds before pausing'), h('input', { type: 'number', value: S.settings.maxAutoSteps, style: { width: '80px' }, onchange: (e) => { S.settings.maxAutoSteps = Math.max(1, +e.target.value || 30); saveSettings(S.settings); } })),
+      h('div.row', { style: { marginTop: '6px' } }, h('div.grow.small', 'Results size limit (characters)'), h('input', { type: 'number', value: S.settings.resultBudget, style: { width: '100px' }, onchange: (e) => { S.settings.resultBudget = Math.max(2000, +e.target.value || 14000); saveSettings(S.settings); } }))),
+    h('div.section', h('h3', 'Project'),
+      h('div.row',
+        h('button', { onclick: exportProject }, 'Export project'),
+        h('button', { onclick: () => filePick('application/json,.json', false, async (f) => { try { const d = JSON.parse(await f[0].text()); S.project = new Project(d.project || d); saveProject(S.project, true); drawAll(); toast('Project imported.'); } catch (e) { toast('Import failed: ' + e.message); } }) }, 'Import')),
+      h('div.small.muted', { style: { marginTop: '6px' } }, `Mac Decomp ${VERSION}. Your sources, headers and notes live in this browser; export now and then as a backup.`)),
+  ];
+}
+
+function toggle(label, key) {
+  return h('label.switch', h('input', { type: 'checkbox', checked: !!S.settings[key], onchange: (e) => { S.settings[key] = e.target.checked; saveSettings(S.settings); } }), h('span', label));
+}
+
+async function testCompiler() {
+  S.progress = { label: 'Compiling a test function…', f: 0.5 }; drawSheet();
+  try {
+    const t0 = Date.now();
+    const r = await S.engine.compile('extern "C" int dc_test(int a, int b) { return a * b + 7; }');
+    S.progress = null;
+    toast(r.ok ? `Compiler works: ${r.obj.functions.length} function compiled in ${((Date.now() - t0) / 1000).toFixed(1)} s.` : 'Compiler error: ' + r.errors.slice(0, 200), null, 9000);
+  } catch (e) { S.progress = null; toast('Compiler failed: ' + e.message, null, 12000); }
+  drawSheet();
+}
+
+function exportProject() {
+  const blob = new Blob([JSON.stringify({ app: 'mac-decomp', version: VERSION, exported: new Date().toISOString(), project: S.project.toJSON() }, null, 1)], { type: 'application/json' });
+  const a = h('a', { href: URL.createObjectURL(blob), download: `mac-decomp-project-${new Date().toISOString().slice(0, 10)}.json` });
+  document.body.append(a); a.click(); a.remove();
+}
+
+let fnQuery = '', fnSel = null;
+function fnsTab() {
+  const t = S.engine?.target;
+  if (!t) return h('div.muted', 'Load the engine and the binary in Setup first.');
+  if (fnSel) return fnDetail(t, fnSel);
+  const input = h('input', { type: 'search', value: fnQuery, placeholder: 'Search names (regex) or 0xaddress', oninput: (e) => { fnQuery = e.target.value; clearTimeout(input.t); input.t = setTimeout(() => { drawSheet(); setTimeout(() => { const i = S.sheet?.root.querySelector('input[type=search]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 0); }, 250); } });
+  let list;
+  if (fnQuery.trim()) list = t.find(fnQuery.trim(), 150);
+  else {
+    const touched = Object.entries(S.project.fns).filter(([, v]) => v.status).sort((a, b) => (b[1].updated || 0) - (a[1].updated || 0)).map(([n]) => t.fnByName.get(n)).filter(Boolean);
+    list = touched.length ? touched.slice(0, 150) : t.functions.filter((f) => /turbulenz::boundless/.test(f.pretty || '') && f.size < 120).slice(0, 60);
+  }
+  return [
+    input,
+    h('div.small.muted', { style: { margin: '8px 0' } }, fnQuery.trim() ? `${list.length} shown` : Object.keys(S.project.fns).length ? 'Recently worked on' : 'Some small game functions to start with'),
+    h('div.list', list.map((f) => {
+      const s = S.project.fns[f.name];
+      return h('button.item', { onclick: () => { fnSel = f.name; drawSheet(); } },
+        h('div.row', h('div.n.grow', f.pretty || f.name), s?.status === 'matched' ? h('span.tag.ok', '✓') : s?.status ? h('span.tag.run', ((s.best || 0) * 100).toFixed(0) + '%') : null),
+        h('div.small.muted', `0x${f.addr.toString(16)} · ${f.size} bytes`));
+    })),
+  ];
+}
+
+function fnDetail(t, name) {
+  const f = t.fnByName.get(name);
+  const s = S.project.fns[name] || {};
+  const ins = t.disasm(f);
+  return [
+    h('button.small.ghost', { onclick: () => { fnSel = null; drawSheet(); } }, '‹ Functions'),
+    h('div', { style: { font: '600 13px/1.35 var(--mono)', wordBreak: 'break-all', margin: '6px 0' } }, f.pretty || f.name),
+    h('div.small.muted', `${f.name} · 0x${f.addr.toString(16)} · ${f.size} bytes · ${ins.length} instructions`),
+    h('div.row', { style: { margin: '10px 0' } },
+      s.status === 'matched' ? h('span.tag.ok', 'matched') : s.status ? h('span.tag.run', `best ${((s.best || 0) * 100).toFixed(1)}%`) : h('span.tag', 'not started'),
+      h('div.grow'),
+      h('button.small.primary', { onclick: async () => { const r = await send(`Next target: \`${f.pretty || f.name}\` (mangled \`${f.name}\`, ${f.size} bytes at 0x${f.addr.toString(16)}). Decompile it to matching source.`); if (r.ok) closeSheet(); } }, 'Ask the AI to do this one')),
+    s.note ? h('div.section', h('h3', 'Note'), h('div.small', { style: { whiteSpace: 'pre-wrap' } }, s.note)) : null,
+    s.source ? h('div.section', h('h3', 'Best source'), h('pre', s.source)) : null,
+    h('div.section', h('h3', 'Disassembly'), h('pre', ins.slice(0, 600).map((i) => `${('+' + i.off.toString(16)).padStart(6)}  ${i.text}`).join('\n') + (ins.length > 600 ? '\n…' : ''))),
+  ];
+}
+
+let headerSel = null;
+function headersTab() {
+  const names = Object.keys(S.project.headers).sort();
+  if (headerSel != null) {
+    const ta = h('textarea', { value: S.project.headers[headerSel] || '' });
+    return [
+      h('button.small.ghost', { onclick: () => { headerSel = null; drawSheet(); } }, '‹ Headers'),
+      h('div', { style: { font: '600 13px var(--mono)', margin: '6px 0 8px' } }, headerSel),
+      ta,
+      h('div.row.end', { style: { marginTop: '8px' } },
+        h('button', { onclick: () => { if (confirm(`Delete ${headerSel}?`)) { delete S.project.headers[headerSel]; save(); headerSel = null; drawSheet(); } } }, 'Delete'),
+        h('button.primary', { onclick: () => { S.project.headers[headerSel] = ta.value; save(); toast('Saved.'); } }, 'Save')),
+    ];
+  }
+  const nm = h('input', { type: 'text', placeholder: 'new_header.h' });
+  return [
+    h('div.small.muted', { style: { marginBottom: '8px' } }, 'Shared declarations every check can #include. The AI edits these with the `header` tool; you can too.'),
+    h('div.list', names.map((n) => h('button.item', { onclick: () => { headerSel = n; drawSheet(); } }, h('div.n', n), h('div.small.muted', `${S.project.headers[n].split('\n').length} lines`)))),
+    names.length ? null : h('div.muted.small', 'No headers yet.'),
+    h('div.row', { style: { marginTop: '12px' } }, h('div.grow', nm), h('button', { onclick: () => { const n = nm.value.trim(); if (!/^[\w./-]+\.(h|hpp|inc)$/.test(n)) return toast('Use a name like types.h'); S.project.headers[n] ||= ''; save(); headerSel = n; drawSheet(); } }, 'New')),
+  ];
+}
+
+// ---------- boot ----------
+
+async function boot() {
+  const style = document.createElement('style');
+  style.textContent = '[data-dc-hidden]{display:none!important}';
+  document.head.append(style);
+  S.settings = await loadSettings();
+  S.project = await loadProject();
+  drawLauncher();
+  startEngine();
+  new MutationObserver(() => { clearTimeout(boot.t); boot.t = setTimeout(scan, 250); }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  setInterval(() => { scan(); if (!launcher?.host.isConnected) drawLauncher(); }, 900);
+  scan();
+}
+
+if (!window.__macDecomp) {
+  window.__macDecomp = true;
+  boot().catch((e) => console.error('[DC] boot', e));
+}

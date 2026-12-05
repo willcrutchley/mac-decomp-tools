@@ -66,7 +66,7 @@ jobs:
       - name: Build clang.wasm
         run: |
           cd wbuild
-          ninja -k 0 clang 2>&1 | tee build.log | grep -E '^FAILED|error:|undefined symbol' | head -300 || true
+          ninja -k 0 clang llvm-cxxfilt 2>&1 | tee build.log | grep -E '^FAILED|error:|undefined symbol' | head -300 || true
           ccache --show-stats | head -12
           test -f bin/clang-6.0 || test -f bin/clang
 
@@ -89,6 +89,7 @@ jobs:
         run: |
           mkdir -p pkg/bin
           cp -L wbuild/bin/clang pkg/bin/clang.wasm
+          cp -L wbuild/bin/llvm-cxxfilt pkg/bin/cxxfilt.wasm
           cp -r wbuild/lib/clang pkg/lib-clang
           ls -la pkg/bin
           tar -C pkg -cJf clang-wasm-$TAG.tar.xz .
@@ -97,4 +98,15 @@ jobs:
         with:
           name: clang-wasm-${{ env.TAG }}
           path: clang-wasm-${{ env.TAG }}.tar.xz
+          retention-days: 30
+
+      - name: Engine files for the phone (the five files the userscript loads)
+        run: |
+          mkdir -p clangpkg && tar -xJf clang-wasm-$TAG.tar.xz -C clangpkg
+          tools/assemble-engine.sh clangpkg engine-files
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-files
+          path: engine-files/
           retention-days: 30

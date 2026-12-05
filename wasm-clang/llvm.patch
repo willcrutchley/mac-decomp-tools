@@ -165,6 +165,22 @@ index ec951f33..35071012 100644
    SmallString<256> StoredHostID;
    if (getHostID(StoredHostID))
      return true; // Conservatively assume it's executing on error.
+diff --git a/lib/Support/MemoryBuffer.cpp b/lib/Support/MemoryBuffer.cpp
+index c709fc41..b181be1b 100644
+--- a/lib/Support/MemoryBuffer.cpp
++++ b/lib/Support/MemoryBuffer.cpp
+@@ -313,6 +313,11 @@ static bool shouldUseMmap(int FD,
+                           bool RequiresNullTerminator,
+                           int PageSize,
+                           bool IsVolatile) {
++#ifdef __wasi__
++  // WASI's emulated mmap copies exactly FileSize bytes, so there is no
++  // implicit zero page after the data; always read into a heap buffer.
++  return false;
++#endif
+   // mmap may leave the buffer without null terminator if the file size changed
+   // by the time the last page is mapped in, so avoid it if the file size is
+   // likely to change.
 diff --git a/lib/Support/Program.cpp b/lib/Support/Program.cpp
 index 4212323b..3ef62314 100644
 --- a/lib/Support/Program.cpp

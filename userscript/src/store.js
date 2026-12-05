@@ -1,0 +1,99 @@
+// IndexedDB storage: engine files, the binary, caches, and the project (per-function state, headers, notes).
+
+const DB = 'mac-decomp';
+let dbp = null;
+function db() {
+  if (dbp) return dbp;
+  dbp = new Promise((resolve, reject) => {
+    const r = indexedDB.open(DB, 1);
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      if (!d.objectStoreNames.contains('kv')) d.createObjectStore('kv');
+      if (!d.objectStoreNames.contains('blobs')) d.createObjectStore('blobs');
+    };
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+  return dbp;
+}
+async function tx(store, mode, fn) {
+  const d = await db();
+  return new Promise((resolve, reject) => {
+    const t = d.transaction(store, mode);
+    const s = t.objectStore(store);
+    const req = fn(s);
+    t.oncomplete = () => resolve(req?.result);
+    t.onerror = () => reject(t.error);
+    t.onabort = () => reject(t.error || new Error('IndexedDB transaction aborted'));
+  });
+}
+export const kvGet = (k) => tx('kv', 'readonly', (s) => s.get(k));
+export const kvSet = (k, v) => tx('kv', 'readwrite', (s) => s.put(v, k));
+export const kvDel = (k) => tx('kv', 'readwrite', (s) => s.delete(k));
+export const blobGet = (k) => tx('blobs', 'readonly', (s) => s.get(k));
+export const blobSet = (k, v) => tx('blobs', 'readwrite', (s) => s.put(v, k));
+export const blobDel = (k) => tx('blobs', 'readwrite', (s) => s.delete(k));
+
+export const DEFAULT_SETTINGS = {
+  engineBase: 'https://willcrutchley.github.io/mac-decomp-tools/engine/',
+  autoRun: true, // run dc blocks as soon as a reply finishes
+  autoSend: true, // send results without waiting for me
+  maxAutoSteps: 30, // consecutive automatic result messages before pausing
+  resultBudget: 14000, // characters per results message
+  fold: true, // fold harness messages in the transcript
+};
+
+/**
+ * Project = everything about the decomp that isn't the binary:
+ * fns: {mangled: {status: 'attempted'|'matched', best: ratio, source, note, updated}}
+ * headers: {name: text}; ran: {blockKey: {at, summary}} so blocks never run twice.
+ */
+export class Project {
+  constructor(data = {}) {
+    this.id = data.id || 'p' + Math.random().toString(36).slice(2, 8);
+    this.fns = data.fns || {};
+    this.headers = data.headers || {};
+    this.ran = data.ran || {};
+    this.binary = data.binary || null; // {name, size, sha}
+    this.log = data.log || [];
+    this.autoSteps = data.autoSteps || 0;
+  }
+  toJSON() {
+    return { id: this.id, fns: this.fns, headers: this.headers, ran: this.ran, binary: this.binary, log: this.log.slice(-200), autoSteps: this.autoSteps };
+  }
+  fn(name) { return (this.fns[name] ||= {}); }
+  progress(total) {
+    let matched = 0, attempted = 0;
+    for (const f of Object.values(this.fns)) {
+      if (f.status === 'matched') matched++;
+      else if (f.status === 'attempted') attempted++;
+    }
+    return { matched, attempted, total };
+  }
+  /** Record a check result; keeps the best source per function. */
+  recordCheck(name, ratio, exact, source) {
+    const f = this.fn(name);
+    const better = f.best == null || ratio > f.best || exact;
+    if (better) { f.best = ratio; f.source = source; }
+    if (exact) f.status = 'matched';
+    else if (f.status !== 'matched') f.status = 'attempted';
+    f.updated = Date.now();
+    return better;
+  }
+}
+
+let saveTimer = null;
+export async function loadProject() {
+  const d = await kvGet('project');
+  return new Project(d || {});
+}
+export function saveProject(p, now = false) {
+  clearTimeout(saveTimer);
+  const go = () => kvSet('project', p.toJSON()).catch((e) => console.error('[DC] save', e));
+  if (now) return go();
+  saveTimer = setTimeout(go, 400);
+}
+export async function loadSettings() {
+  return { ...DEFAULT_SETTINGS, ...((await kvGet('settings')) || {}) };
+}
+export const saveSettings = (s) => kvSet('settings', s);

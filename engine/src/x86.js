@@ -61,7 +61,7 @@ export function disasm(bytes, addr, { resolve = () => null, fnStart = addr, fnEn
       const memSize = iced.MemorySizeExt.size(ins.memorySize);
       const r = resolve({ kind: 'mem', target: t, off, len, insn: ins, memSize });
       ref = r;
-      const m = /\[(0x[0-9a-f]+)\]/.exec(text);
+      const m = /\[(0x[0-9a-f]+|0)\]/.exec(text);
       if (m) {
         text = text.replace(m[0], '[rip+' + (r ? r.text : m[1]) + ']');
         norm = norm.replace(m[0], '[rip+' + (r ? r.norm : '?') + ']');
