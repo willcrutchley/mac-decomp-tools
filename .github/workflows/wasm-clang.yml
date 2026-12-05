@@ -1,0 +1,75 @@
+name: Build Apple clang 10.0.0 for WebAssembly
+
+# Cross-compiles Apple's clang (swift-4.2.1-RELEASE = Apple clang 10.0.0, Xcode 10.0/10.1)
+# to wasm32-wasi so it can run inside a browser. Patches live in wasm-clang/.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/wasm-clang.yml
+      - wasm-clang/**
+
+env:
+  TAG: swift-4.2.1-RELEASE
+  WASI_SDK: 25
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      - name: Fetch sources and WASI SDK
+        run: |
+          sudo apt-get install -y -qq ninja-build >/dev/null
+          git clone -q --depth 1 --branch $TAG https://github.com/apple/swift-llvm.git llvm
+          git clone -q --depth 1 --branch $TAG https://github.com/apple/swift-clang.git llvm/tools/clang
+          (cd llvm && git apply ../wasm-clang/llvm.patch)
+          if [ -s wasm-clang/clang.patch ]; then (cd llvm/tools/clang && git apply ../../../wasm-clang/clang.patch); fi
+          curl -sL https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$WASI_SDK/wasi-sdk-$WASI_SDK.0-x86_64-linux.tar.gz | tar xz
+          mv wasi-sdk-$WASI_SDK.0-x86_64-linux wasi-sdk
+
+      - name: Build native table generators
+        run: |
+          mkdir native && cd native
+          cmake -G Ninja ../llvm -DCMAKE_BUILD_TYPE=Release -DLLVM_TARGETS_TO_BUILD=X86 \
+            -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
+            -DLLVM_ENABLE_TERMINFO=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_LIBXML2=OFF \
+            -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_CXX_FLAGS="-include cstdint -include limits -w" -Wno-dev
+          ninja llvm-tblgen clang-tblgen
+
+      - name: Configure wasm build
+        run: wasm-clang/configure.sh "$PWD/llvm" "$PWD/wasi-sdk" "$PWD/native/bin" "$PWD/wbuild"
+
+      - name: Build clang.wasm
+        run: |
+          cd wbuild
+          ninja -k 0 clang 2>&1 | tee build.log | grep -E '^FAILED|error:|undefined symbol' | head -300 || true
+          test -f bin/clang-6.0 || test -f bin/clang
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: wbuild/build.log
+          retention-days: 14
+
+      - name: Package
+        run: |
+          mkdir -p pkg/bin
+          cp -L wbuild/bin/clang pkg/bin/clang.wasm
+          cp -r wbuild/lib/clang pkg/lib-clang
+          ls -la pkg/bin
+          tar -C pkg -cJf clang-wasm-$TAG.tar.xz .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clang-wasm-${{ env.TAG }}
+          path: clang-wasm-${{ env.TAG }}.tar.xz
+          retention-days: 30
