@@ -120,7 +120,7 @@ async function runBlocks(cards, { auto }) {
     S.running = false;
   }
   if (!results.length) return;
-  const msg = resultsMessage(S.project.id, results, S.settings.resultBudget);
+  const msg = resultsMessage(S.project.id, results, S.settings.resultBudget === 14000 ? 40000 : S.settings.resultBudget);
   if (auto) {
     S.project.autoSteps = (S.project.autoSteps || 0) + 1;
     if (S.project.autoSteps > S.settings.maxAutoSteps) {
@@ -324,7 +324,7 @@ function setupTab() {
     h('div.section', h('h3', 'Settings'),
       toggle('Run tool blocks automatically', 'autoRun'), toggle('Send results automatically', 'autoSend'), toggle('Fold harness messages', 'fold'),
       h('div.row', h('div.grow.small', 'Automatic rounds before pausing'), h('input', { type: 'number', value: S.settings.maxAutoSteps, style: { width: '80px' }, onchange: (e) => { S.settings.maxAutoSteps = Math.max(1, +e.target.value || 30); saveSettings(S.settings); } })),
-      h('div.row', { style: { marginTop: '6px' } }, h('div.grow.small', 'Results size limit (characters)'), h('input', { type: 'number', value: S.settings.resultBudget, style: { width: '100px' }, onchange: (e) => { S.settings.resultBudget = Math.max(2000, +e.target.value || 14000); saveSettings(S.settings); } }))),
+      h('div.row', { style: { marginTop: '6px' } }, h('div.grow.small', 'Results size limit (characters)'), h('input', { type: 'number', value: S.settings.resultBudget, style: { width: '100px' }, onchange: (e) => { S.settings.resultBudget = Math.max(2000, +e.target.value || 40000); saveSettings(S.settings); } }))),
     h('div.section', h('h3', 'Project'),
       h('div.row',
         h('button', { onclick: exportProject }, 'Export project'),

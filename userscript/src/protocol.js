@@ -3,6 +3,7 @@
 export const TOOLS = {
   info: { args: '', about: 'binary facts, compiler, project progress' },
   find: { args: '<regex|name|0xaddr>', about: 'search functions (demangled names); shows address, size and status' },
+  more: { args: '', about: 'the next part of an earlier output that was too long for one message (nothing is lost, it is just paged)' },
   disasm: { args: '<function>', about: 'symbolised disassembly of one function (calls, strings and constants named)' },
   xrefs: { args: '<function>', about: 'callers and callees (first use indexes the binary; takes a while once)' },
   strings: { args: '<regex>', about: 'C strings in the binary and the functions that use them' },
@@ -105,7 +106,10 @@ ${focus ? `\n## Start with\n${focus}\n` : '\nStart by asking me what to work on,
 }
 
 /** Results message for a batch of executed commands. */
-export function resultsMessage(projectId, results, budget = 14000) {
+// Output that didn't fit in one message waits here; the `more` tool hands it out in order. Nothing is ever dropped.
+export const PAGER = [];
+
+export function resultsMessage(projectId, results, budget = 40000) {
   const parts = results.map((r) => ({ head: `### ${r.tool}${r.args ? ' ' + r.args : ''}`, body: r.output || '', error: r.error }));
   const fixed = parts.reduce((n, p) => n + p.head.length + 20, 0);
   let room = Math.max(1500, budget - fixed);
@@ -113,7 +117,13 @@ export function resultsMessage(projectId, results, budget = 14000) {
   parts.forEach((p, i) => {
     const share = Math.floor(room / (parts.length - i));
     let body = p.error ? `Error: ${p.error}` : p.body;
-    if (body.length > share) body = body.slice(0, share - 60) + `\n… (${body.length - share + 60} more characters cut; ask for less)`;
+    if (body.length > share) {
+      let cut = body.lastIndexOf('\n', share - 80);
+      if (cut < share / 2) cut = share - 80;
+      const rest = body.slice(cut + 1);
+      body = body.slice(0, cut) + `\n… output continues (${rest.split('\n').length} more lines). Run \`more\` to get the next part.`;
+      PAGER.push({ tool: p.head.replace(/^### /, ''), rest });
+    }
     room -= body.length;
     out.push(p.head, '```', body || '(no output)', '```');
   });

@@ -39,7 +39,7 @@ export const DEFAULT_SETTINGS = {
   autoRun: true, // run dc blocks as soon as a reply finishes
   autoSend: true, // send results without waiting for me
   maxAutoSteps: 30, // consecutive automatic result messages before pausing
-  resultBudget: 14000, // characters per results message
+  resultBudget: 40000, // characters per results message; longer output is paged with `more`, never cut
   fold: true, // fold harness messages in the transcript
 };
 

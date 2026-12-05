@@ -1,5 +1,6 @@
 // Execute dc commands against the engine and the project. Each returns {output, summary, data}.
 import { kvGet, kvSet } from './store.js';
+import { PAGER } from './protocol.js';
 
 const hex = (n) => '0x' + n.toString(16);
 const pct = (r) => (r * 100).toFixed(1) + '%';
@@ -63,6 +64,12 @@ export function makeTools(ctx) {
       if (!args) throw new Error('find needs a pattern.');
       const hits = T().find(args, 60);
       return { output: hits.length ? hits.map(line).join('\n') + (hits.length === 60 ? '\n… (first 60; narrow the pattern)' : '') : 'No matches.', summary: `${hits.length} hits` };
+    },
+
+    async more() {
+      const p = PAGER.shift();
+      if (!p) return { output: 'Nothing more is waiting.', summary: 'nothing pending' };
+      return { output: `(continued from: ${p.tool})\n` + p.rest, summary: 'next part' };
     },
 
     async disasm({ args }) {
