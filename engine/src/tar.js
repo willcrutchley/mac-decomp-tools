@@ -1,6 +1,18 @@
 // Read a (optionally gzipped) ustar archive into {path: Uint8Array}.
 
+// Accept Uint8Array / ArrayBuffer / view / Blob, even from another realm (Safari IndexedDB, userscript sandbox).
+export async function toU8(x) {
+  if (x instanceof Uint8Array) return x;
+  if (x && typeof x.arrayBuffer === 'function') return new Uint8Array(await x.arrayBuffer());
+  if (ArrayBuffer.isView(x)) return new Uint8Array(x.buffer, x.byteOffset, x.byteLength);
+  if (x instanceof ArrayBuffer || Object.prototype.toString.call(x) === '[object ArrayBuffer]') return new Uint8Array(x);
+  throw new Error('Unsupported binary type: ' + Object.prototype.toString.call(x));
+}
+// Exact ArrayBuffer copy for WebAssembly.compile/instantiate.
+export const toAB = (u8) => u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+
 export async function gunzip(u8) {
+  u8 = await toU8(u8);
   if (!(u8[0] === 0x1f && u8[1] === 0x8b)) return u8;
   const ds = new DecompressionStream('gzip');
   const stream = new Blob([u8]).stream().pipeThrough(ds);

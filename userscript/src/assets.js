@@ -1,6 +1,6 @@
 // Download the engine (compiler, demangler, disassembler, headers) once and keep it in IndexedDB.
 import { blobGet, blobSet, kvGet, kvSet } from './store.js';
-import { gunzip, untar } from '../../engine/src/tar.js';
+import { gunzip, untar, toAB } from '../../engine/src/tar.js';
 
 /* global GM */
 function gmFetch(url, onProgress) {
@@ -101,13 +101,13 @@ export async function loadEngineAssets(progress = () => {}) {
     return gunzip(b);
   };
   progress('disassembler', 0.05);
-  const iced = await get('iced.wasm.gz');
+  const iced = toAB(await get('iced.wasm.gz'));
   progress('demangler', 0.15);
-  const cxxfilt = await WebAssembly.compile(await get('cxxfilt.wasm.gz'));
+  const cxxfilt = await WebAssembly.compile(toAB(await get('cxxfilt.wasm.gz')));
   progress('headers', 0.3);
   const sysFiles = untar(await get('sysroot.tar.gz'), '/sys');
   progress('compiler', 0.5);
-  const clang = await WebAssembly.compile(await get('clang.wasm.gz'));
+  const clang = await WebAssembly.compile(toAB(await get('clang.wasm.gz')));
   progress('ready', 1);
   return { iced, cxxfilt, clang, sysFiles };
 }
