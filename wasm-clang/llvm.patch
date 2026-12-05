@@ -298,26 +298,27 @@ index 5d89c0e5..8096280f 100644
      }
 diff --git a/lib/Support/Wasi/Program.inc b/lib/Support/Wasi/Program.inc
 new file mode 100644
-index 00000000..87ec6d27
+index 00000000..b4c35b39
 --- /dev/null
 +++ b/lib/Support/Wasi/Program.inc
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,36 @@
 +//===- Wasi/Program.inc - WASI has no processes -----------------*- C++ -*-===//
 +// clang runs as a single -cc1 invocation in WASI, so spawning is never needed.
 +#include "llvm/Support/FileSystem.h"
 +#include "llvm/Support/raw_ostream.h"
 +#include "llvm/Support/Errc.h"
-+namespace llvm {
-+using namespace sys;
-+ProcessInfo::ProcessInfo() : Pid(0), ReturnCode(0) {}
-+ErrorOr<std::string> sys::findProgramByName(StringRef Name, ArrayRef<StringRef> Paths) {
-+  return errc::no_such_file_or_directory;
-+}
++// Declared at file scope in Program.cpp, so it must live outside namespace llvm.
 +static bool Execute(ProcessInfo &PI, StringRef Program, const char **Args,
 +                    const char **Envp, ArrayRef<Optional<StringRef>> Redirects,
 +                    unsigned MemoryLimit, std::string *ErrMsg) {
 +  if (ErrMsg) *ErrMsg = "process execution is not supported on WASI";
 +  return false;
++}
++namespace llvm {
++using namespace sys;
++ProcessInfo::ProcessInfo() : Pid(0), ReturnCode(0) {}
++ErrorOr<std::string> sys::findProgramByName(StringRef Name, ArrayRef<StringRef> Paths) {
++  return errc::no_such_file_or_directory;
 +}
 +ProcessInfo sys::Wait(const ProcessInfo &PI, unsigned SecondsToWait,
 +                      bool WaitUntilTerminates, std::string *ErrMsg) {
