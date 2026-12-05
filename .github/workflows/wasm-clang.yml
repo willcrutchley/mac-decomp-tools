@@ -24,6 +24,11 @@ jobs:
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
 
+      - name: Pin CMake 3.x (CMake 4 rejects LLVM 6's build files)
+        run: |
+          pipx install 'cmake==3.31.*'
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
       - name: Fetch sources and WASI SDK
         run: |
           sudo apt-get install -y -qq ninja-build >/dev/null
@@ -36,6 +41,7 @@ jobs:
 
       - name: Build native table generators
         run: |
+          cmake --version | head -1
           mkdir native && cd native
           cmake -G Ninja ../llvm -DCMAKE_BUILD_TYPE=Release -DLLVM_TARGETS_TO_BUILD=X86 \
             -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
