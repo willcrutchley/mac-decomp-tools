@@ -44,7 +44,7 @@ export async function download(url, onProgress) {
 }
 
 async function sha256(u8) {
-  const h = await crypto.subtle.digest('SHA-256', u8);
+  const h = await crypto.subtle.digest('SHA-256', u8.slice().buffer);
   return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 

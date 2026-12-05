@@ -6,6 +6,7 @@ import { makeTools } from './tools.js';
 import { loadProject, saveProject, loadSettings, saveSettings, blobGet, blobSet, kvGet, kvSet, Project } from './store.js';
 import { installEngine, installEngineFromFiles, engineInstalled, loadEngineAssets } from './assets.js';
 import { Engine } from '../../engine/src/engine.js';
+import { toU8 } from '../../engine/src/tar.js';
 
 const VERSION = '__VERSION__';
 const S = {
@@ -24,7 +25,7 @@ const tools = () => makeTools({ engine: S.engine, project: S.project, save, onPr
 // ---------- engine & binary ----------
 
 async function sha256Hex(u8) {
-  const d = await crypto.subtle.digest('SHA-256', u8);
+  const d = await crypto.subtle.digest('SHA-256', u8.slice().buffer);
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
@@ -34,15 +35,18 @@ function startEngine() {
   enginePromise = (async () => {
     if (!(await engineInstalled())) { S.engineState = 'none'; enginePromise = null; return null; }
     S.engineState = 'loading'; drawAll();
+    let stage = 'loading files';
     try {
       const assets = await loadEngineAssets((label, f) => { S.engineMsg = `Loading ${label}…`; S.progress = { label: S.engineMsg, f }; drawSheet(); });
+      stage = 'starting compiler/disassembler';
       const eng = await new Engine().init(assets);
       const bin = await blobGet('binary');
       if (bin) {
         S.engineMsg = 'Reading the binary…'; drawSheet();
         const sha = S.project.binary?.sha;
         const dm = sha ? await kvGet('demangled:' + sha) : null;
-        const t = await eng.loadTarget(bin, { demangled: dm });
+        stage = 'reading the binary';
+        const t = await eng.loadTarget(await toU8(bin), { demangled: dm });
         if (!dm && sha) await kvSet('demangled:' + sha, t.functions.map((f) => f.pretty));
       }
       S.engine = eng; S.engineState = 'ready'; S.engineMsg = ''; S.progress = null;
@@ -50,7 +54,7 @@ function startEngine() {
       return eng;
     } catch (e) {
       console.error('[DC] engine', e);
-      S.engineState = 'error'; S.engineMsg = String(e.message || e); S.progress = null; enginePromise = null;
+      S.engineState = 'error'; S.engineMsg = `[${stage}] ` + String(e.message || e) + ' · ' + String(e.stack || '').split('\n').slice(0, 3).join(' | ').slice(0, 300); S.progress = null; enginePromise = null;
       drawAll();
       return null;
     }

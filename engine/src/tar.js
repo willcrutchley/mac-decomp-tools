@@ -1,3 +1,4 @@
+import { gunzipSync } from 'fflate';
 // Read a (optionally gzipped) ustar archive into {path: Uint8Array}.
 
 // Accept Uint8Array / ArrayBuffer / view / Blob, even from another realm (Safari IndexedDB, userscript sandbox).
@@ -14,9 +15,7 @@ export const toAB = (u8) => u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.by
 export async function gunzip(u8) {
   u8 = await toU8(u8);
   if (!(u8[0] === 0x1f && u8[1] === 0x8b)) return u8;
-  const ds = new DecompressionStream('gzip');
-  const stream = new Blob([u8]).stream().pipeThrough(ds);
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  return gunzipSync(u8);
 }
 
 export function untar(u8, prefix = '') {
