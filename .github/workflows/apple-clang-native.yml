@@ -1,0 +1,64 @@
+name: Build Apple clang (native Linux)
+
+# Builds Apple's open-source clang from the Swift release branches, which is what
+# Xcode's "Apple clang" is cut from:
+#   swift-4.2.x -> Apple clang 10.0.0 (Xcode 10.0/10.1)
+#   swift-5.0.x -> Apple clang 10.0.1 (Xcode 10.2/10.3)
+# Native Linux builds are used to confirm which one matches the original binary
+# before the WebAssembly build.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/apple-clang-native.yml
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: [swift-5.0.1-RELEASE, swift-4.2.1-RELEASE]
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Build clang in an Ubuntu 18.04 container (GCC 7 compiles this LLVM era cleanly)
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          docker run --rm -v "$GITHUB_WORKSPACE/out:/out" -e TAG=${{ matrix.tag }} ubuntu:18.04 bash -euxc '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y -qq build-essential cmake ninja-build python git ca-certificates >/dev/null
+            cd /
+            git clone -q --depth 1 --branch "$TAG" https://github.com/apple/swift-llvm.git llvm
+            git clone -q --depth 1 --branch "$TAG" https://github.com/apple/swift-clang.git llvm/tools/clang
+            mkdir build && cd build
+            cmake -G Ninja ../llvm \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DLLVM_TARGETS_TO_BUILD=X86 \
+              -DLLVM_ENABLE_ASSERTIONS=OFF \
+              -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
+              -DLLVM_ENABLE_TERMINFO=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_LIBXML2=OFF \
+              -DCLANG_ENABLE_ARCMT=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
+              -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
+            ninja clang
+            ./bin/clang --version
+            mkdir -p /out/apple-clang/bin
+            cp -L bin/clang /out/apple-clang/bin/clang
+            strip /out/apple-clang/bin/clang
+            cp -r lib/clang /out/apple-clang/lib-clang
+            ./bin/clang --version > /out/apple-clang/VERSION
+          '
+          tar -C out -cJf apple-clang-${{ matrix.tag }}-linux-x86_64.tar.xz apple-clang
+          ls -la *.tar.xz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apple-clang-${{ matrix.tag }}-linux-x86_64
+          path: apple-clang-${{ matrix.tag }}-linux-x86_64.tar.xz
+          retention-days: 30
