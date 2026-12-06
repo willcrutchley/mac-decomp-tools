@@ -19,7 +19,7 @@ Dear ImGui's 32-bit draw index.
 | MPack | none public | tag `v0.8.2` | two extra struct fields (seen only in the binary) | Yes: struct layout |
 | LMDB | none (upstream `mdb.master` 7edf504) | — | compiled as C++ (needs 44 casts) | Yes: C++ name mangling |
 | HSLuv (hsluv-c) | none | commit e8757fa (2018-12-17) | local edit: `xyz2luv` skips its divisions when X or Y is exactly 0 | Yes (2 functions) |
-| PCRE 8.36/8.37 + pcrecpp | none | release 8.36 or 8.37 | not pinned down (configuration or local change) | Unknown |
+| PCRE 8.37 + pcrecpp | none | release 8.37 | none: stock, built with Apple clang 7.x | Yes (19/21 C, 63/67 C++) |
 | zlib 1.2.7, libpng 1.6.18, libjpeg 8d, LZ4 1.7.5, curl 7.62.0, rg_etc1 1.04 | none | stock | none found | — |
 
 ## Dear ImGui (`boundless_imgui`)
@@ -120,11 +120,18 @@ colours finite. libfetch applies the edit automatically.
 ## PCRE (no fork)
 
 The error-message table compiled into the binary existed unchanged in PCRE's history only between
-2014-05-27 and 2015-06-14, so it is **release 8.36 or 8.37**. It was configured without UTF and
-Unicode-property support, and `pcrecpp` without `long long` support (`parse_longlong*` are 16-byte
-stubs). Neither release reproduces it yet: `pcrecpp.cc` reaches 22 of 65 functions with the game
-compiler and the C files 5 of 21 with Xcode 6 compilers, so some build setting or local change is
-still unknown.
+2014-05-27 and 2015-06-14, which left releases 8.36 and 8.37. Building both with every Apple clang
+(Xcode 6.0 to 8.2) settles it: **release 8.37**, built with **Apple clang from Xcode 7.0-7.2**
+(clang-700.0.72 and 700.1.81 give identical results) at **-O2** with **hidden symbol visibility**.
+Xcode 6 and 8 compilers reproduce almost nothing; 8.36 reproduces 12 of the 21 C functions, 8.37 19.
+
+Configuration: no UTF or Unicode-property support, `LINK_SIZE 2`, default limits, `HAVE_STRTOQ`
+(the binary's `parse_longlong_radix` calls `strtoq`). The C++ wrapper `pcrecpp.cc` is compiled as
+C++98 against that Xcode's libc++ headers (63 of 67 functions byte-identical). The only remaining
+differences are the symbol names that `lea` instructions use for local data, which the linker picks,
+plus `__clang_call_terminate`, which depends on the libc++abi in use.
+*Why (inferred):* PCRE came prebuilt as a static library from a 2015 Xcode 7 beta/GM era toolchain,
+compiled separately from the game, like the other old libraries.
 
 ## Stock libraries
 

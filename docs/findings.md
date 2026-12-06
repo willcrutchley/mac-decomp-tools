@@ -41,7 +41,7 @@ The 26 remaining differences are not the compiler:
 | jsoncpp | 1.8.4-tz1 | of the three Turbulenz candidates only 1.8.4 defines no function missing from the binary (394/394; 1.6.0: 369/382, 1.9.3: 370/404) | turbulenz/jsoncpp `1.8.4-tz1` | 18 / 459 identical, build options differ |
 | MPack | v0.8–v1.0 (unconfirmed), compiled as C++ | `mpack_*` symbols | ludocode/mpack | 12 / 95 (v1.0) |
 | rg_etc1 | unconfirmed | `rg_etc1::` symbols | richgel999/rg-etc1 (not public in the form used) | — |
-| PCRE / pcrecpp | unconfirmed | `pcrecpp.cc` static initialiser, `_pcre_*` | pcre.org | — |
+| PCRE / pcrecpp | 8.37 | `pcrecpp.cc` static initialiser, `_pcre_*` | pcre.org | — |
 | Audiokinetic Wwise | bank version 128 (2017.x) | `ProcessBankHeader` accepts bank version 0x80 | **closed source** | cannot be matched |
 | libc++ | Apple Xcode 10 (LLVM 6) | `NSt3__1` mangling | llvmorg-6.0.1 headers | follows from game code |
 
@@ -67,7 +67,7 @@ Notes: WASI has no processes, so run `-cc1` directly (the driver can't spawn it)
 | libwebsockets | 2.1 (Turbulenz) | Apple clang 8.0 (Xcode 8.2, clang-800.0.42.1), -O3 | 218 / 223 |
 | rg_etc1 | v1.04 (commit 083da9b) | game compiler, -O3 | 23 / 23 |
 | HSLuv | hsluv-c e8757fa (2018-12-17) | game compiler, -O3, as C++, with Turbulenz's zero guards | 6 / 6 |
-| PCRE | 8.36 or 8.37 (error table) | not pinned down | partial |
+| PCRE | 8.37 | Apple clang 7.0-7.2 (clang-700), -O2, hidden visibility; pcrecpp as C++98 | 19 / 21 C, 63 / 67 C++ |
 
 Apple's compilers are built from apple-oss-distributions/clang with `ci/build-apple-clang.sh` (clang 18 + libc++,
 one backported fix for clang-600). `libs/old-clang-prelude.h` lets their era of compiler parse the modern SDK
