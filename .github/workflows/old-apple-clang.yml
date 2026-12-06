@@ -71,7 +71,7 @@ jobs:
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
             apt-get install -y -qq build-essential cmake ninja-build python git ca-certificates >/dev/null
-            # keep the libc++ headers, then drop the runtime projects (Apple's drop has no test dirs for CMake)
+            # keep the libc++ headers, then drop the runtime projects (the drop has no test dirs for CMake)
             mkdir -p /keep && [ -d /llvm/projects/libcxx/include ] && cp -r /llvm/projects/libcxx/include /keep/libcxx-include || true
             rm -rf /llvm/projects/libcxx /llvm/projects/libcxxabi /llvm/projects/compiler-rt /llvm/projects/lldb /llvm/projects/test-suite /llvm/projects/dragonegg
             cd /
