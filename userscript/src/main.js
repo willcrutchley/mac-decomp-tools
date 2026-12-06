@@ -164,9 +164,20 @@ function sendLog(msg) {
   S.sendLog = [...(S.sendLog || []), new Date().toTimeString().slice(0, 8) + ' ' + msg].slice(-12);
   console.log('[DC] send', msg);
 }
+/** Id of the newest message in the transcript, or null when Arena's layout has no ids. */
+const lastMsgId = () => { const m = A.transcriptMessages(); return m.length ? m[m.length - 1].id : null; };
+/**
+ * Has the queued message reached the chat? With message ids: a user message newer than the one
+ * that was last when it was queued (counting bubbles fails once Arena unloads older messages).
+ */
+function delivered(ob) {
+  const m = A.transcriptMessages();
+  if (m.length && ob.lastId) { const last = m[m.length - 1]; return last.user && last.id !== ob.lastId; }
+  return A.resultBubbleCount(S.project.id) > ob.baseline;
+}
 function enqueue(text) {
   S.lastEnqueue = Date.now();
-  S.project.outbox = { text, path: A.chatPath(), baseline: A.resultBubbleCount(S.project.id), tries: 0, next: 0, at: Date.now() };
+  S.project.outbox = { text, path: A.chatPath(), baseline: A.resultBubbleCount(S.project.id), lastId: lastMsgId(), tries: 0, next: 0, at: Date.now() };
   save();
   sendLog('queued ' + text.length + ' chars');
   pumpOutbox();
@@ -178,7 +189,7 @@ async function pumpOutbox() {
     // a new chat gets its id in the URL after the first message: follow it
     if (!A.isConversation(ob.path) && A.isConversation()) { ob.path = A.chatPath(); save(); } else return;
   }
-  if (A.resultBubbleCount(S.project.id) > ob.baseline) { sendLog('delivered (seen in chat)'); S.project.outbox = null; save(); return; }
+  if (delivered(ob)) { sendLog('delivered (seen in chat)'); S.project.outbox = null; save(); return; }
   if (Date.now() < ob.next || A.isBusy()) return;
   S.sending = true;
   try {
@@ -194,7 +205,7 @@ async function pumpOutbox() {
       if (r.ok && r.sent) {
         for (let i = 0; i < 40; i++) {
           await A.sleep(250);
-          if (A.resultBubbleCount(S.project.id) > ob.baseline || A.isBusy()) { sendLog('confirmed'); S.project.outbox = null; save(); return; }
+          if (delivered(ob) || A.isBusy()) { sendLog('confirmed'); S.project.outbox = null; save(); return; }
         }
         sendLog('sent, but no new message appeared in 10 s; retrying');
       }
@@ -314,13 +325,13 @@ function autoRespond(last, all, now) {
   const quiet = now - S.lastReply.changed;
   const mine = all.filter((c) => c.msgId === last.id);
   const st = (S.project.auto[last.id] ||= {});
-  if (now - (S.lastEnqueue || 0) < 20000) { S.diag.auto = 'just answered; waiting for it to show'; return; }
+  const justAnswered = now - (S.lastEnqueue || 0) < 20000;
   if (mine.length) {
     if (mine.some((c) => !c.final || c.state === 'running')) { S.diag.auto = 'reply still settling'; return; }
     const ready = mine.filter((c) => c.state === 'ready');
     if (ready.length) { S.diag.auto = 'running the newest blocks'; S.nudges = 0; runBlocks(A.sortChrono(ready, (c) => c.el), { auto: true }); return; }
     // every block ran but no answer is in the chat (results lost, page reloaded, send failed): send them again
-    if (quiet < 8000 || (st.resent || 0) >= 3 || now - (st.at || 0) < 20000) { S.diag.auto = 'results sent; waiting for them to show'; return; }
+    if (justAnswered || quiet < 8000 || (st.resent || 0) >= 3 || now - (st.at || 0) < 20000) { S.diag.auto = 'results sent; waiting for them to show'; return; }
     const results = mine.flatMap((c) => S.project.ran[c.key]?.results || c.results || []);
     if (!results.length) { for (const c of mine) { delete S.project.ran[c.key]; c.state = 'ready'; } return; }
     st.resent = (st.resent || 0) + 1; st.at = now; save();
@@ -330,7 +341,7 @@ function autoRespond(last, all, now) {
   }
   // no tool block in the reply
   if (!S.settings.nudge) { S.diag.auto = 'reply has no tool block (automatic nudges are off)'; return; }
-  if (quiet < 4000) { S.diag.auto = 'reply still settling'; return; }
+  if (quiet < 4000 || justAnswered) { S.diag.auto = 'reply still settling'; return; }
   if (st.nudged) { S.diag.auto = 'nudged; waiting'; return; }
   if ((S.nudges || 0) >= MAX_NUDGES) { S.diag.auto = `stopped after ${MAX_NUDGES} replies without a tool block`; return; }
   S.nudges = (S.nudges || 0) + 1; st.nudged = true; st.at = now; save();
