@@ -116,7 +116,8 @@ export class SteamWeb extends Steam {
     const r = await this.api('ContentServerDirectory', 'GetServersForSteamPipe', 'CContentServerDirectory_GetServersForSteamPipe_Request', { cell_id: this.cell, max_servers: 20 }, 'CContentServerDirectory_GetServersForSteamPipe_Response', { token, get: true });
     const list = (r.servers || []).filter((s) => (s.type === 'SteamCache' || s.type === 'CDN') && s.https_support !== 'NA' && s.host);
     list.sort((a, b) => (a.type === 'CDN' ? 0 : 1) - (b.type === 'CDN' ? 0 : 1) || a.weighted_load - b.weighted_load);
-    this.cdn = list.map((s) => ({ host: s.vhost || s.host, type: s.type })).concat(CDN_FALLBACK.map((host) => ({ host, type: 'fallback' })));
+    const all = list.map((s) => ({ host: s.vhost || s.host, type: s.type })), fb = CDN_FALLBACK.map((host) => ({ host, type: 'fallback' }));
+    this.cdn = [...all.filter((x) => x.type === 'CDN'), ...all.filter((x) => x.type !== 'CDN').slice(0, 2), ...fb, ...all.filter((x) => x.type !== 'CDN').slice(2)];
     if (!this.cdn.length) throw new Error('Steam returned no content servers');
     return this.cdn;
   }

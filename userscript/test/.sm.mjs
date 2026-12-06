@@ -8626,7 +8626,7 @@ var init_client = __esm({
         const r3 = await this.cm.service("ContentServerDirectory.GetManifestRequestCode#1", "CContentServerDirectory_GetManifestRequestCode_Request", { app_id: appId, depot_id: depotId, manifest_id: manifestId, app_branch: branch }, "CContentServerDirectory_GetManifestRequestCode_Response");
         return r3.manifest_request_code;
       }
-      async cdnGet(path, { binary = true, tries = 10 } = {}) {
+      async cdnGet(path, { binary = true, tries = 40 } = {}) {
         const servers = [...await this.cdnServers()];
         const bad2 = /* @__PURE__ */ new Set();
         const errs = [];
@@ -8646,12 +8646,12 @@ var init_client = __esm({
             if (r3.status === 404) bad2.add(s2.host);
           } catch (e) {
             bad2.add(s2.host);
-            errs.push(s2.host + ": " + String(e.message).slice(0, 60));
+            errs.push(s2.host + ": " + String(e.message).slice(0, 40));
             this.log("steam: " + s2.host + " unreachable, trying the next server");
           }
           await sleep(200);
         }
-        throw new Error("No content server answered. " + errs.slice(-4).join("; "));
+        throw new Error("No content server answered. " + errs.filter((e, i, a) => a.findIndex((x) => x.split(":")[0] === e.split(":")[0]) === i).slice(-8).join("; "));
       }
       async manifest(appId, depotId, manifestId, branch = "public") {
         const key = await this.depotKey(appId, depotId);
@@ -8850,7 +8850,8 @@ ${body}\r
         const r3 = await this.api("ContentServerDirectory", "GetServersForSteamPipe", "CContentServerDirectory_GetServersForSteamPipe_Request", { cell_id: this.cell, max_servers: 20 }, "CContentServerDirectory_GetServersForSteamPipe_Response", { token, get: true });
         const list = (r3.servers || []).filter((s2) => (s2.type === "SteamCache" || s2.type === "CDN") && s2.https_support !== "NA" && s2.host);
         list.sort((a, b) => (a.type === "CDN" ? 0 : 1) - (b.type === "CDN" ? 0 : 1) || a.weighted_load - b.weighted_load);
-        this.cdn = list.map((s2) => ({ host: s2.vhost || s2.host, type: s2.type })).concat(CDN_FALLBACK.map((host) => ({ host, type: "fallback" })));
+        const all = list.map((s2) => ({ host: s2.vhost || s2.host, type: s2.type })), fb = CDN_FALLBACK.map((host) => ({ host, type: "fallback" }));
+        this.cdn = [...all.filter((x) => x.type === "CDN"), ...all.filter((x) => x.type !== "CDN").slice(0, 2), ...fb, ...all.filter((x) => x.type !== "CDN").slice(2)];
         if (!this.cdn.length) throw new Error("Steam returned no content servers");
         return this.cdn;
       }

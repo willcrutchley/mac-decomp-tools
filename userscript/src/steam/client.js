@@ -166,7 +166,7 @@ export class Steam {
     return r.manifest_request_code;
   }
 
-  async cdnGet(path, { binary = true, tries = 10 } = {}) {
+  async cdnGet(path, { binary = true, tries = 40 } = {}) {
     const servers = [...await this.cdnServers()];
     const bad = new Set(); const errs = [];
     for (let i = 0; i < tries; i++) {
@@ -178,10 +178,10 @@ export class Steam {
         errs.push(s.host + ': HTTP ' + r.status);
         if (r.status === 401 || r.status === 403) { if (i >= 2) break; } else bad.add(s.host);
         if (r.status === 404) bad.add(s.host);
-      } catch (e) { bad.add(s.host); errs.push(s.host + ': ' + String(e.message).slice(0, 60)); this.log('steam: ' + s.host + ' unreachable, trying the next server'); }
+      } catch (e) { bad.add(s.host); errs.push(s.host + ': ' + String(e.message).slice(0, 40)); this.log('steam: ' + s.host + ' unreachable, trying the next server'); }
       await sleep(200);
     }
-    throw new Error('No content server answered. ' + errs.slice(-4).join('; '));
+    throw new Error('No content server answered. ' + errs.filter((e, i, a) => a.findIndex((x) => x.split(':')[0] === e.split(':')[0]) === i).slice(-8).join('; '));
   }
 
   async manifest(appId, depotId, manifestId, branch = 'public') {
