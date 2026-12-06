@@ -3,7 +3,10 @@ import * as A from './arena.js';
 import { h, makeHost, diffPre, toast, setTheme } from './ui.js';
 import { isDcBlock, parseBlock, brief, resultsMessage, foldSummary, marker } from './protocol.js';
 import { makeTools } from './tools.js';
-import { loadProject, saveProject, loadSettings, saveSettings, blobGet, blobSet, blobDel, kvGet, kvSet, Project } from './store.js';
+import { loadProject, saveProject, loadSettings, saveSettings, blobGet, blobSet, blobDel, kvGet, kvSet, Project, kbBackend } from './store.js';
+import { KB } from './kb/store.js';
+import { knowledgeTab } from './kbtab.js';
+const KBASE = new KB(kbBackend); // the knowledge store (entities with evidence), shared by tools and the Knowledge tab
 import { installEngine, installEngineFromFiles, engineInstalled, loadEngineAssets, extraCompilerAssets } from './assets.js';
 import { Engine } from '../../engine/src/engine.js';
 import { LIBS, libById, classifyAll, libManifest } from './libs.js';
@@ -27,7 +30,7 @@ const S = {
 
 const fnv = (s) => { let x = 2166136261; for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 16777619); } return (x >>> 0).toString(36); };
 const save = () => saveProject(S.project);
-const tools = () => makeTools({ engine: S.engine, project: S.project, save, onProgress: (label, f) => { S.progress = f >= 1 ? null : { label, f }; redrawCards(); drawSheet(); } });
+const tools = () => makeTools({ engine: S.engine, project: S.project, kb: KBASE, save, onProgress: (label, f) => { S.progress = f >= 1 ? null : { label, f }; redrawCards(); drawSheet(); } });
 
 // ---------- engine & binary ----------
 
@@ -464,8 +467,9 @@ function drawAll() { drawLauncher(); drawSheet(); redrawCards(); }
 
 function drawSheet() {
   if (!S.sheet) return;
-  const tabs = [['setup', 'Setup'], ['assets', 'Assets'], ['fns', 'Functions'], ['classes', 'Classes'], ['headers', 'Headers']];
-  const body = S.tab === 'assets' ? assetsTab(assetsCtx) : S.tab === 'fns' ? fnsTab() : S.tab === 'classes' ? classesTab(S, classCtx) : S.tab === 'headers' ? headersTab() : setupTab();
+  const tabs = [['setup', 'Setup'], ['kb', 'Knowledge'], ['assets', 'Assets'], ['fns', 'Functions'], ['classes', 'Classes'], ['headers', 'Headers']];
+  if (S.tab === 'kb') kbImportOnce();
+  const body = S.tab === 'kb' ? knowledgeTab(kbCtx) : S.tab === 'assets' ? assetsTab(assetsCtx) : S.tab === 'fns' ? fnsTab() : S.tab === 'classes' ? classesTab(S, classCtx) : S.tab === 'headers' ? headersTab() : setupTab();
   S.sheet.box.replaceChildren(h('div.sheet',
     h('header', h('div.tabs', tabs.map(([id, label]) => h('button' + (S.tab === id ? '.on' : ''), { onclick: () => { S.tab = id; drawSheet(); } }, label))), h('button.small.ghost', { onclick: closeSheet }, 'Close')),
     h('div.body', body),
@@ -481,6 +485,15 @@ const assetsCtx = {
   useBinary: async (name, bytes) => { try { await loadBinaryFile(new File([bytes], name)); toast(name + ' loaded as the binary.'); } catch (e) { toast('Couldn’t load it: ' + e.message); } },
   addImage: async (name, bytes) => { try { await addImageFile(new File([bytes], name)); } catch (e) { toast('Couldn’t add it: ' + e.message); } },
 };
+
+// Knowledge tab: on first open with the engine ready, import what the harness already knows (source files, Objective-C classes, headers, notes).
+const kbCtx = { kb: KBASE, toast, redraw: () => { if (S.sheet && S.tab === 'kb') drawSheet(); } };
+let kbImporting = false;
+function kbImportOnce() {
+  if (kbImporting || !S.engine?.target) return;
+  kbImporting = true;
+  tools().kb({ args: '', sections: {} }).then(() => kbCtx.redraw()).catch((e) => console.warn('[DC] kb import', e));
+}
 
 function filePick(accept, multiple, fn) {
   const i = h('input', { type: 'file', accept, multiple, style: { display: 'none' }, onchange: () => { fn(i.files); i.remove(); } });

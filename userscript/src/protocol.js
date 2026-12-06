@@ -25,6 +25,12 @@ export const TOOLS = {
   source: { args: '<function>', about: 'the best source saved so far for a function' },
   note: { args: '<function>', about: 'attach `=== text` to a function (what it is, struct layouts, open questions)', sections: ['text'] },
   status: { args: '', about: 'progress: matched / attempted / total' },
+  kb: { args: '[search] | get <id> | set <kind> <name> | rm <id> | kinds', about: 'the knowledge store: every documented entity (files, types, components, systems, messages, flows, formats, endpoints, passes, threads, commands, pages) with evidence and confidence; `set` takes `=== json` and is checked before it is saved', sections: ['json'] },
+  type: { args: '[name] | set <name> | header <name>', about: 'a documented type with its layout (byte ruler), or what the binary shows for an undocumented one; `set` takes `=== json` {kind, size, bases, fields:[{off,size,type,name,note,guess}]} and checks it against the code\'s field accesses and by compiling a header with offset asserts', sections: ['json'] },
+  xref: { args: '<Type.field | function | 0xaddr>', about: 'every function that reads or writes a field (C++ or Objective-C ivar), or callers/callees of a function' },
+  doc: { args: '[page] | set <page>', about: 'prose pages linking entries with [[kind:name]]; links must resolve', sections: ['text'] },
+  todo: { args: '', about: 'what is least documented, ranked by size and how central it is: pick work here when no task is given' },
+  export: { args: '', about: 'list the files the store exports (headers, Kaitai specs, protocol YAML, Markdown pages)' },
   steam: { args: '', about: 'Steam sign-in state, the chosen app/branch/depot/manifest and how many game files are on the device' },
   assets: { args: '[regex]', about: 'the game\'s files from Steam: no argument = overview by type and folder; a regex = matching paths with sizes (✓ = already on the device)' },
   asset: { args: '<path> [info|hex <off> <len>|text <line> <n>|strings <min>|json|msgpack]', about: 'read one game file (downloads it from Steam first if needed): text, JSON, msgpack, hex dump, or strings' },
@@ -126,6 +132,14 @@ Only the game's own functions are work. \`find\`, \`status\` and the progress co
 
 ## The app's other binaries
 The game is \`boundless.dylib\`, but the app also has a small launcher executable (\`Contents/MacOS/boundless\`, Objective-C: AppDelegate, GameWindow, SolidView) that opens the window and calls into the dylib, and Valve's \`libsteam_api.dylib\`. \`image\` lists what is loaded and switches between them. The launcher is game code too and is worth matching early: it is small and shows how the engine is started. It was built differently from the dylib: Xcode's Release default **-Os** (the dylib is -O3), which \`check\` applies automatically while the launcher is the active image. A plain Objective-C file (\`.m\`, no C++) is \`lang=objective-c\`. Valve's library is prebuilt and closed: read it to name the game's Steam calls, never decompile it.
+
+## The knowledge store: the main output
+The goal is to understand and document the whole game, not only to match functions. Everything you learn goes into the knowledge store (\`kb\`) as typed entries, each backed by evidence from the binary, and the user browses it in DC → Knowledge; it is exported as headers, Kaitai specs, protocol YAML and Markdown pages.
+- **Prefer structure over prose**: a \`type set\` with named fields, a \`kb set message\` or \`kb set component\` entry beats a paragraph. Use \`doc set\` pages to tie entries together and explain behaviour, linking with \`[[kind:name]]\`.
+- **Cite the binary for every claim**: functions (fields such as \`handler\`, \`functions\`, \`readers\`), addresses, strings, assets. A claim with no evidence is shown as unverified.
+- **Mark guesses** (\`"guess": true\` on a field) and remove the mark once the code confirms it. \`type set\` reports accesses your layout does not explain; resolve them.
+- **When no task is given, take the next item from \`todo\`.** Matching with \`check\` stays useful: a type's header (\`type header <name>\`) is the one \`check\` compiles, so documentation and matching never drift apart.
+- Writes are checked before they are saved (layouts against field accesses and the Objective-C metadata, headers by compiling them with offset asserts, function references against the binaries, page links against the store). The user can review and revert any change you make.
 
 ## Objective-C
 A few classes are Objective-C++ (\`objc\` lists them). Their layout is not inferred: \`objc <Class>\` prints the exact \`@interface\` from the runtime metadata, with ivar names, types, order and offsets, properties and adopted protocols. Use it as the header verbatim. In \`disasm\`, \`@selector(x)\`, \`[NSBundle class]\`, \`super(X)\` and \`@"text"\` are selector, class, super and string references, and each \`objc_msgSend\` call carries a comment such as \`; [[NSBundle mainBundle] pathForResource:ofType:]\` naming the receiver and selector (best effort; \`?\` = not tracked). Write ordinary message sends; the code is manual retain/release (no ARC) unless \`objc\` says otherwise, and \`@property\` accessors are synthesised by the compiler, so only write the ones the binary lacks. Foundation/AppKit headers come from \`#import <Foundation/Foundation.h>\`, \`<AppKit/AppKit.h>\` or \`<Cocoa/Cocoa.h>\`; they are minimal stand-ins covering what the game uses, so if a declaration is missing, add it in a project header rather than working around it.

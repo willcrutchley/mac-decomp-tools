@@ -1,0 +1,141 @@
+// The knowledge store: typed entities with evidence, held in memory and persisted through a backend
+// (IndexedDB on the phone, a Map in tests). Every write is logged with the entity before and after, so the
+// agent's changes can be listed, reviewed and reverted.
+import { KINDS, entityId, parseId, refsOf, confidence } from './model.js';
+
+export class KB {
+  constructor(backend) {
+    this.backend = backend;
+    this.map = new Map();
+    this.logEntries = [];
+    this.seq = 0;
+    this.ready = null;
+    this.listeners = new Set();
+  }
+
+  load() {
+    return (this.ready ||= (async () => {
+      for (const e of (await this.backend.loadAll()) || []) this.map.set(e.id, e);
+      this.logEntries = ((await this.backend.loadLog()) || []).sort((a, b) => a.seq - b.seq);
+      this.seq = this.logEntries.length ? this.logEntries[this.logEntries.length - 1].seq : 0;
+      return this;
+    })());
+  }
+
+  onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+  _changed() { for (const f of this.listeners) { try { f(); } catch {} } }
+
+  get(id) { return this.map.get(id) || null; }
+  getKind(kind, name) { return this.map.get(entityId(kind, name)) || null; }
+  list(kind = null) { return [...this.map.values()].filter((e) => !kind || e.kind === kind); }
+  get size() { return this.map.size; }
+
+  /** Find an entity from what a person or the agent typed: an id, a name of a given kind, or a unique name. */
+  resolve(q, kind = null) {
+    q = String(q).trim();
+    if (this.map.has(q)) return this.map.get(q);
+    if (kind && this.map.has(entityId(kind, q))) return this.map.get(entityId(kind, q));
+    const hits = this.list(kind).filter((e) => e.name === q || e.name.endsWith('::' + q) || e.name.endsWith('/' + q));
+    return hits.length === 1 ? hits[0] : null;
+  }
+
+  /** Search names, titles and text. */
+  search(q, { kind = null, limit = 60 } = {}) {
+    let re; try { re = new RegExp(q, 'i'); } catch { re = new RegExp(String(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'); }
+    const out = [];
+    for (const e of this.map.values()) {
+      if (kind && e.kind !== kind) continue;
+      const score = re.test(e.name) ? 2 : re.test(e.title || '') || re.test(JSON.stringify(e.data || {})) ? 1 : 0;
+      if (score) out.push({ e, score });
+    }
+    out.sort((a, b) => b.score - a.score || a.e.name.length - b.e.name.length);
+    return out.slice(0, limit).map((x) => x.e);
+  }
+
+  /** Entities that link to this one. */
+  backlinks(id) {
+    const { kind, name } = parseId(id);
+    const out = [];
+    for (const e of this.map.values()) {
+      if (e.id === id) continue;
+      if (refsOf(e).some((r) => (r.kind === kind || r.kind === '*') && (r.target === name || r.target === id))) out.push(e);
+    }
+    return out;
+  }
+
+  /**
+   * Write an entity (create or replace). `by`: 'agent' | 'user' | 'import'. `merge`: keep data fields not given.
+   * The caller validates first (tools.js); warnings and evidence come in with the entity.
+   */
+  async put({ kind, name, title, data = {}, evidence = [], warnings = [], image = null, links = [] }, { by = 'agent', merge = false, note = '' } = {}) {
+    if (!KINDS[kind]) throw new Error(`Unknown kind "${kind}". Kinds: ${Object.keys(KINDS).join(', ')}`);
+    if (!name || typeof name !== 'string') throw new Error('An entity needs a name.');
+    await this.load();
+    const id = entityId(kind, name);
+    const before = this.map.get(id) || null;
+    const e = {
+      id, kind, name, title: title ?? before?.title ?? null, image: image ?? before?.image ?? null,
+      data: merge && before ? { ...before.data, ...data } : data,
+      evidence: merge && before && !evidence.length ? before.evidence : evidence,
+      warnings, links, by, updated: Date.now(), created: before?.created || Date.now(),
+    };
+    e.confidence = confidence(e);
+    this.map.set(id, e);
+    await this.backend.put(e);
+    await this._log({ by, id, before, after: e, note });
+    this._changed();
+    return { entity: e, created: !before };
+  }
+
+  async remove(id, { by = 'agent', note = '' } = {}) {
+    await this.load();
+    const before = this.map.get(id); if (!before) return false;
+    this.map.delete(id);
+    await this.backend.del(id);
+    await this._log({ by, id, before, after: null, note });
+    this._changed();
+    return true;
+  }
+
+  async _log({ by, id, before, after, note }) {
+    const entry = { seq: ++this.seq, at: Date.now(), by, id, before, after, note, reverted: false };
+    this.logEntries.push(entry);
+    await this.backend.log(entry);
+    return entry;
+  }
+
+  /** Changes, newest first (agent activity: filter by 'agent'). */
+  history({ by = null, id = null, limit = 100 } = {}) {
+    const out = [];
+    for (let i = this.logEntries.length - 1; i >= 0 && out.length < limit; i--) {
+      const l = this.logEntries[i];
+      if ((by && l.by !== by) || (id && l.id !== id)) continue;
+      out.push(l);
+    }
+    return out;
+  }
+
+  /** Undo one change: put back the entity as it was before it (a newer change to the same entity is undone too). */
+  async revert(seq, { by = 'user' } = {}) {
+    await this.load();
+    const l = this.logEntries.find((x) => x.seq === seq);
+    if (!l) throw new Error(`No change #${seq}.`);
+    if (l.before) { this.map.set(l.id, l.before); await this.backend.put(l.before); } else { this.map.delete(l.id); await this.backend.del(l.id); }
+    l.reverted = true; await this.backend.log(l);
+    await this._log({ by, id: l.id, before: l.after, after: l.before, note: `reverted change #${seq}` });
+    this._changed();
+  }
+
+  /** Counts per kind and per confidence. */
+  stats() {
+    const kinds = {}, conf = { verified: 0, partial: 0, unverified: 0 };
+    for (const e of this.map.values()) { kinds[e.kind] = (kinds[e.kind] || 0) + 1; conf[e.confidence] = (conf[e.confidence] || 0) + 1; }
+    return { total: this.map.size, kinds, confidence: conf, changes: this.seq };
+  }
+}
+
+/** An in-memory backend (tests). */
+export function memoryBackend() {
+  const m = new Map(), log = new Map();
+  return { loadAll: async () => [...m.values()], loadLog: async () => [...log.values()], put: async (e) => m.set(e.id, e), del: async (id) => m.delete(id), log: async (l) => log.set(l.seq, l), clear: async () => { m.clear(); log.clear(); } };
+}

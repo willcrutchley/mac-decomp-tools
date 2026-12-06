@@ -19,6 +19,8 @@ Nothing from the game is stored in this repository: no binaries, disassembly or 
 ## Tools the model can call
 `info`, `find <regex>`, `disasm <fn>`, `xrefs <fn>`, `strings <regex>`, `check [fn…]` + `=== source`, `header <name.h>` (+ `=== content`), `headers`, `source <fn>`, `note <fn>` + `=== text`, `status`, `more` (next page of long output; nothing is truncated).
 
+Knowledge store (the main output): `kb [search | get | set <kind> <name> | rm | kinds]`, `type [name | set <name> | header <name>]`, `xref <Type.field>`, `doc [page | set <page>]`, `todo`, `export`. Entries (files, types, components, systems, messages, flows, formats, endpoints, passes, threads, commands, pages) carry evidence and a confidence; writes are checked against the binary (field accesses, Objective-C metadata, a compiled header with offset asserts, function references, page links). The **Knowledge** tab shows coverage, lists, entity pages with a byte-ruler layout, the agent's changes with revert, and exports everything as a zip of plain files (headers, Kaitai specs, protocol YAML, Markdown, kb.json).
+
 Objective-C and other binaries: `objc [name]` (exact `@interface` from the runtime metadata: ivars with offsets, properties, protocols, method types), `xrefs sel:<selector>` (every sender and implementation), `image [name] [opt=…] [lang=…]` (switch between the game dylib, the launcher executable and `libsteam_api.dylib`; each has its own build settings).
 
 Classes: `classes [pattern]`, `class <name>` (bases, derived classes, vtable slots, field offsets, methods, header skeleton), `hierarchy <name>`, `templates [pattern]`.
@@ -44,6 +46,7 @@ cd engine && npm ci
 node test/imgui.mjs <dylib> <clang.wasm> <cxxfilt.wasm> <clang-include-dir> <libcxx-include-dir> <sdk-dir> <imgui-dir>
 cd ../userscript && npm ci && npm run build      # -> dist/mac-decomp.user.js
 node test/tools.mjs <dylib> <clang.wasm> <cxxfilt.wasm> <sysroot-dir>
+node test/kb.mjs <dylib> <launcher> <clang.wasm> <cxxfilt.wasm> <sysroot-dir>
 node test/objc.mjs <dylib> <launcher> <libsteam_api.dylib> <clang.wasm> <cxxfilt.wasm> <sysroot-dir>
 ```
 

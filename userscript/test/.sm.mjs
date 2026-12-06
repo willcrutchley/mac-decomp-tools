@@ -8879,11 +8879,13 @@ ${body}\r
 function db() {
   if (dbp) return dbp;
   dbp = new Promise((resolve, reject) => {
-    const r3 = indexedDB.open(DB, 1);
+    const r3 = indexedDB.open(DB, 2);
     r3.onupgradeneeded = () => {
       const d = r3.result;
       if (!d.objectStoreNames.contains("kv")) d.createObjectStore("kv");
       if (!d.objectStoreNames.contains("blobs")) d.createObjectStore("blobs");
+      if (!d.objectStoreNames.contains("kb")) d.createObjectStore("kb");
+      if (!d.objectStoreNames.contains("kblog")) d.createObjectStore("kblog");
     };
     r3.onsuccess = () => resolve(r3.result);
     r3.onerror = () => reject(r3.error);

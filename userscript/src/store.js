@@ -5,11 +5,13 @@ let dbp = null;
 function db() {
   if (dbp) return dbp;
   dbp = new Promise((resolve, reject) => {
-    const r = indexedDB.open(DB, 1);
+    const r = indexedDB.open(DB, 2);
     r.onupgradeneeded = () => {
       const d = r.result;
       if (!d.objectStoreNames.contains('kv')) d.createObjectStore('kv');
       if (!d.objectStoreNames.contains('blobs')) d.createObjectStore('blobs');
+      if (!d.objectStoreNames.contains('kb')) d.createObjectStore('kb'); // knowledge store entities by id
+      if (!d.objectStoreNames.contains('kblog')) d.createObjectStore('kblog'); // its change log by sequence number
     };
     r.onsuccess = () => resolve(r.result);
     r.onerror = () => reject(r.error);
@@ -33,6 +35,16 @@ export const kvDel = (k) => tx('kv', 'readwrite', (s) => s.delete(k));
 export const blobGet = (k) => tx('blobs', 'readonly', (s) => s.get(k));
 export const blobSet = (k, v) => tx('blobs', 'readwrite', (s) => s.put(v, k));
 export const blobDel = (k) => tx('blobs', 'readwrite', (s) => s.delete(k));
+const all = (store) => tx(store, 'readonly', (s) => s.getAll());
+/** The knowledge store's persistence (kb/store.js keeps the working copy in memory). */
+export const kbBackend = {
+  loadAll: () => all('kb'),
+  loadLog: () => all('kblog'),
+  put: (e) => tx('kb', 'readwrite', (s) => s.put(e, e.id)),
+  del: (id) => tx('kb', 'readwrite', (s) => s.delete(id)),
+  log: (entry) => tx('kblog', 'readwrite', (s) => s.put(entry, entry.seq)),
+  clear: async () => { await tx('kb', 'readwrite', (s) => s.clear()); await tx('kblog', 'readwrite', (s) => s.clear()); },
+};
 
 export const DEFAULT_SETTINGS = {
   engineBase: 'https://willcrutchley.github.io/mac-decomp-tools/engine/',

@@ -1,0 +1,279 @@
+// Agent tools over the knowledge store. Every write is checked against the binary before it lands:
+// layouts against the field accesses seen in code (and the Objective-C metadata), headers by compiling them,
+// function references against the loaded images, prose links against the store.
+import { KINDS, entityId, parseId, refsOf, checkTypeShape, typeHeader, typeLayout } from './model.js';
+import { entityMarkdown, exportFiles } from './export.js';
+import { interfaceFor, decodeType } from '../../../engine/src/objc.js';
+
+const hex = (n) => '0x' + Number(n).toString(16);
+const parseJSON = (s, what) => { try { return JSON.parse(s); } catch (e) { throw new Error(`${what} is not valid JSON: ${e.message}`); } };
+
+/** env: {ctx, T, CDB, tuMap, isGame, line, statusOf, xrefIndex} from tools.js. */
+export function makeKbTools(env) {
+  const { ctx, T, CDB, tuMap, isGame, line } = env;
+  const KB = () => { if (!ctx.kb) throw new Error('The knowledge store is not available.'); return ctx.kb; };
+  const images = () => (ctx.engine?.images?.size ? [...ctx.engine.images.entries()] : [['main', T()]]);
+
+  /** A function in any loaded image, by mangled name, demangled name or address. */
+  function findFn(ref) {
+    for (const [name, t] of images()) {
+      try { const f = t.resolveFunction(ref); if (f) return { f, image: name, t }; } catch {}
+    }
+    return null;
+  }
+
+  // ---- import what the harness already knows (once per binary) ----
+  async function ensureImported() {
+    const kb = KB(); await kb.load();
+    const key = 'kbImported:' + (T().sha || ctx.project.binary?.sha || 'x') + ':' + [...images()].map(([n]) => n).join(',');
+    if (ctx.project.kbImported === key) return;
+    let n = 0;
+    // source files from static initialisers (main image)
+    try {
+      const t0 = ctx.engine.images?.get('main') || T();
+      const prev = ctx.engine.target; ctx.engine.target = t0;
+      try {
+        for (const u of tuMap().tus) {
+          if (u.kind !== 'game' || kb.getKind('file', u.file)) continue;
+          const dir = u.path ? u.path.replace(/\/[^/]*$/, '') : null;
+          await kb.put({ kind: 'file', name: u.file, image: 'main', data: { path: u.path, dir, start: u.start, end: u.end, functions: u.game.length, inline: u.inline.length }, evidence: [{ type: 'fn', ref: `__GLOBAL__sub_I_${u.file}`, note: 'static initialiser (end of the file in link order)' }] }, { by: 'import' });
+          n++;
+        }
+      } finally { ctx.engine.target = prev; }
+    } catch (e) { console.warn('[DC] kb import files', e); }
+    // Objective-C classes and protocols from every image: exact, from the runtime metadata
+    for (const [img, t] of images()) {
+      let o; try { o = t.objc(); } catch { continue; }
+      for (const c of o.classes) {
+        if (kb.getKind('type', c.name)) continue;
+        await kb.put({ kind: 'type', name: c.name, image: img, data: {
+          lang: 'objc', kind: 'class', size: c.instanceSize, start: c.instanceStart, bases: c.super ? [{ name: c.super }] : [], protocols: c.protocols,
+          fields: c.ivars.map((v) => ({ off: v.offset, size: v.size, type: decodeType(v.type || '?')[0], name: v.name })),
+          methods: c.methods.map((m) => `${m.cls ? '+' : '-'}${m.sel}`), interface: interfaceFor(c),
+        }, evidence: [{ type: 'objc', ref: `_OBJC_CLASS_$_${c.name}`, note: `runtime metadata in ${img}` }] }, { by: 'import' });
+        n++;
+      }
+    }
+    // project headers and function notes
+    for (const [p, text] of Object.entries(ctx.project.headers || {})) if (!kb.getKind('header', p)) { await kb.put({ kind: 'header', name: p, data: { path: p, text }, evidence: [{ type: 'compile', ref: p, note: 'used by check' }] }, { by: 'import' }); n++; }
+    for (const [fn, st] of Object.entries(ctx.project.fns || {})) if (st.note && !kb.getKind('function', fn)) { await kb.put({ kind: 'function', name: fn, data: { fn, notes: st.note }, evidence: [{ type: 'fn', ref: fn }] }, { by: 'import' }); n++; }
+    ctx.project.kbImported = key; ctx.save?.();
+    return n;
+  }
+
+  // ---- validation ----
+  /** Check references: functions must exist (error), entities may be missing (warning: not documented yet). */
+  function checkRefs(e) {
+    const errors = [], warnings = [], evidence = [];
+    for (const r of refsOf(e)) {
+      if (r.kind === 'fn') { const hit = findFn(r.target); if (!hit) errors.push(`${r.field}: no function "${r.target}" in the loaded binaries`); else evidence.push({ type: 'fn', ref: hit.f.name, note: r.field + (hit.image !== 'main' ? ` (${hit.image})` : '') }); continue; }
+      const id = r.kind === '*' ? r.target : entityId(r.kind, r.target);
+      if (!KB().resolve(id) && !KB().resolve(r.target, r.kind === '*' ? null : r.kind)) warnings.push(`${r.field}: ${r.kind === '*' ? r.target : r.kind + ' ' + r.target} is not documented yet`);
+    }
+    return { errors, warnings, evidence };
+  }
+
+  /** Type checks against the binary. Returns {errors, warnings, evidence}. */
+  async function checkTypeAgainstBinary(name, d) {
+    const errors = [], warnings = [], evidence = [];
+    const t = T();
+    // Objective-C: the metadata is exact
+    const oc = images().flatMap(([img, ti]) => { try { return ti.objc().classes.map((c) => ({ c, img })); } catch { return []; } }).find((x) => x.c.name === name);
+    if (oc) {
+      for (const v of oc.c.ivars) {
+        const f = (d.fields || []).find((x) => x.name === v.name);
+        if (!f) warnings.push(`ivar ${v.name} (+${v.offset}) is not listed`);
+        else if (f.off !== v.offset) errors.push(`${v.name} is at offset ${v.offset} in the runtime metadata, not ${f.off}`);
+      }
+      if (d.size && d.size !== oc.c.instanceSize) errors.push(`instance size is ${oc.c.instanceSize} in the runtime metadata, not ${d.size}`);
+      evidence.push({ type: 'objc', ref: `_OBJC_CLASS_$_${name}`, note: `runtime metadata in ${oc.img}` });
+      return { errors, warnings, evidence };
+    }
+    // C++: compare with the this-relative accesses seen in its methods
+    let c = null; try { c = (await CDB()).resolve(name); if (c && c.name !== name && !c.name.endsWith('::' + name)) c = null; } catch { c = null; }
+    if (!c) { warnings.push('no class with this name was recovered from the binary, so the layout is unchecked'); return { errors, warnings, evidence }; }
+    const db = await CDB();
+    const acc = db.fields(c).filter((a) => !a.vptr && !(a.off === 0 && c.polymorphic));
+    const fs = d.fields || [];
+    const byFns = new Set();
+    for (const a of acc) {
+      const f = fs.find((x) => a.off >= x.off && a.off < x.off + (x.size || 1));
+      const sz = Math.max(0, ...a.sizes);
+      if (!f) warnings.push(`unexplained access at +${hex(a.off)}${sz ? ` (${sz} B)` : ''}: ${a.reads}r ${a.writes}w in ${[...a.by].slice(0, 2).map((n) => t.pretty(n)).join(', ')}`);
+      else if (sz && f.size && a.off + sz > f.off + f.size && !a.sub) warnings.push(`${f.name}: code accesses ${sz} B at +${hex(a.off)}, past its ${f.size} B`);
+      for (const b of a.by) byFns.add(b);
+    }
+    for (const f of fs) if (!acc.some((a) => a.off >= f.off && a.off < f.off + (f.size || 1))) warnings.push(`${f.name} (+${hex(f.off)}) is never accessed in the class's own methods (inherited, used elsewhere, or a guess)`);
+    if (c.vtable) evidence.push({ type: 'vtable', ref: c.vtable.symbol });
+    for (const fn of [...byFns].slice(0, 12)) evidence.push({ type: 'fn', ref: fn, note: 'accesses its fields' });
+    return { errors, warnings, evidence };
+  }
+
+  /** Compile the generated header with its offset asserts. */
+  async function compileHeader(name, d) {
+    if (d.lang === 'objc' || !ctx.engine?.clang) return null;
+    const hdr = typeHeader(d, name);
+    const deps = {};
+    for (const [p, text] of Object.entries(ctx.project.headers || {})) deps[p] = text;
+    const r = await ctx.engine.compile(`#include "__kb_type.h"\n`, { headers: { ...deps, '__kb_type.h': hdr } });
+    return r.ok ? { ok: true } : { ok: false, error: r.errors.split('\n').filter((l) => /error/.test(l)).slice(0, 3).join('\n') };
+  }
+
+  function ruler(d) {
+    return typeLayout(d).map((s) => !s.field && s.off === 0 && (d.bases || []).length ? `  +0x0     ${String(s.size).padStart(4)} B  (inherited from ${d.bases[0].name})` : s.field ? `  +${hex(s.off).padEnd(7)} ${String(s.size || '?').padStart(4)} B  ${(s.field.type || '').padEnd(22)} ${s.field.name || '?'}${s.field.guess ? '  (guess)' : ''}${s.field.note ? '  // ' + s.field.note : ''}` : `  +${hex(s.off).padEnd(7)} ${String(s.size).padStart(4)} B  (padding or unknown)`).join('\n');
+  }
+
+  const tools = {
+    async kb({ args, sections }) {
+      await ensureImported();
+      const kb = KB(); const a = (args || '').trim();
+      const [verb, ...rest] = a.split(/\s+/);
+      if (!a) {
+        const st = kb.stats(); const recent = kb.history({ by: 'agent', limit: 8 });
+        return { output: [`Knowledge store: ${st.total} entries (${Object.entries(st.kinds).map(([k, n]) => `${n} ${k}`).join(', ') || 'empty'}); ${st.confidence.verified} verified, ${st.confidence.partial} partial, ${st.confidence.unverified} unverified.`,
+          recent.length ? 'Your recent changes:\n' + recent.map((l) => `  #${l.seq} ${l.after ? (l.before ? 'updated' : 'created') : 'removed'} ${l.id}${l.reverted ? ' (reverted by the user)' : ''}`).join('\n') : '',
+          `Kinds: ${Object.entries(KINDS).map(([k, v]) => `${k} (${v.about})`).join('; ')}.`,
+          '`kb <search>`, `kb get <id>`, `kb set <kind> <name>` + `=== json`, `kb rm <id>`, `kb kinds` (data shapes), `type`, `xref`, `doc`, `todo`, `export`.'].filter(Boolean).join('\n\n'), summary: `${st.total} entries` };
+      }
+      if (verb === 'kinds') return { output: Object.entries(KINDS).map(([k, v]) => `${k}: ${v.about}\n  data ${v.fields}`).join('\n'), summary: 'kinds' };
+      if (verb === 'get') {
+        const e = kb.resolve(rest.join(' ')); if (!e) throw new Error(`Nothing in the store matches "${rest.join(' ')}" (try \`kb <search>\`).`);
+        return { output: entityMarkdown(kb, e), summary: `${e.kind} ${e.confidence}` };
+      }
+      if (verb === 'rm') { const e = kb.resolve(rest.join(' ')); if (!e) throw new Error('No such entry.'); await kb.remove(e.id, { by: 'agent' }); return { output: `Removed ${e.id}.`, summary: 'removed' }; }
+      if (verb === 'set') {
+        const kind = rest[0], name = rest.slice(1).join(' ');
+        if (!KINDS[kind]) throw new Error(`Unknown kind "${kind}". Kinds: ${Object.keys(KINDS).join(', ')}`);
+        if (!name) throw new Error('usage: kb set <kind> <name>  + === json');
+        if (kind === 'type') return tools.type({ args: 'set ' + name, sections });
+        if (kind === 'page') return tools.doc({ args: 'set ' + name, sections });
+        const body = parseJSON(sections.json || sections.data || '{}', '`=== json`');
+        const data = body.data || body; const title = body.title || null;
+        const e = { kind, name, data };
+        const r = checkRefs(e);
+        if (r.errors.length) return { output: `Not saved: ${r.errors.join('; ')}.`, summary: 'rejected' };
+        const ev = [...r.evidence, ...((body.evidence || []).map((x) => (typeof x === 'string' ? { type: 'note', ref: x } : x)))];
+        const { entity, created } = await kb.put({ kind, name, title, data, evidence: ev, warnings: r.warnings }, { by: 'agent', merge: !!body.merge });
+        return { output: `${created ? 'Created' : 'Updated'} ${entity.id} (${entity.confidence}).${r.warnings.length ? '\nOpen: ' + r.warnings.join('; ') : ''}${!ev.length ? '\nNo evidence: cite functions (fields that take a function) or add "evidence": ["…"] so it is not left unverified.' : ''}`, summary: `${created ? 'created' : 'updated'} ${entity.confidence}` };
+      }
+      const hits = kb.search(a);
+      return { output: hits.length ? hits.map((e) => `${e.id}  ${e.confidence}${e.title ? '  ' + e.title : ''}`).join('\n') : 'Nothing in the store matches.', summary: `${hits.length} hits` };
+    },
+
+    async type({ args, sections }) {
+      await ensureImported();
+      const kb = KB(); const a = (args || '').trim();
+      const m = /^(set|header)\s+(.+)$/.exec(a);
+      if (m && m[1] === 'set') {
+        const name = m[2].trim();
+        const body = parseJSON(sections.json || sections.data || '', '`=== json` (the type)');
+        const d = { lang: 'c++', kind: 'struct', ...body };
+        for (const f of d.fields || []) { if (typeof f.off === 'string') f.off = parseInt(f.off); if (typeof f.size === 'string') f.size = parseInt(f.size); }
+        const shape = checkTypeShape(d);
+        if (shape.errors.length) return { output: `Not saved: ${shape.errors.join('; ')}.`, summary: 'rejected' };
+        const bin = await checkTypeAgainstBinary(name, d);
+        if (bin.errors.length) return { output: `Not saved, it contradicts the binary: ${bin.errors.join('; ')}.`, summary: 'rejected' };
+        const comp = await compileHeader(name, d);
+        const warnings = [...shape.warnings, ...bin.warnings, ...(comp && !comp.ok ? [`the generated header does not compile yet: ${comp.error}`] : [])];
+        const evidence = [...bin.evidence, ...(comp?.ok ? [{ type: 'compile', ref: 'offsets asserted', note: 'the generated header compiles with static_asserts on every offset' }] : [])];
+        const { entity, created } = await kb.put({ kind: 'type', name, data: d, evidence, warnings }, { by: 'agent' });
+        return { output: `${created ? 'Created' : 'Updated'} type ${name} (${entity.confidence}).\n${ruler(d)}${warnings.length ? '\n\nOpen:\n' + warnings.map((w) => '  - ' + w).join('\n') : ''}\n\n\`type header ${name}\` puts its header into the project for \`check\`.`, summary: `${created ? 'created' : 'updated'} ${entity.confidence}` };
+      }
+      if (m && m[1] === 'header') {
+        const e = kb.resolve(m[2], 'type'); if (!e) throw new Error(`No documented type "${m[2]}".`);
+        const path = e.data.header || `types/${e.name.replace(/::/g, '/')}.h`;
+        ctx.project.headers[path] = typeHeader(e.data, e.name); ctx.save?.();
+        return { output: `Wrote ${path} (${ctx.project.headers[path].split('\n').length} lines); include it with #include "${path}".`, summary: 'header written' };
+      }
+      if (!a) {
+        const ts = kb.list('type');
+        return { output: ts.length ? ts.map((e) => `${e.name}  ${e.data.lang === 'objc' ? 'Objective-C ' : ''}${e.data.kind}${e.data.size ? ', ' + e.data.size + ' B' : ''}, ${(e.data.fields || []).length} fields  ${e.confidence}`).join('\n') : 'No types documented yet. `todo` suggests where to start.', summary: `${ts.length} types` };
+      }
+      const e = kb.resolve(a, 'type');
+      if (e) return { output: `${e.name} — ${e.data.lang === 'objc' ? 'Objective-C ' : ''}${e.data.kind}${e.data.size ? `, ${e.data.size} bytes` : ''} — ${e.confidence}\n${(e.data.bases || []).length ? 'bases: ' + e.data.bases.map((b) => b.name + (b.offset ? ' at +' + b.offset : '')).join(', ') + '\n' : ''}${ruler(e.data)}${(e.warnings || []).length ? '\n\nOpen:\n' + e.warnings.map((w) => '  - ' + w).join('\n') : ''}\n\n${typeHeader(e.data, e.name)}`, summary: `${e.confidence}` };
+      // not documented: show what the binary says, as a starting point for `type set`
+      const db = await CDB(); const c = db.resolve(a);
+      const acc = db.fields(c).filter((x) => !x.vptr && !(x.off === 0 && c.polymorphic) && !x.sub);
+      const proposal = { kind: c.polymorphic ? 'class' : 'struct', bases: c.bases.map((b) => ({ name: b.name, offset: b.offset || 0 })), fields: acc.map((x) => { const sz = Math.max(0, ...x.sizes) || 8; return { off: x.off, size: sz, name: `field_0x${x.off.toString(16)}`, guess: true }; }) };
+      return { output: `${c.name} is not documented yet. From the binary: ${c.methods.length} methods, ${acc.length} field offsets accessed${c.polymorphic ? ', polymorphic' : ''}. A starting point for \`type set ${c.name}\` (name and type the fields; drop "guess" once sure):\n=== json\n${JSON.stringify(proposal, null, 1)}`, summary: 'not documented' };
+    },
+
+    async xref({ args }) {
+      const a = (args || '').trim(); if (!a) throw new Error('usage: xref <Type.field | function | 0xaddr>');
+      const fm = /^(.+)\.([A-Za-z_]\w*)$/.exec(a);
+      if (fm && !/^[-+]\[/.test(a)) {
+        const [, tname, field] = fm;
+        const e = KB().resolve(tname, 'type');
+        const f = e?.data?.fields?.find((x) => x.name === field);
+        // Objective-C ivar: code reads _OBJC_IVAR_$_Class.ivar
+        for (const [img, t] of images()) {
+          let cls; try { cls = t.objc().classes.find((c) => c.name === tname); } catch {}
+          if (!cls) continue;
+          const sym = `_OBJC_IVAR_$_${tname}.${field}`; const users = [];
+          for (const fn of t.functions) { if (!/^[-+]\[/.test(fn.name) && !fn.name.includes(tname)) continue; if (t.disasm(fn).some((i) => i.ref?.norm === sym)) users.push(fn); }
+          return { output: `${tname}.${field} (ivar in ${img}) is used by ${users.length} functions:\n${users.map((u) => '  ' + line(u)).join('\n')}`, summary: `${users.length} users` };
+        }
+        const db = await CDB(); const c = db.resolve(tname);
+        const fx = /^field_0x([0-9a-f]+)$/.exec(field); const off = f ? f.off : fx ? parseInt(fx[1], 16) : null;
+        if (off == null) throw new Error(`${tname} has no documented field "${field}" (\`type ${tname}\`).`);
+        const acc = db.fields(c).filter((x) => x.off >= off && x.off < off + (f?.size || 1));
+        const t = T(); const fns = [...new Set(acc.flatMap((x) => [...x.by]))].map((n) => t.fnByName.get(n)).filter(Boolean);
+        return { output: `${c.name}.${field} (+${hex(off)}${f?.size ? ', ' + f.size + ' B' : ''}): ${acc.reduce((s, x) => s + x.reads, 0)} reads, ${acc.reduce((s, x) => s + x.writes, 0)} writes in its own methods:\n${fns.map((u) => '  ' + line(u)).join('\n') || '  (none seen)'}\n(Accesses through pointers from other classes are not tracked yet.)`, summary: `${fns.length} functions` };
+      }
+      return env.tools.xrefs({ args: a });
+    },
+
+    async doc({ args, sections }) {
+      await ensureImported();
+      const kb = KB(); const a = (args || '').trim();
+      const m = /^set\s+(.+)$/.exec(a);
+      if (m) {
+        const name = m[1].trim(), text = sections.text || sections.content || '';
+        if (!text.trim()) throw new Error('doc set needs `=== text` (Markdown; link entries with [[kind:name]]).');
+        const e = { kind: 'page', name, data: { text } };
+        const bad = [];
+        for (const l of refsOf(e)) {
+          const id = l.kind === '*' ? l.target : `${l.kind}:${l.target}`;
+          if (kb.resolve(id) || kb.resolve(l.target)) continue;
+          if (findFn(l.target)) continue;
+          try { const c = (await CDB()).resolve(l.target); if (c && (c.name === l.target || c.name.endsWith('::' + l.target))) continue; } catch {}
+          bad.push(l.target);
+        }
+        if (bad.length) return { output: `Not saved: these links do not resolve to an entry, function or class: ${bad.map((b) => `[[${b}]]`).join(', ')}.`, summary: 'rejected' };
+        const evidence = refsOf(e).map((l) => ({ type: 'link', ref: l.target }));
+        const { entity, created } = await kb.put({ kind: 'page', name, title: (/^#\s+(.+)$/m.exec(text) || [])[1] || name, data: { text }, evidence }, { by: 'agent' });
+        return { output: `${created ? 'Created' : 'Updated'} page ${name} (${entity.confidence}, ${evidence.length} links).`, summary: created ? 'created' : 'updated' };
+      }
+      if (!a) { const ps = kb.list('page'); return { output: ps.map((p) => `${p.name}  ${p.title || ''}`).join('\n') || 'No pages yet.', summary: `${ps.length} pages` }; }
+      const e = kb.resolve(a, 'page') || kb.resolve(a); if (!e) throw new Error(`No page "${a}".`);
+      return { output: entityMarkdown(kb, e), summary: e.kind };
+    },
+
+    async todo() {
+      await ensureImported();
+      const kb = KB(); const t = T(); const items = [];
+      // Objective-C classes (exact layouts): document what they do
+      for (const e of kb.list('type')) if (e.data.lang === 'objc' && !kb.backlinks(e.id).length && !kb.list('page').some((p) => (p.data.text || '').includes(e.name))) items.push({ score: 300 + (e.data.methods || []).length, text: `page for Objective-C class ${e.name} (${(e.data.methods || []).length} methods): what it does, how the launcher and engine use it → \`doc set\`` });
+      // biggest undocumented classes
+      try {
+        const db = await CDB();
+        const cands = db.find('', { limit: 4000, filter: (c) => !/^std::|^__cxxabiv1|^__gnu_cxx/.test(c.name) && !c.objc && c.methods.some((m) => { const f = t.fnByName.get(m.fn); return f && isGame(f); }) });
+        for (const c of cands) if (!kb.resolve(c.name, 'type')) items.push({ score: c.methods.length * (c.polymorphic ? 2 : 1) + (/components::/.test(c.name) ? 120 : 0), text: `type ${c.name}: ${c.methods.length} methods${c.polymorphic ? ', polymorphic' : ''}${/components::/.test(c.name) ? ' (an ECS component)' : ''} → \`type ${c.name}\`` });
+      } catch {}
+      // files with the most game code and no notes
+      for (const e of kb.list('file')) if (!e.data.notes && !e.data.layer) items.push({ score: (e.data.functions || 0) / 2, text: `file ${e.name}: ${e.data.functions} game functions, no notes → \`tu ${e.name}\`, then \`kb set file ${e.name}\` with {"layer", "notes"}` });
+      items.sort((a, b) => b.score - a.score);
+      const st = kb.stats();
+      return { output: `Least documented, most central first (store: ${st.total} entries):\n` + items.slice(0, 20).map((x, i) => `${String(i + 1).padStart(2)}. ${x.text}`).join('\n'), summary: `${items.length} open items` };
+    },
+
+    async export() {
+      await ensureImported();
+      const files = exportFiles(KB());
+      const paths = Object.keys(files).sort();
+      const bytes = paths.reduce((n, p) => n + files[p].length, 0);
+      return { output: `${paths.length} files, ${(bytes / 1024).toFixed(0)} KB (the user saves them as a zip from DC → Knowledge → Export):\n${paths.slice(0, 40).map((p) => '  ' + p).join('\n')}${paths.length > 40 ? `\n  … ${paths.length - 40} more` : ''}`, summary: `${paths.length} files` };
+    },
+  };
+  return { tools, ensureImported };
+}
