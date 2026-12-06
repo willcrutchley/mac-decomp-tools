@@ -4,17 +4,8 @@ name: Publish engine and userscript to GitHub Pages
 # wasm-clang run), the disassembler, the header sysroot, and the userscript. No game files.
 
 on:
+  # GitHub Pages is not enabled for this repo (files are delivered in chat); run by hand once it is.
   workflow_dispatch:
-  workflow_run:
-    workflows: ["Build Apple clang 10.0.0 for WebAssembly"]
-    types: [completed]
-  push:
-    branches: [main]
-    paths:
-      - engine/**
-      - userscript/**
-      - site/**
-      - .github/workflows/site.yml
 
 permissions:
   contents: read

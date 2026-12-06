@@ -15,6 +15,11 @@ on:
       - .github/workflows/old-apple-clang.yml
       - libs/**
 
+# one run at a time, so a new run reuses the compilers the previous one cached
+concurrency:
+  group: old-apple-clang
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
