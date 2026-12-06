@@ -130,6 +130,7 @@ async function runBlocks(cards, { auto }) {
     if (S.project.autoSteps > S.settings.maxAutoSteps) {
       S.paused = true;
       toast(`Paused after ${S.settings.maxAutoSteps} automatic rounds.`, { label: 'Send results', fn: () => { S.project.autoSteps = 0; S.paused = false; send(msg); } }, 0);
+      for (const c of cards) { c.state = 'old'; drawCard(c); } // show a Run button instead of silently dropping them
       return;
     }
   }
@@ -482,7 +483,9 @@ async function boot() {
   style.textContent = '[data-dc-hidden]{display:none!important}';
   document.head.append(style);
   S.settings = await loadSettings();
+  S.paused = false;
   S.project = await loadProject();
+  S.project.autoSteps = 0;
   drawLauncher();
   startEngine();
   new MutationObserver(() => { clearTimeout(boot.t); boot.t = setTimeout(scan, 250); }).observe(document.body, { childList: true, subtree: true, characterData: true });

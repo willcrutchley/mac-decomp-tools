@@ -38,7 +38,7 @@ export const DEFAULT_SETTINGS = {
   engineBase: 'https://willcrutchley.github.io/mac-decomp-tools/engine/',
   autoRun: true, // run dc blocks as soon as a reply finishes
   autoSend: true, // send results without waiting for me
-  maxAutoSteps: 30, // consecutive automatic result messages before pausing
+  maxAutoSteps: 1000, // consecutive automatic result messages before pausing
   resultBudget: 40000, // characters per results message; longer output is paged with `more`, never cut
   fold: true, // fold harness messages in the transcript
   hideTaskPrompt: true, // hide Arena's 'Was this task successful? Yes / No / Keep working' prompt
@@ -96,6 +96,8 @@ export function saveProject(p, now = false) {
   saveTimer = setTimeout(go, 400);
 }
 export async function loadSettings() {
-  return { ...DEFAULT_SETTINGS, ...((await kvGet('settings')) || {}) };
+  const st = { ...DEFAULT_SETTINGS, ...((await kvGet('settings')) || {}) };
+  if (st.maxAutoSteps < 200) st.maxAutoSteps = DEFAULT_SETTINGS.maxAutoSteps; // the old default of 30 paused long sessions silently
+  return st;
 }
 export const saveSettings = (s) => kvSet('settings', s);
