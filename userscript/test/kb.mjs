@@ -32,6 +32,7 @@ await run('kb', '', {}, /Knowledge store: \d+ entries/);
 await run('type', 'GameWindow', {}, /Objective-C class, 152 bytes[\s\S]*mGameView/);
 await run('xref', 'SolidView.hovering', {}, /mouseEntered/);
 await run('todo', '', {}, /Least documented/);
+const tq = Date.now(); await run('todo', 'quick', {}, /Least documented/); console.log('todo quick', Date.now() - tq, 'ms');
 await run('type', 'turbulenz::WebSocket', {}, /not documented yet|— /);
 await run('vtable', 'turbulenz::boundless::components::Attributes', {}, /slots in/);
 await run('type', 'set turbulenz::WebSocket', { json: '{"kind":"class","fields":[{"off":8,"size":8,"name":"mSocket","guess":true}]}' }, /unexplained access/);

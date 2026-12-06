@@ -524,7 +524,7 @@ function moreHub(go) {
 }
 
 // Home: the loop, what is documented, what is next, what the agent found.
-let homeTodo = null, homeTodoAt = 0;
+let homeTodo = null, homeTodoAt = 0, homeTodoBusy = false;
 function homeTab(go) {
   const t = S.engine?.target;
   if (!t) return [h('div.card', h('b', S.engineState === 'ready' ? 'Load the game binary' : 'Set up the engine'), h('div.small.muted', { style: { margin: '4px 0 8px' } }, 'The compiler, disassembler and the game’s dylib are needed before the agent can work.'), h('button.primary', { onclick: () => go('more', 'settings') }, 'Open settings'))];
@@ -532,9 +532,13 @@ function homeTab(go) {
   const p = S.project.progress(gameTotal(t));
   const last = (S.project.log || []).slice(-1)[0];
   const state = S.paused ? 'Paused' : S.running ? 'Running' : 'Idle';
-  if (kb.ready && (!homeTodo || Date.now() - homeTodoAt > 120e3)) { homeTodoAt = Date.now(); tools().todo({ args: '' }).then((r) => { homeTodo = r.output.split('\n').slice(1, 4).map((l) => l.replace(/^\s*\d+\.\s*/, '')); drawSheet(); }).catch(() => {}); }
+  if (kb.ready && !homeTodoBusy && (!homeTodo || Date.now() - homeTodoAt > 300e3)) {
+    homeTodoAt = Date.now(); homeTodoBusy = true;
+    setTimeout(() => tools().todo({ args: 'quick' }).then((r) => { homeTodo = r.output.split('\n').slice(1, 4).map((l) => l.replace(/^\s*\d+\.\s*/, '')); }).catch((e) => { homeTodo = ['(could not work it out: ' + e.message + ')']; }).finally(() => { homeTodoBusy = false; if (S.tab === 'home') drawSheet(); }), 800);
+  }
   const task = h('input', { type: 'text', placeholder: 'Give the agent a task' });
-  const area = (label, kind, total) => { const n = st.kinds[kind] || 0; const done = kb.ready ? kb.list(kind).filter((e) => e.confidence === 'verified').length : 0; return h('div', { style: { margin: '6px 0' } }, h('div.row', h('span.small.grow', label), h('span.small.muted', `${done} verified / ${n}${total ? ' of ' + total : ''}`)), h('div.bar', h('i', { style: { width: Math.max(0.5, (100 * done) / Math.max(1, total || n)) + '%' } }))); };
+  const verified = {}; if (kb.ready) for (const e of kb.map.values()) if (e.confidence === 'verified') verified[e.kind] = (verified[e.kind] || 0) + 1;
+  const area = (label, kind, total) => { const n = st.kinds[kind] || 0; const done = verified[kind] || 0; return h('div', { style: { margin: '6px 0' } }, h('div.row', h('span.small.grow', label), h('span.small.muted', `${done} verified / ${n}${total ? ' of ' + total : ''}`)), h('div.bar', h('i', { style: { width: Math.max(0.5, (100 * done) / Math.max(1, total || n)) + '%' } }))); };
   return [
     h('div.card', h('div.row', h('span.tag.' + (S.paused ? 'warn' : S.running ? 'run' : ''), state), h('span.small.muted.grow', `round ${S.project.autoSteps || 0}`), h('button.small', { onclick: () => { S.paused = !S.paused; drawAll(); } }, S.paused ? 'Resume' : 'Pause')),
       last ? h('div.small.cmd', { style: { margin: '6px 0' } }, last.summary || last.text || '') : null,
@@ -559,12 +563,12 @@ const assetsCtx = {
 };
 
 // Knowledge tab: on first open with the engine ready, import what the harness already knows (source files, Objective-C classes, headers, notes).
-const kbCtx = { kb: KBASE, kaitai: KAITAI, getAsset: (p) => getAsset(p), buildCatalogues: () => tools().catalogue({ args: '', sections: {} }).then((r) => toast(r.summary)).catch((e) => toast(e.message)), toast, redraw: () => { if (S.sheet) drawSheet(); } };
+const kbCtx = { kb: KBASE, kaitai: KAITAI, getAsset: (p) => getAsset(p), buildCatalogues: () => tools().catalogue({ args: '', sections: {} }).then((r) => toast(r.summary)).catch((e) => toast(e.message)), toast, redraw: () => { if (S.sheet && !(document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) && !(S.sheet.host.shadowRoot && /INPUT|TEXTAREA/.test(S.sheet.host.shadowRoot.activeElement?.tagName || ''))) drawSheet(); } };
 let kbImporting = false;
 function kbImportOnce() {
   if (kbImporting || !S.engine?.target) return;
   kbImporting = true;
-  tools().kb({ args: '', sections: {} }).then(() => kbCtx.redraw()).catch((e) => console.warn('[DC] kb import', e));
+  new Promise((r) => setTimeout(r, 1500)).then(() => tools().kb({ args: '', sections: {} })).then(() => kbCtx.redraw()).catch((e) => console.warn('[DC] kb import', e));
 }
 
 function filePick(accept, multiple, fn) {

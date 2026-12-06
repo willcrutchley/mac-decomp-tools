@@ -23,7 +23,11 @@ export class KB {
   }
 
   onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
-  _changed() { for (const f of this.listeners) { try { f(); } catch {} } }
+  _changed() {
+    // many writes in a row (an import, a catalogue) notify once, after they settle
+    clearTimeout(this._notify);
+    this._notify = setTimeout(() => { for (const f of this.listeners) { try { f(); } catch {} } }, 250);
+  }
 
   get(id) { return this.map.get(id) || null; }
   getKind(kind, name) { return this.map.get(entityId(kind, name)) || null; }

@@ -32,6 +32,7 @@ export function makeKbTools(env) {
     const key = 'kbImported:' + (T().sha || ctx.project.binary?.sha || 'x') + ':' + [...images()].map(([n]) => n).join(',');
     if (ctx.project.kbImported === key) return;
     let n = 0;
+    const breathe = () => (n % 25 === 0 ? new Promise((r) => setTimeout(r, 0)) : null);
     // source files from static initialisers (main image)
     try {
       const t0 = ctx.engine.images?.get('main') || T();
@@ -41,7 +42,7 @@ export function makeKbTools(env) {
           if (u.kind !== 'game' || kb.getKind('file', u.file)) continue;
           const dir = u.path ? u.path.replace(/\/[^/]*$/, '') : null;
           await kb.put({ kind: 'file', name: u.file, image: 'main', data: { path: u.path, dir, start: u.start, end: u.end, functions: u.game.length, inline: u.inline.length }, evidence: [{ type: 'fn', ref: `__GLOBAL__sub_I_${u.file}`, note: 'static initialiser (end of the file in link order)' }] }, { by: 'import' });
-          n++;
+          n++; await breathe();
         }
       } finally { ctx.engine.target = prev; }
     } catch (e) { console.warn('[DC] kb import files', e); }
@@ -345,13 +346,14 @@ export function makeKbTools(env) {
       return { output: entityMarkdown(kb, e), summary: e.kind };
     },
 
-    async todo() {
+    async todo({ args } = {}) {
       await ensureImported();
+      const quick = /quick/.test(args || ''); // from the Home screen: store only, never builds the class model
       const kb = KB(); const t = T(); const items = [];
       // Objective-C classes (exact layouts): document what they do
       for (const e of kb.list('type')) if (e.data.lang === 'objc' && !kb.backlinks(e.id).length && !kb.list('page').some((p) => (p.data.text || '').includes(e.name))) items.push({ score: 300 + (e.data.methods || []).length, text: `page for Objective-C class ${e.name} (${(e.data.methods || []).length} methods): what it does, how the launcher and engine use it → \`doc set\`` });
       // biggest undocumented classes
-      try {
+      if (!quick) try {
         const db = await CDB();
         const cands = db.find('', { limit: 4000, filter: (c) => !/^std::|^__cxxabiv1|^__gnu_cxx/.test(c.name) && !c.objc && c.methods.some((m) => { const f = t.fnByName.get(m.fn); return f && isGame(f); }) });
         for (const c of cands) if (!kb.resolve(c.name, 'type')) items.push({ score: c.methods.length * (c.polymorphic ? 2 : 1) + (/components::/.test(c.name) ? 120 : 0), text: `type ${c.name}: ${c.methods.length} methods${c.polymorphic ? ', polymorphic' : ''}${/components::/.test(c.name) ? ' (an ECS component)' : ''} → \`type ${c.name}\`` });

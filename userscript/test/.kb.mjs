@@ -52982,6 +52982,7 @@ function makeKbTools(env) {
     const key = "kbImported:" + (T2().sha || ctx.project.binary?.sha || "x") + ":" + [...images()].map(([n2]) => n2).join(",");
     if (ctx.project.kbImported === key) return;
     let n = 0;
+    const breathe = () => n % 25 === 0 ? new Promise((r) => setTimeout(r, 0)) : null;
     try {
       const t0 = ctx.engine.images?.get("main") || T2();
       const prev = ctx.engine.target;
@@ -52992,6 +52993,7 @@ function makeKbTools(env) {
           const dir = u.path ? u.path.replace(/\/[^/]*$/, "") : null;
           await kb2.put({ kind: "file", name: u.file, image: "main", data: { path: u.path, dir, start: u.start, end: u.end, functions: u.game.length, inline: u.inline.length }, evidence: [{ type: "fn", ref: `__GLOBAL__sub_I_${u.file}`, note: "static initialiser (end of the file in link order)" }] }, { by: "import" });
           n++;
+          await breathe();
         }
       } finally {
         ctx.engine.target = prev;
@@ -53396,13 +53398,14 @@ ${fns.map((u) => "  " + line(u)).join("\n") || "  (none seen)"}
       if (!e) throw new Error(`No page "${a}".`);
       return { output: entityMarkdown(kb2, e), summary: e.kind };
     },
-    async todo() {
+    async todo({ args } = {}) {
       await ensureImported();
+      const quick = /quick/.test(args || "");
       const kb2 = KB2();
       const t = T2();
       const items = [];
       for (const e of kb2.list("type")) if (e.data.lang === "objc" && !kb2.backlinks(e.id).length && !kb2.list("page").some((p) => (p.data.text || "").includes(e.name))) items.push({ score: 300 + (e.data.methods || []).length, text: `page for Objective-C class ${e.name} (${(e.data.methods || []).length} methods): what it does, how the launcher and engine use it \u2192 \`doc set\`` });
-      try {
+      if (!quick) try {
         const db2 = await CDB();
         const cands = db2.find("", { limit: 4e3, filter: (c) => !/^std::|^__cxxabiv1|^__gnu_cxx/.test(c.name) && !c.objc && c.methods.some((m) => {
           const f = t.fnByName.get(m.fn);
@@ -54151,12 +54154,15 @@ var KB = class {
     return () => this.listeners.delete(fn);
   }
   _changed() {
-    for (const f of this.listeners) {
-      try {
-        f();
-      } catch {
+    clearTimeout(this._notify);
+    this._notify = setTimeout(() => {
+      for (const f of this.listeners) {
+        try {
+          f();
+        } catch {
+        }
       }
-    }
+    }, 250);
   }
   get(id) {
     return this.map.get(id) || null;
@@ -54331,6 +54337,9 @@ await run2("kb", "", {}, /Knowledge store: \d+ entries/);
 await run2("type", "GameWindow", {}, /Objective-C class, 152 bytes[\s\S]*mGameView/);
 await run2("xref", "SolidView.hovering", {}, /mouseEntered/);
 await run2("todo", "", {}, /Least documented/);
+var tq = Date.now();
+await run2("todo", "quick", {}, /Least documented/);
+console.log("todo quick", Date.now() - tq, "ms");
 await run2("type", "turbulenz::WebSocket", {}, /not documented yet|— /);
 await run2("vtable", "turbulenz::boundless::components::Attributes", {}, /slots in/);
 await run2("type", "set turbulenz::WebSocket", { json: '{"kind":"class","fields":[{"off":8,"size":8,"name":"mSocket","guess":true}]}' }, /unexplained access/);
