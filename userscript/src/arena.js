@@ -372,14 +372,24 @@ export function findTaskPrompt() {
     if (!TASK_PROMPT.test(n.nodeValue || '')) continue;
     let el = n.parentElement;
     for (let i = 0; el && i < 6; i++, el = el.parentElement) {
+      // never take in the message box: a container holding an input is the page, not the prompt
+      if (el.querySelector('textarea, input, [contenteditable]:not([contenteditable="false"])')) break;
       const btns = [...el.querySelectorAll('button')];
       if (btns.some((b) => /keep working/i.test(b.textContent || ''))) return { box: el, keep: btns.find((b) => /keep working/i.test(b.textContent || '')) };
     }
   }
   return null;
 }
+/** Undo any hiding that no longer fits: the prompt is gone, or the element now holds the message box. */
+function restoreHidden() {
+  for (const el of document.querySelectorAll('[data-dc-hidden]')) {
+    const stale = !/Was this task successful\?/.test(el.textContent || '') || el.querySelector('textarea, input, [contenteditable]:not([contenteditable="false"])');
+    if (stale) { el.removeAttribute('data-dc-hidden'); el.style.removeProperty('display'); }
+  }
+}
 /** Hide the prompt (it stays in the page, so Arena's own state is untouched). */
 export function hideTaskPrompt() {
+  restoreHidden();
   const p = findTaskPrompt();
   if (p && !p.box.hasAttribute('data-dc-hidden')) { p.box.setAttribute('data-dc-hidden', ''); p.box.style.setProperty('display', 'none', 'important'); }
   return p;
