@@ -8,7 +8,9 @@ on:
   push:
     paths:
       - .github/workflows/wasm-clang.yml
-      - wasm-clang/**
+      - wasm-clang/configure.sh
+      - wasm-clang/*.patch
+      - wasm-clang/compat/**
 
 env:
   WASI_SDK: 25
