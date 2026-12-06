@@ -38,7 +38,12 @@ if [ ! -f build.ninja ]; then
     || { tail -40 cmake.log; exit 1; }
 fi
 ninja -k 0 $TARGETS 2>&1 | tee build.log | grep -E '^FAILED|error:' | head -200 || true
-test -x bin/clang || { echo "clang was not built"; exit 1; }
+if [ ! -x bin/clang ]; then
+  echo "clang was not built; the first failed commands and their full output:"
+  grep -n -m1 -A60 '^FAILED' build.log | cut -c1-400
+  grep -n 'undefined reference\|multiple definition\|undefined symbol\|cannot find' build.log | head -30 | cut -c1-300
+  exit 1
+fi
 
 mkdir -p "$OUT/bin" "$OUT/lib"
 cp -L bin/clang "$OUT/bin/clang"; strip "$OUT/bin/clang" || true
