@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # pinned: matches the setup ci/build-apple-clang.sh is tested with locally
     timeout-minutes: 340
     strategy:
       fail-fast: false
@@ -61,8 +61,16 @@ jobs:
               git clone -q --depth 1 --branch "$TAG" https://github.com/apple/swift-clang.git llvm/tools/clang ;;
           esac
 
+      - name: clang 18 + libc++ (Apple built its drops with clang + libc++; the compilers built below need libc++ to run)
+        if: startsWith(matrix.tag, 'aclang-')
+        run: sudo apt-get install -y -qq libc++-18-dev libc++abi-18-dev ninja-build >/dev/null
+
+      - name: Build an Apple clang drop with ci/build-apple-clang.sh (the same script is run locally before pushing)
+        if: steps.cache.outputs.cache-hit != 'true' && startsWith(matrix.tag, 'aclang-')
+        run: ci/build-apple-clang.sh "$RUNNER_TEMP/csrc/llvm" "$RUNNER_TEMP/build" out/apple-clang
+
       - name: Build clang in an Ubuntu 16.04 container (GCC 5 matches this LLVM era)
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.cache.outputs.cache-hit != 'true' && !startsWith(matrix.tag, 'aclang-')
         run: |
           mkdir -p "$GITHUB_WORKSPACE/out"
           # LLVM 3.4/3.5 predate GCC 5; build them with Ubuntu 14.04's GCC 4.8
