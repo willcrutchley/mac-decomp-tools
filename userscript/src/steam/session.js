@@ -211,28 +211,63 @@ export async function deleteFile(name) {
 export const isCode = (f) => !isDir(f) && (/\.(dylib|so)$/i.test(f.name) || /\.app\/Contents\/MacOS\//.test(f.name) || /\.app\/Contents\/Info\.plist$/.test(f.name) || /\.app\/Contents\/Frameworks\/[^/]+\.framework\/Versions\/[^/]+\/[^/.]+$/.test(f.name));
 export const codeFiles = () => (S.manifest ? S.manifest.files.filter(isCode) : []);
 
-// Step-by-step connection diagnostics: the quickest way to learn whether Steam accepts this browser.
+// Step-by-step connection diagnostics: the quickest way to learn why Steam can't be reached from this page.
+function wsProbe(url, ms = 7000) {
+  return new Promise((resolve) => {
+    let ws, done = false;
+    const fin = (r) => { if (!done) { done = true; clearTimeout(t); try { ws && ws.close(); } catch {} resolve(r); } };
+    const t = setTimeout(() => fin({ ok: false, why: 'timed out' }), ms);
+    try { ws = new WebSocket(url); } catch (e) { return fin({ ok: false, why: 'constructor threw: ' + e.message }); }
+    ws.onopen = () => fin({ ok: true });
+    ws.onerror = () => { /* onclose follows with the code */ };
+    ws.onclose = (e) => fin({ ok: false, why: 'closed, code ' + e.code + (e.reason ? ' ' + e.reason : '') });
+  });
+}
 export async function testConnection() {
   const steps = [];
   const add = (ok, msg) => { steps.push({ ok, msg }); S.diag = steps.slice(); S.onChange(); };
+  // 1. what the page allows
+  const viol = [];
+  const onViol = (e) => viol.push(`${e.effectiveDirective} blocked ${e.blockedURI}`);
+  document.addEventListener('securitypolicyviolation', onViol);
+  try {
+    const r = await fetch(location.href, { method: 'HEAD', cache: 'no-store' });
+    const csp = r.headers.get('content-security-policy');
+    const cn = csp && /connect-src[^;]*/.exec(csp);
+    add(true, csp ? 'Page CSP: ' + (cn ? cn[0].slice(0, 260) : 'no connect-src (falls back to default-src)') : 'Page sends no Content-Security-Policy header');
+  } catch (e) { add(false, 'Could not read the page headers: ' + e.message); }
+  // 2. can the userscript manager make requests at all
+  const api = gmApi();
+  if (!api) add(false, 'No GM.xmlHttpRequest in this script (the manager did not grant it)');
+  else {
+    for (const u of ['https://api.github.com/zen', 'https://api.steampowered.com/ISteamDirectory/GetCMListForConnect/v1/?cellid=0&cmtype=websockets']) {
+      let res = null; const errs = [];
+      for (const kind of ['arraybuffer', 'text']) { try { res = await gmOnce(api, u, kind); break; } catch (e) { errs.push(kind + ': ' + e.message); } }
+      add(!!res, res ? `Manager request to ${new URL(u).host}: HTTP ${res.status}` : `Manager request to ${new URL(u).host} failed (${errs.join('; ')})`);
+    }
+  }
+  // 3. websockets in general vs Steam
+  const echo = await wsProbe('wss://ws.postman-echo.com/raw');
+  add(echo.ok, echo.ok ? 'WebSocket to an unrelated server works (page allows WebSockets)' : 'WebSocket to an unrelated server also fails: ' + echo.why);
   const c = new Steam({ net, log: () => {} });
-  let eps;
-  try { eps = await c.cmList(0); add(true, `Server list: ${eps.length} servers from ${c.listSource}`); } catch (e) { add(false, 'Server list failed: ' + e.message); return steps; }
+  let eps = await c.cmList(0);
+  add(true, `Server list: ${eps.length} servers from ${c.listSource}`);
   let opened = null;
   for (const ep of eps.slice(0, 4)) {
-    try {
-      const cm = new CM({}); await cm.open('wss://' + ep + '/cmsocket/', 8000);
-      cm.send(EMSG.ClientHello, 'CMsgClientHello', { protocol_version: PROTOCOL }, { steamid: '0', client_sessionid: 0 });
-      opened = { cm, ep };
-      add(true, 'WebSocket opened to ' + ep); break;
-    } catch (e) { add(false, `WebSocket to ${ep}: ${e.message}`); }
+    const r = await wsProbe('wss://' + ep + '/cmsocket/');
+    add(r.ok, `WebSocket to ${ep}: ${r.ok ? 'opened' : r.why}`);
+    if (r.ok) { opened = ep; break; }
   }
-  if (!opened) { add(false, 'Steam refuses (or the page blocks) browser WebSocket connections. A helper on a computer would be needed.'); return steps; }
+  document.removeEventListener('securitypolicyviolation', onViol);
+  if (viol.length) add(false, 'The page’s security policy blocked: ' + [...new Set(viol)].join('; '));
+  if (!opened) { add(false, viol.length ? 'The page blocks the connection (see above).' : 'No policy block was reported, so Steam itself (or the network) is refusing browser WebSocket connections.'); return steps; }
   try {
-    const r = await opened.cm.service('Authentication.GetPasswordRSAPublicKey#1', 'CAuthentication_GetPasswordRSAPublicKey_Request', { account_name: 'steam' }, 'CAuthentication_GetPasswordRSAPublicKey_Response', { authed: false, timeoutMs: 10000 });
-    add(true, 'Steam answered a protocol request (RSA key ' + (r.publickey_mod || '').length / 2 * 8 + ' bit)');
+    const cm = new CM({}); await cm.open('wss://' + opened + '/cmsocket/', 8000);
+    cm.send(EMSG.ClientHello, 'CMsgClientHello', { protocol_version: PROTOCOL }, { steamid: '0', client_sessionid: 0 });
+    const r = await cm.service('Authentication.GetPasswordRSAPublicKey#1', 'CAuthentication_GetPasswordRSAPublicKey_Request', { account_name: 'steam' }, 'CAuthentication_GetPasswordRSAPublicKey_Response', { authed: false, timeoutMs: 10000 });
+    add(true, 'Steam answered a protocol request (RSA key ' + ((r.publickey_mod || '').length / 2) * 8 + ' bit)');
+    cm.close();
   } catch (e) { add(false, 'Steam did not answer: ' + e.message); }
-  opened.cm.close();
   return steps;
 }
 export { hex };
