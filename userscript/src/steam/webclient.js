@@ -1,6 +1,7 @@
 // Steam over its HTTPS web API instead of the CM WebSocket (which Steam refuses from browsers).
 // Login (IAuthenticationService), content server list and manifest request codes (IContentServerDirectoryService),
 // then the CDN as before. The depot decryption key can't be had this way; the user supplies it.
+import { CDN_FALLBACK } from './client.js';
 import { Steam } from './client.js';
 import { enc, dec } from './proto.js';
 import { rsaEncrypt, b64, unhex } from './crypto.js';
@@ -114,8 +115,8 @@ export class SteamWeb extends Steam {
     const token = await this.access();
     const r = await this.api('ContentServerDirectory', 'GetServersForSteamPipe', 'CContentServerDirectory_GetServersForSteamPipe_Request', { cell_id: this.cell, max_servers: 20 }, 'CContentServerDirectory_GetServersForSteamPipe_Response', { token, get: true });
     const list = (r.servers || []).filter((s) => (s.type === 'SteamCache' || s.type === 'CDN') && s.https_support !== 'NA' && s.host);
-    list.sort((a, b) => a.weighted_load - b.weighted_load);
-    this.cdn = list.map((s) => ({ host: s.vhost || s.host, type: s.type }));
+    list.sort((a, b) => (a.type === 'CDN' ? 0 : 1) - (b.type === 'CDN' ? 0 : 1) || a.weighted_load - b.weighted_load);
+    this.cdn = list.map((s) => ({ host: s.vhost || s.host, type: s.type })).concat(CDN_FALLBACK.map((host) => ({ host, type: 'fallback' })));
     if (!this.cdn.length) throw new Error('Steam returned no content servers');
     return this.cdn;
   }

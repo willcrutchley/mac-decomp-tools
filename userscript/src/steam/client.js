@@ -9,6 +9,7 @@ import { unzipSync } from 'fflate';
 const FALLBACK_CMS = ['cmp1-sea1.steamserver.net:443', 'cmp2-sea1.steamserver.net:443', 'cmp1-lhr1.steamserver.net:443', 'cmp1-fra1.steamserver.net:443', 'cmp1-ams1.steamserver.net:443', 'cmp1-sto1.steamserver.net:443'];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const td = new TextDecoder();
+export const CDN_FALLBACK = ['cdn.cloudflare.steamstatic.com', 'steamcdn-a.akamaihd.net', 'cache1-lon1.steamcontent.com'];
 export const PROTOCOL = 65580;
 const STEAMID_INDIVIDUAL = String((1n << 56n) | (1n << 52n) | (1n << 32n));
 const GUARD = { None: 1, EmailCode: 2, DeviceCode: 3, DeviceConfirmation: 4, EmailConfirmation: 5 };
@@ -165,20 +166,22 @@ export class Steam {
     return r.manifest_request_code;
   }
 
-  async cdnGet(path, { binary = true, tries = 4 } = {}) {
-    const servers = await this.cdnServers();
-    let err;
+  async cdnGet(path, { binary = true, tries = 10 } = {}) {
+    const servers = [...await this.cdnServers()];
+    const bad = new Set(); const errs = [];
     for (let i = 0; i < tries; i++) {
-      const s = servers[i % servers.length];
+      const s = servers.find((x) => !bad.has(x.host));
+      if (!s) break;
       try {
         const r = await this.net.get('https://' + s.host + '/' + path, { binary });
-        if (r.status === 200) return r.data;
-        err = new Error('HTTP ' + r.status + ' from ' + s.host);
-        if (r.status === 401 || r.status === 403 || r.status === 404) { if (i >= servers.length - 1) throw err; }
-      } catch (e) { err = e; }
-      await sleep(300 * (i + 1));
+        if (r.status === 200) { this.cdn = [s, ...servers.filter((x) => x !== s)]; return r.data; }
+        errs.push(s.host + ': HTTP ' + r.status);
+        if (r.status === 401 || r.status === 403) { if (i >= 2) break; } else bad.add(s.host);
+        if (r.status === 404) bad.add(s.host);
+      } catch (e) { bad.add(s.host); errs.push(s.host + ': ' + String(e.message).slice(0, 60)); this.log('steam: ' + s.host + ' unreachable, trying the next server'); }
+      await sleep(200);
     }
-    throw err;
+    throw new Error('No content server answered. ' + errs.slice(-4).join('; '));
   }
 
   async manifest(appId, depotId, manifestId, branch = 'public') {

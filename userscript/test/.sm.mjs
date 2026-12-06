@@ -8417,7 +8417,7 @@ function summariseApp(appId, kv) {
   depots.sort((a, b) => a.id - b.id);
   return { appId, name: common.name || "", type: common.type || "", branches, depots };
 }
-var FALLBACK_CMS, sleep, td3, PROTOCOL, STEAMID_INDIVIDUAL, GUARD, Steam;
+var FALLBACK_CMS, sleep, td3, CDN_FALLBACK, PROTOCOL, STEAMID_INDIVIDUAL, GUARD, Steam;
 var init_client = __esm({
   "src/steam/client.js"() {
     init_cm();
@@ -8430,6 +8430,7 @@ var init_client = __esm({
     FALLBACK_CMS = ["cmp1-sea1.steamserver.net:443", "cmp2-sea1.steamserver.net:443", "cmp1-lhr1.steamserver.net:443", "cmp1-fra1.steamserver.net:443", "cmp1-ams1.steamserver.net:443", "cmp1-sto1.steamserver.net:443"];
     sleep = (ms) => new Promise((r3) => setTimeout(r3, ms));
     td3 = new TextDecoder();
+    CDN_FALLBACK = ["cdn.cloudflare.steamstatic.com", "steamcdn-a.akamaihd.net", "cache1-lon1.steamcontent.com"];
     PROTOCOL = 65580;
     STEAMID_INDIVIDUAL = String(1n << 56n | 1n << 52n | 1n << 32n);
     GUARD = { None: 1, EmailCode: 2, DeviceCode: 3, DeviceConfirmation: 4, EmailConfirmation: 5 };
@@ -8625,24 +8626,32 @@ var init_client = __esm({
         const r3 = await this.cm.service("ContentServerDirectory.GetManifestRequestCode#1", "CContentServerDirectory_GetManifestRequestCode_Request", { app_id: appId, depot_id: depotId, manifest_id: manifestId, app_branch: branch }, "CContentServerDirectory_GetManifestRequestCode_Response");
         return r3.manifest_request_code;
       }
-      async cdnGet(path, { binary = true, tries = 4 } = {}) {
-        const servers = await this.cdnServers();
-        let err2;
+      async cdnGet(path, { binary = true, tries = 10 } = {}) {
+        const servers = [...await this.cdnServers()];
+        const bad2 = /* @__PURE__ */ new Set();
+        const errs = [];
         for (let i = 0; i < tries; i++) {
-          const s2 = servers[i % servers.length];
+          const s2 = servers.find((x) => !bad2.has(x.host));
+          if (!s2) break;
           try {
             const r3 = await this.net.get("https://" + s2.host + "/" + path, { binary });
-            if (r3.status === 200) return r3.data;
-            err2 = new Error("HTTP " + r3.status + " from " + s2.host);
-            if (r3.status === 401 || r3.status === 403 || r3.status === 404) {
-              if (i >= servers.length - 1) throw err2;
+            if (r3.status === 200) {
+              this.cdn = [s2, ...servers.filter((x) => x !== s2)];
+              return r3.data;
             }
+            errs.push(s2.host + ": HTTP " + r3.status);
+            if (r3.status === 401 || r3.status === 403) {
+              if (i >= 2) break;
+            } else bad2.add(s2.host);
+            if (r3.status === 404) bad2.add(s2.host);
           } catch (e) {
-            err2 = e;
+            bad2.add(s2.host);
+            errs.push(s2.host + ": " + String(e.message).slice(0, 60));
+            this.log("steam: " + s2.host + " unreachable, trying the next server");
           }
-          await sleep(300 * (i + 1));
+          await sleep(200);
         }
-        throw err2;
+        throw new Error("No content server answered. " + errs.slice(-4).join("; "));
       }
       async manifest(appId, depotId, manifestId, branch = "public") {
         const key = await this.depotKey(appId, depotId);
@@ -8704,6 +8713,7 @@ function parseHeaders(s2) {
 var WEBAPI, GUARD2, sleep2, PLATFORMS, EResultNames, SteamWeb;
 var init_webclient = __esm({
   "src/steam/webclient.js"() {
+    init_client();
     init_client();
     init_proto();
     init_crypto();
@@ -8839,8 +8849,8 @@ ${body}\r
         const token = await this.access();
         const r3 = await this.api("ContentServerDirectory", "GetServersForSteamPipe", "CContentServerDirectory_GetServersForSteamPipe_Request", { cell_id: this.cell, max_servers: 20 }, "CContentServerDirectory_GetServersForSteamPipe_Response", { token, get: true });
         const list = (r3.servers || []).filter((s2) => (s2.type === "SteamCache" || s2.type === "CDN") && s2.https_support !== "NA" && s2.host);
-        list.sort((a, b) => a.weighted_load - b.weighted_load);
-        this.cdn = list.map((s2) => ({ host: s2.vhost || s2.host, type: s2.type }));
+        list.sort((a, b) => (a.type === "CDN" ? 0 : 1) - (b.type === "CDN" ? 0 : 1) || a.weighted_load - b.weighted_load);
+        this.cdn = list.map((s2) => ({ host: s2.vhost || s2.host, type: s2.type })).concat(CDN_FALLBACK.map((host) => ({ host, type: "fallback" })));
         if (!this.cdn.length) throw new Error("Steam returned no content servers");
         return this.cdn;
       }
