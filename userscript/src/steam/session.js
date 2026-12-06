@@ -217,9 +217,9 @@ export async function testConnection() {
   const add = (ok, msg) => { steps.push({ ok, msg }); S.diag = steps.slice(); S.onChange(); };
   const c = new Steam({ net, log: () => {} });
   let eps;
-  try { eps = await c.cmList(0); add(true, `Steam server list: ${eps.length} servers (via the userscript manager)`); } catch (e) { add(false, 'Server list failed: ' + e.message); return steps; }
+  try { eps = await c.cmList(0); add(true, `Server list: ${eps.length} servers from ${c.listSource}`); } catch (e) { add(false, 'Server list failed: ' + e.message); return steps; }
   let opened = null;
-  for (const ep of eps.slice(0, 3)) {
+  for (const ep of eps.slice(0, 4)) {
     try {
       const cm = new CM({}); await cm.open('wss://' + ep + '/cmsocket/', 8000);
       cm.send(EMSG.ClientHello, 'CMsgClientHello', { protocol_version: PROTOCOL }, { steamid: '0', client_sessionid: 0 });

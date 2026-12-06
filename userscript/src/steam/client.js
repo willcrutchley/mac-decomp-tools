@@ -6,6 +6,7 @@ import { parseManifest } from './manifest.js';
 import { vzipDecode } from './lzma.js';
 import { unzipSync } from 'fflate';
 
+const FALLBACK_CMS = ['cmp1-sea1.steamserver.net:443', 'cmp2-sea1.steamserver.net:443', 'cmp1-lhr1.steamserver.net:443', 'cmp1-fra1.steamserver.net:443', 'cmp1-ams1.steamserver.net:443', 'cmp1-sto1.steamserver.net:443'];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const td = new TextDecoder();
 export const PROTOCOL = 65580;
@@ -20,14 +21,23 @@ export class Steam {
     this.cell = 0; this.cdn = []; this.depotKeys = new Map(); this.appTokens = new Map();
   }
 
+  // The server list needs a plain web request (no CORS on Valve's API); WebSockets don't need CORS, so if the
+  // request is blocked fall back to well-known Steam servers (what SteamKit does too).
   async cmList(cell = 0) {
-    const r = await this.net.get('https://api.steampowered.com/ISteamDirectory/GetCMListForConnect/v1/?cellid=' + cell + '&cmtype=websockets&format=json');
-    if (r.status !== 200) throw new Error('CM list HTTP ' + r.status);
-    const j = JSON.parse(td.decode(r.data));
-    const list = (j.response && j.response.serverlist || []).filter(s => s.type === 'websockets' || !s.type);
-    if (!list.length) throw new Error('Steam returned no websocket servers');
-    list.sort((a, b) => (a.wtd_load || 0) - (b.wtd_load || 0));
-    return list.map(s => s.endpoint);
+    try {
+      const r = await this.net.get('https://api.steampowered.com/ISteamDirectory/GetCMListForConnect/v1/?cellid=' + cell + '&cmtype=websockets&format=json');
+      if (r.status !== 200) throw new Error('CM list HTTP ' + r.status);
+      const j = JSON.parse(td.decode(r.data));
+      const list = (j.response && j.response.serverlist || []).filter((s) => s.type === 'websockets' || !s.type);
+      if (!list.length) throw new Error('empty list');
+      list.sort((a, b) => (a.wtd_load || 0) - (b.wtd_load || 0));
+      this.listSource = 'Steam directory';
+      return list.map((s) => s.endpoint);
+    } catch (e) {
+      this.log('steam: server list unavailable (' + e.message + '); using built-in servers');
+      this.listSource = 'built-in servers (directory request failed)';
+      return FALLBACK_CMS;
+    }
   }
 
   async connect() {
