@@ -44,6 +44,8 @@ jobs:
           P=wasm-clang/llvm-$TAG.patch; [ -f "$P" ] || P=wasm-clang/llvm.patch
           (cd llvm && git apply "../$P")
           if [ -s wasm-clang/clang.patch ]; then (cd llvm/tools/clang && git apply ../../../wasm-clang/clang.patch); fi
+          # clang 9's OpenMP lambdas shadow their own captures, a hard error in modern clang
+          sed -i -E 's/\[&CGF, Device, &Info\]\(CodeGenFunction &CGF,/[Device, \&Info](CodeGenFunction \&CGF,/; s/\[&D, &CGF, Device\]\(CodeGenFunction &CGF,/[\&D, Device](CodeGenFunction \&CGF,/; s/\[&D, &CGF, Device, &Info, &CodeGen, &NoPrivAction\]\(/[\&D, Device, \&Info, \&CodeGen, \&NoPrivAction](/' llvm/tools/clang/lib/CodeGen/CGOpenMPRuntime.cpp
           curl -sL https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$WASI_SDK/wasi-sdk-$WASI_SDK.0-x86_64-linux.tar.gz | tar xz
           mv wasi-sdk-$WASI_SDK.0-x86_64-linux wasi-sdk
 

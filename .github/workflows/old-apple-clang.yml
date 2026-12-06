@@ -71,7 +71,9 @@ jobs:
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
             apt-get install -y -qq build-essential cmake ninja-build python git ca-certificates >/dev/null
-            cd /
+            # keep the libc++ headers, then drop the runtime projects (Apple's drop has no test dirs for CMake)
+            mkdir -p /keep && [ -d /llvm/projects/libcxx/include ] && cp -r /llvm/projects/libcxx/include /keep/libcxx-include || true
+            rm -rf /llvm/projects/libcxx /llvm/projects/libcxxabi /llvm/projects/compiler-rt /llvm/projects/lldb /llvm/projects/test-suite /llvm/projects/dragonegg
             cd /
             mkdir build && cd build
             cmake -G Ninja ../llvm \
@@ -87,7 +89,7 @@ jobs:
             strip /out/apple-clang/bin/clang
             cp -r lib/clang /out/apple-clang/lib/clang
             # the libc++ headers that shipped with this compiler, when the source has them
-            [ -d /llvm/projects/libcxx/include ] && cp -r /llvm/projects/libcxx/include /out/apple-clang/libcxx-include || true
+            [ -d /keep/libcxx-include ] && cp -r /keep/libcxx-include /out/apple-clang/libcxx-include || true
             ./bin/clang --version > /out/apple-clang/VERSION
           '
 

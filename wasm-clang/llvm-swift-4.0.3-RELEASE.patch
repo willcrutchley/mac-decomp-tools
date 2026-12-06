@@ -385,7 +385,7 @@ index 00000000..b4c35b39
 +#include "llvm/Support/Errc.h"
 +// Declared at file scope in Program.cpp, so it must live outside namespace llvm.
 +static bool Execute(ProcessInfo &PI, StringRef Program, const char **Args,
-+                    const char **Envp, ArrayRef<Optional<StringRef>> Redirects,
++                    const char **Envp, const StringRef **Redirects,
 +                    unsigned MemoryLimit, std::string *ErrMsg) {
 +  if (ErrMsg) *ErrMsg = "process execution is not supported on WASI";
 +  return false;
