@@ -59,12 +59,14 @@ export class Project {
     this.ran = data.ran || {};
     this.auto = data.auto || {}; // per AI message id: {nudged, resent, at}: what the auto loop already did for it
     this.binary = data.binary || null; // {name, size, sha}
+    this.images = data.images || [];
+    this.imageFlags = data.imageFlags || {}; // per image: {opt, lang} overrides of how it was built // other binaries of the app (launcher, helper dylibs): [{name, size, sha}]
     this.log = data.log || [];
     this.autoSteps = data.autoSteps || 0;
     this.outbox = data.outbox || null;
   }
   toJSON() {
-    return { id: this.id, fns: this.fns, headers: this.headers, ran: this.ran, binary: this.binary, log: this.log.slice(-200), autoSteps: this.autoSteps, outbox: this.outbox, auto: Object.fromEntries(Object.entries(this.auto).slice(-300)) };
+    return { id: this.id, fns: this.fns, headers: this.headers, ran: this.ran, binary: this.binary, images: this.images, imageFlags: this.imageFlags, log: this.log.slice(-200), autoSteps: this.autoSteps, outbox: this.outbox, auto: Object.fromEntries(Object.entries(this.auto).slice(-300)) };
   }
   fn(name) { return (this.fns[name] ||= {}); }
   progress(total) {

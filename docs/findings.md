@@ -72,3 +72,11 @@ Notes: WASI has no processes, so run `-cc1` directly (the driver can't spawn it)
 Apple's compilers are built from apple-oss-distributions/clang with `ci/build-apple-clang.sh` (clang 18 + libc++,
 one backported fix for clang-600). `libs/old-clang-prelude.h` lets their era of compiler parse the modern SDK
 headers; it is verified to leave generated code unchanged. See also docs/turbulenz-changes.md.
+
+
+## The launcher executable (Contents/MacOS/boundless)
+- 122 functions, three Objective-C classes (`AppDelegate`, `GameWindow`, `SolidView`) plus a `main` that calls `NSApplicationMain`. It links `boundless.dylib` and `libsteam_api.dylib`; `GameWindow` hosts the dylib's `NativeEntryView` (an `NSOpenGLView`, the dylib's only Objective-C class) through the `NativeEntryView`/`TZViewer` protocols.
+- Built at **-Os** (Xcode's Release default), unlike the dylib's -O3: `-[SolidView drawRect:]` is identical at -Os and 84% at -O3/-O2; 10 of 10 SolidView methods tried match at -Os. Manual retain/release (no `objc_release`/`objc_storeStrong` imports); the `__arclite_*` functions come from Apple's libarclite, linked by Xcode, and are tagged as compiler runtime.
+- Minimum macOS 10.8 (the dylib: 10.9); the -triple version made no difference to the SolidView code.
+- `libsteam_api.dylib` is a universal i386/x86_64 build of Valve's prebuilt Steamworks library (1,186 functions); tagged `steamworks` and excluded from the work.
+- Fixed while doing this: the dyld bind-opcode parser did not wrap `BIND_OPCODE_ADD_ADDR_ULEB` at 2^64, so binds after a backwards step were lost (the launcher's class refs, and some dylib binds). ImGui stays 480/498 identical after the fix.

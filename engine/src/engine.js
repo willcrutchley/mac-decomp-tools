@@ -17,6 +17,18 @@ const C_DROP = new Set(['-stdlib=libc++', '-std=c++14', '-fcxx-exceptions', '-fe
 export function cc1Args({ input = '/work/unit.cpp', output = '/work/unit.o', lang = 'objective-c++', extra = [] } = {}) {
   const all = cc1Base({ input, output, lang, extra });
   if (extra.includes('-O0')) all.splice(all.indexOf('-o'), 0, '-mrelax-all'); // what the Apple clang driver passes at -O0
+  if (lang === 'objective-c') {
+    // A .m file: the game's flags without the C++ ones (the driver keeps -fexceptions for -fobjc-exceptions).
+    const CXX_ONLY = new Set(['-stdlib=libc++', '-std=c++14', '-fcxx-exceptions', '-fvisibility-inlines-hidden', '-fno-threadsafe-statics', '-fdeprecated-macro']);
+    const out = [];
+    for (let i = 0; i < all.length; i++) {
+      if (CXX_ONLY.has(all[i])) continue;
+      if (all[i] === '-isystem' && all[i + 1] === '/sys/libcxx/include/c++/v1') { i++; continue; }
+      out.push(all[i]);
+    }
+    out.splice(out.indexOf('-o'), 0, '-std=gnu99');
+    return out;
+  }
   if (lang !== 'c') return all;
   // Plain C (third-party libraries): drop the C++/Objective-C switches and the libc++ include path.
   const out = [];
@@ -85,6 +97,7 @@ export class Engine {
     this.clang = assets.clang || null;
     this.cxxfilt = assets.cxxfilt || null;
     this.sysFilesRaw = assets.sysFiles || {};
+    this.images = new Map();
     this.sysTree = assets.sysFiles ? buildTree(assets.sysFiles) : new Map();
     this._sysTrees = {};
     this.sysPaths = new Set(Object.keys(assets.sysFiles || {}));
@@ -123,11 +136,39 @@ export class Engine {
   setClang(mod) { this.clang = mod; }
   setSysFiles(files) { this.sysTree = buildTree(files); }
 
-  async loadTarget(u8, { demangled = null } = {}) {
-    this.target = new Target(u8);
-    if (demangled && demangled.length === this.target.functions.length) this.target.setDemangled(demangled);
-    else if (this.cxxfilt) this.target.setDemangled(await this.demangle(this.target.functions.map((f) => f.name)));
-    return this.target;
+  /** Load the main binary (it becomes the active image). */
+  async loadTarget(u8, { demangled = null, sha = null, name = 'main' } = {}) {
+    const t = await this._image(u8, { demangled, sha, name: 'main' });
+    this.images.set('main', t);
+    this.target = t;
+    return t;
+  }
+
+  /** Load another binary of the same app (the launcher, a helper dylib) without making it active. */
+  async addImage(name, u8, { demangled = null, sha = null } = {}) {
+    if (name === 'main') throw new Error('"main" is the game binary\'s name');
+    const t = await this._image(u8, { demangled, sha, name });
+    this.images.set(name, t);
+    return t;
+  }
+
+  /** Make one loaded image the one every tool works on. */
+  useImage(name) {
+    const t = this.images.get(name);
+    if (!t) throw new Error(`No image "${name}" (loaded: ${[...this.images.keys()].join(', ')})`);
+    this.target = t;
+    return t;
+  }
+
+  removeImage(name) { const t = this.images.get(name); this.images.delete(name); if (this.target === t) this.target = this.images.get('main') || null; }
+
+  async _image(u8, { demangled, sha, name }) {
+    this.images ||= new Map();
+    const t = new Target(u8);
+    t.sha = sha; t.imageName = name;
+    if (demangled && demangled.length === t.functions.length) t.setDemangled(demangled);
+    else if (this.cxxfilt) t.setDemangled(await this.demangle(t.functions.map((f) => f.name)));
+    return t;
   }
 
   /** Demangle a batch of Mach-O names (leading underscore) with llvm-cxxfilt. */

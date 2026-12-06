@@ -85,7 +85,8 @@ export function assetsTab(ctx) {
       const macho = have && (/\.dylib$/i.test(f.name) || /\/MacOS\//.test(f.name));
       list.append(h('div.item', h('div.n', f.name), h('div.row', h('span.small.muted.grow', mb(f.size) + (have ? ' · here' : '')),
         have ? null : h('button.small', { disabled: busy, onclick: () => bg(SS.downloadFiles([f.name]).then(redraw), toast) }, 'Download'),
-        macho ? h('button.small.primary', { onclick: async () => { const b = await SS.readFile(f.name); if (b) useBinary(f.name.split('/').pop(), b); } }, 'Use as binary') : null,
+        macho ? h('button.small.primary', { onclick: async () => { const b = await SS.readFile(f.name); if (b) useBinary(f.name.split('/').pop(), b); } }, 'Use as main binary') : null,
+        macho ? h('button.small', { onclick: async () => { const b = await SS.readFile(f.name); if (b) ctx.addImage(f.name.split('/').pop(), b); } }, 'Add as extra binary') : null,
         have ? h('button.small', { onclick: () => saveToPhone(f.name, toast) }, 'Save to phone') : null,
         have ? h('button.small.ghost', { onclick: () => SS.deleteFile(f.name).then(redraw) }, 'Delete') : null)));
     }

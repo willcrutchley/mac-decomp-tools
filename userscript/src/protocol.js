@@ -2,9 +2,11 @@
 
 export const TOOLS = {
   info: { args: '', about: 'binary facts, compiler, project progress' },
+  image: { args: '[name] [opt=-Os] [lang=objective-c]', about: 'the app\'s binaries loaded on the device (game dylib, launcher executable, …) and how each was built; a name switches every tool to that binary (`image main` goes back); opt=/lang= change the active image\'s build settings' },
   find: { args: '<regex|name|0xaddr>', about: 'search functions (demangled names); shows address, size and status' },
   classes: { args: '[pattern]', about: 'search classes (recovered from vtables, RTTI, constructors and method names)' },
   class: { args: '<name>', about: 'one class: bases, derived classes, vtable slots, inferred field offsets, methods, and a header skeleton' },
+  objc: { args: '[name|regex]', about: 'Objective-C classes, categories and protocols defined in the binary; a name gives its exact @interface (ivars with offsets, properties, protocols, method types) and each method\'s status' },
   hierarchy: { args: '<name>', about: 'the inheritance tree around a class' },
   templates: { args: '[pattern]', about: 'template families and their instantiations' },
   libs: { args: '', about: 'third-party libraries in the binary with versions, function counts and whether their source is on the device' },
@@ -13,11 +15,11 @@ export const TOOLS = {
   libcheck: { args: '<id> <file> [opt=-O0]', about: 'compile one library source file with the original compiler and compare to the binary' },
   more: { args: '', about: 'the next part of an earlier output that was too long for one message (nothing is lost, it is just paged)' },
   disasm: { args: '<function>', about: 'symbolised disassembly of one function (calls, strings and constants named)' },
-  xrefs: { args: '<function>', about: 'callers and callees (first use indexes the binary; takes a while once)' },
+  xrefs: { args: '<function|sel:name>', about: 'callers and callees; for an Objective-C method also who sends its selector; `sel:name` lists every sender and implementation of a selector (first use indexes the binary; takes a while once)' },
   strings: { args: '<regex>', about: 'C strings in the binary and the functions that use them' },
   tus: { args: '[regex]', about: 'source files (.cpp/.mm) recovered from static initialisers and paths, in link order, with their address ranges' },
   tu: { args: '<file.cpp|function>', about: 'one source file: its functions in order, the inline/template code it pulled from headers, headers named in its asserts, its build path' },
-  check: { args: '[function …]', about: 'compile `=== source` with the original compiler and diff each function against the binary; no names = every function in the source that exists in the binary', sections: ['source'] },
+  check: { args: '[function …] [opt=-Os] [lang=c|objective-c|objective-c++]', about: 'compile `=== source` with the original compiler and diff each function against the binary; no names = every function in the source that exists in the binary', sections: ['source'] },
   header: { args: '<name.h>', about: 'show a project header, or create/replace it with `=== content` (shared by every check)', sections: ['content'] },
   headers: { args: '', about: 'list project headers' },
   source: { args: '<function>', about: 'the best source saved so far for a function' },
@@ -121,6 +123,12 @@ Organise everything as the game's own source tree was, because file boundaries c
 
 ## What not to decompile
 Only the game's own functions are work. \`find\`, \`status\` and the progress count already leave out std:: (libc++ template instantiations), compiler-generated code (static initialisers, thunks, guard variables, block helpers) and the third-party libraries, and \`check\` does not score them when your source pulls them in from headers. Calls into the system (libc, libc++.dylib, Objective-C runtime, OpenGL, Cocoa) are imports: declare them, don't write them.
+
+## The app's other binaries
+The game is \`boundless.dylib\`, but the app also has a small launcher executable (\`Contents/MacOS/boundless\`, Objective-C: AppDelegate, GameWindow, SolidView) that opens the window and calls into the dylib, and Valve's \`libsteam_api.dylib\`. \`image\` lists what is loaded and switches between them. The launcher is game code too and is worth matching early: it is small and shows how the engine is started. It was built differently from the dylib: Xcode's Release default **-Os** (the dylib is -O3), which \`check\` applies automatically while the launcher is the active image. A plain Objective-C file (\`.m\`, no C++) is \`lang=objective-c\`. Valve's library is prebuilt and closed: read it to name the game's Steam calls, never decompile it.
+
+## Objective-C
+A few classes are Objective-C++ (\`objc\` lists them). Their layout is not inferred: \`objc <Class>\` prints the exact \`@interface\` from the runtime metadata, with ivar names, types, order and offsets, properties and adopted protocols. Use it as the header verbatim. In \`disasm\`, \`@selector(x)\`, \`[NSBundle class]\`, \`super(X)\` and \`@"text"\` are selector, class, super and string references, and each \`objc_msgSend\` call carries a comment such as \`; [[NSBundle mainBundle] pathForResource:ofType:]\` naming the receiver and selector (best effort; \`?\` = not tracked). Write ordinary message sends; the code is manual retain/release (no ARC) unless \`objc\` says otherwise, and \`@property\` accessors are synthesised by the compiler, so only write the ones the binary lacks. Foundation/AppKit headers come from \`#import <Foundation/Foundation.h>\`, \`<AppKit/AppKit.h>\` or \`<Cocoa/Cocoa.h>\`; they are minimal stand-ins covering what the game uses, so if a declaration is missing, add it in a project header rather than working around it.
 
 ## Classes and templates
 Use \`class <name>\` before writing any method: it gives the bases (from RTTI, or inferred from constructors and vtables), the vtable slot order, field offsets seen in its methods and a header skeleton. Declare virtual functions in exactly the vtable slot order, keep base classes in order, and put shared class definitions in a \`header\` so every \`check\` uses the same layout. \`hierarchy\` shows the tree, \`templates\` lists template families: write the template once, and its instantiations follow.

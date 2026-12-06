@@ -2,6 +2,7 @@
 import { kvGet, kvSet } from './store.js';
 import { PAGER } from './protocol.js';
 import { LIBS, libById, classifyAll, classify, CATEGORY, libManifest, libReproduced, LIB_INCLUDE, libHeaderIndex, COMPILERS } from './libs.js';
+import { interfaceFor, protocolFor } from '../../engine/src/objc.js';
 import { buildClasses, splitTop, parseFunctionName, stripTemplateArgs } from '../../engine/src/classes.js';
 import { fetchLibSource, libSourceGet, libSourceState } from './assets.js';
 import { makeAssetTools } from './steam/assettools.js';
@@ -37,6 +38,7 @@ export function makeTools(ctx) {
   // Which library each function belongs to (computed once per loaded binary).
   const libTags = () => {
     const t = T();
+    if (!t.libTags && /libsteam_api\.dylib$/.test(t.m.id || '')) t.libTags = new Map(t.functions.map((f) => [f.name, 'steamworks']));
     return (t.libTags ||= classifyAll(t.functions));
   };
   const libOf = (f) => libTags().get(f.name) || null;
@@ -48,6 +50,13 @@ export function makeTools(ctx) {
     t.classDB = await buildClasses(t, (names) => ctx.engine.demangle(names), (l, f) => ctx.onProgress?.(l, f));
     ctx.onProgress?.('', 1);
     return t.classDB;
+  };
+  /** How an image was built. The game dylib: -O3 Objective-C++. The launcher executable: Xcode's Release default -Os
+   * (found by matching SolidView: 10 of 10 methods identical at -Os, none at -O3). The project can override it (`image <name> opt=…`). */
+  const imageProfile = (t) => {
+    const saved = (ctx.project.imageFlags || {})[t.imageName || 'main'] || {};
+    const dflt = t.m.filetype === 2 ? { opt: '-Os', lang: 'objective-c++' } : { opt: '-O3', lang: 'objective-c++' };
+    return { ...dflt, ...saved };
   };
   const isGame = (f) => !libOf(f);
   const gameTotal = () => T().functions.filter(isGame).length;
@@ -72,8 +81,8 @@ export function makeTools(ctx) {
     return out;
   }
   function tuMap() {
-    if (tuCache) return tuCache;
     const t = T();
+    if (t.tuCache) return t.tuCache;
     const order = t.functions.map((f, k) => k).sort((a, b) => t.functions[a].addr - t.functions[b].addr);
     const tus = []; let cur = [];
     for (const k of order) {
@@ -92,13 +101,13 @@ export function makeTools(ctx) {
       tu.path = paths.find((p) => p.endsWith('/' + tu.file)) || null;
       for (const k of tu.fns) byFn.set(k, tu);
     }
-    return (tuCache = { tus, byFn, paths });
+    return (t.tuCache = { tus, byFn, paths });
   }
 
   async function ensureXrefs() {
     const t = T();
     if (t.xrefs) return t.xrefs;
-    const key = 'xrefs:' + ctx.project.binary?.sha;
+    const key = "xrefs2:" + (t.sha || ctx.project.binary?.sha);
     const cached = await kvGet(key);
     if (cached) { t.xrefs = cached; return cached; }
     ctx.onProgress?.('Indexing calls and strings (once)…', 0);
@@ -109,7 +118,7 @@ export function makeTools(ctx) {
         if (!i.ref) continue;
         const n = i.ref.norm;
         if (n.startsWith('str:')) { const s = n.slice(4); if (!strings.has(s)) strings.set(s, new Set()); strings.get(s).add(k); }
-        else if (/^(call|jmp)\b/.test(i.text)) { if (!callers.has(n)) callers.set(n, new Set()); callers.get(n).add(k); }
+        else if (n.startsWith('sel:') || /^(call|jmp)\b/.test(i.text)) { if (!callers.has(n)) callers.set(n, new Set()); callers.get(n).add(k); }
       }
       if (k % 400 === 0) { ctx.onProgress?.('Indexing calls and strings (once)…', k / fns.length); await new Promise((r) => setTimeout(r, 0)); }
     }
@@ -127,7 +136,7 @@ export function makeTools(ctx) {
       const t = T(), i = t.info(), p = ctx.project.progress(gameTotal());
       return {
         output: [
-          `${i.id} (${i.kind}), min macOS ${i.minos}, SDK ${i.sdk}`,
+          `${i.id || t.imageName || 'binary'} (${i.kind}), min macOS ${i.minos}, SDK ${i.sdk}${ctx.engine.images?.size > 1 ? `  — image "${t.imageName}" of ${ctx.engine.images.size} (\`image\` lists them)` : ''}`,
           `code: ${(i.textSize / 1048576).toFixed(1)} MB, ${i.functions} functions, ${i.imports} imports`,
           `links: ${i.dylibs.map((d) => d.split('/').pop()).join(', ')}`,
           `compiler: Apple clang 10.0.0, -O3 objective-c++ c++14 (see brief)`,
@@ -152,6 +161,20 @@ export function makeTools(ctx) {
       return { output: shown.length ? shown.map(line).join('\n') + (hits.length > 60 ? `\n… (first 60 of ${hits.length}; narrow the pattern)` : '') + (!only && !all ? '\n(std::, compiler-generated and library code hidden; use `find all <pattern>` or `find lib:<id> <pattern>`)' : '') : 'No matches' + (!only && !all ? ' in game code (try `find all <pattern>`)' : '') + '.', summary: `${hits.length} hits` };
     },
 
+    async image({ args }) {
+      const e = ctx.engine; if (!e?.target) throw new Error('No binary loaded on the device yet (Setup → Load binary).');
+      const words = (args || '').trim().split(/\s+/).filter(Boolean);
+      const flags = {}; const q = words.filter((w) => { const m = /^(opt|lang)=(\S+)$/.exec(w); if (m) { flags[m[1]] = m[2]; return false; } return true; }).join(' ');
+      if (q) e.useImage(q);
+      if (Object.keys(flags).length) { const n = e.target.imageName || 'main'; ctx.project.imageFlags = { ...(ctx.project.imageFlags || {}), [n]: { ...((ctx.project.imageFlags || {})[n] || {}), ...flags } }; ctx.save?.(); }
+      const rows = [...e.images].map(([n, t]) => {
+        const i = t.info(); const lib = /libsteam_api/.test(i.id || '') ? '  (Valve\'s prebuilt Steamworks library: read only, nothing to decompile)' : '';
+        const pf = imageProfile(t);
+        return `${e.target === t ? '* ' : '  '}${n.padEnd(22)} ${i.kind.padEnd(10)} ${String(i.functions).padStart(7)} functions  built ${pf.opt} ${pf.lang}  ${i.id || ''}${t.m.fat ? '  [universal: ' + t.m.fat.arches.join('/') + ', using x86_64]' : ''}${lib}`;
+      });
+      return { output: (q ? `Now working on ${q}. Every tool (find, disasm, xrefs, check, objc, classes…) uses it until you switch back with \`image main\`.\n\n` : '') + rows.join('\n') + (e.images.size < 2 ? '\n\nOnly the main binary is loaded. The user can add the launcher (Contents/MacOS/boundless) and other binaries in DC → Setup or from DC → Assets.' : ''), summary: q ? 'switched to ' + q : `${e.images.size} images` };
+    },
+
     async more() {
       const p = PAGER.shift();
       if (!p) return { output: 'Nothing more is waiting.', summary: 'nothing pending' };
@@ -171,14 +194,26 @@ export function makeTools(ctx) {
     },
 
     async xrefs({ args }) {
-      const t = T(), f = t.resolveFunction(args);
+      const t = T();
       const x = await ensureXrefs();
+      // Objective-C: senders of a selector (`xrefs sel:drawRect:` or `xrefs @selector(drawRect:)`), and every method implementing it.
+      const selQ = /^(?:sel:|@selector\()([^)\s]+)\)?$/.exec((args || '').trim());
+      if (selQ) {
+        const sel = selQ[1], senders = (x.callers['sel:' + sel] || []).map((k) => t.functions[k]);
+        const impls = t.functions.filter((f) => new RegExp('^[-+]\\[\\S+ ' + sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\]$').test(f.name));
+        return { output: `@selector(${sel})\n\nimplemented by (${impls.length}):\n${impls.map((f) => '  ' + line(f)).join('\n') || '  (none in this image: a framework method)'}\n\nsent from (${senders.length}):\n${senders.slice(0, 60).map((f) => '  ' + line(f)).join('\n') || '  (none found)'}`, summary: `${impls.length} implementations, ${senders.length} senders` };
+      }
+      const f = t.resolveFunction(args);
       const callerIdx = new Set([...(x.callers[f.name] || []), ...((f.aliases || []).flatMap((a) => x.callers[a] || []))]);
       const callers = [...callerIdx].map((k) => t.functions[k]).slice(0, 40);
       const callees = t.callees(f).slice(0, 60);
+      // An Objective-C method is reached by message sends, not calls: list who sends its selector.
+      const om = /^[-+]\[\S+ (\S+)\]$/.exec(f.name);
+      if (om) for (const k of x.callers['sel:' + om[1]] || []) callerIdx.add(k);
+      const sent = [...new Set(t.disasm(f).sends || [])];
       return {
-        output: `${f.pretty || f.name}\n\ncalled by (${callerIdx.size}):\n${callers.map((c) => '  ' + line(c)).join('\n') || '  (none found — maybe only via pointers/vtables)'}${callerIdx.size > 40 ? '\n  …' : ''}\n\ncalls (${callees.length}):\n${callees.map((c) => `  ${c.n > 1 ? c.n + '× ' : ''}${t.pretty(c.name)}`).join('\n') || '  (none)'}`,
-        summary: `${callerIdx.size} callers, ${callees.length} callees`,
+        output: `${f.pretty || f.name}\n\n${om ? 'called by, or sending its selector (any receiver) (' : 'called by ('}${callerIdx.size}):\n${[...callerIdx].map((k) => t.functions[k]).slice(0, 40).map((c) => '  ' + line(c)).join('\n') || '  (none found — maybe only via pointers/vtables)'}${callerIdx.size > 40 ? '\n  …' : ''}\n\ncalls (${callees.length}):\n${callees.map((c) => `  ${c.n > 1 ? c.n + '× ' : ''}${t.pretty(c.name)}`).join('\n') || '  (none)'}${sent.length ? `\n\nsends (${sent.length}):\n${sent.map((s) => '  ' + s).join('\n')}` : ''}`,
+        summary: `${callerIdx.size} callers, ${callees.length} callees${sent.length ? ', ' + sent.length + ' selectors' : ''}`,
       };
     },
 
@@ -237,14 +272,20 @@ export function makeTools(ctx) {
       const source = sections.source;
       if (!source?.trim()) throw new Error('check needs `=== source` with the C++ to compile.');
       const t = T();
-      const refs = args ? splitRefs(args) : [];
+      // per-check overrides: opt=-Os lang=objective-c; otherwise the image's build profile
+      let optArg = null, langArg = null;
+      const rest = (args || '').split(/\s+/).filter((w) => { let m = /^opt=(-O[0-3sz])$/.exec(w); if (m) { optArg = m[1]; return false; } m = /^lang=(c|objective-c|objective-c\+\+)$/.exec(w); if (m) { langArg = m[1]; return false; } return true; }).join(' ');
+      const prof = imageProfile(t);
+      const opt = optArg || prof.opt, lang = langArg || prof.lang;
+      const refs = rest.trim() ? splitRefs(rest) : [];
       ctx.onProgress?.('Compiling…', 0.2);
       const lh = await libHeadersFor([source, ...Object.values(ctx.project.headers || {})]);
-      const r = await ctx.engine.check(source, refs, { headers: { ...lh.headers, ...ctx.project.headers }, extra: lh.extra, report: { context: 2, maxLines: 140 } });
+      const r = await ctx.engine.check(source, refs, { lang, headers: { ...lh.headers, ...ctx.project.headers }, extra: [...lh.extra, ...(opt && opt !== '-O3' ? [opt] : [])], report: { context: 2, maxLines: 140 } });
       ctx.onProgress?.('', 1);
       if (!r.ok) return { output: `Compile failed (${r.ms} ms)${lh.used.length ? ` [library headers: ${lh.used.join(', ')}]` : ''}:\n${r.errors.slice(0, 6000)}`, summary: 'compile error', data: { ok: false } };
       const lines = [];
       if (lh.used.length) lines.push(`Library headers in use: ${lh.used.join(', ')} (from their pinned upstream source)`);
+      if (opt !== '-O3' || lang !== 'objective-c++') lines.push(`Built as ${lang} at ${opt}${optArg || langArg ? ' (from this check\'s options)' : ` (the ${t.imageName || 'binary'} image's build settings)`}.`);
       if (r.errors) lines.push('Compiler warnings:\n' + r.errors.slice(0, 1500) + '\n');
       if (!r.results.length) lines.push(`Compiled, but none of its functions exist in the binary under these names. Your object defines:\n${r.objFunctions.slice(0, 30).map((n) => '  ' + n).join('\n')}\nCheck the namespaces, parameter types and const-ness: the mangled name must be identical.`);
       const sums = [];
@@ -404,6 +445,7 @@ export function makeTools(ctx) {
 
     async class({ args }) {
       const db = await CDB(); const t = T();
+      if (t.objc().classes.some((x) => x.name === (args || '').trim())) return tools.objc({ args });
       const c = db.resolve(args || '');
       const anc = db.ancestors(c), desc = db.descendants(c);
       const out = [`${c.kind} ${c.name}${c.polymorphic ? ' (polymorphic)' : ''}${c.objc ? ' (Objective-C)' : ''}`];
@@ -420,6 +462,32 @@ export function makeTools(ctx) {
         out.push(`${label} (${ms.length}):\n` + ms.slice(0, 80).map((m) => { const f = t.fnByName.get(m.fn); return `  ${f ? hex(f.addr) : ''} ${String(m.size).padStart(5)} B  ${m.virtual ? 'virtual ' : ''}${m.name}(${m.params})${m.cv ? ' ' + m.cv : ''}${statusOf(f || {}) ? '  [' + statusOf(f) + ']' : ''}`; }).join('\n') + (ms.length > 80 ? `\n  … ${ms.length - 80} more` : ''));
       }
       out.push('starting point for a header:\n' + db.skeleton(c));
+      return { output: out.join('\n\n'), summary: `${c.methods.length} methods` };
+    },
+
+    async objc({ args }) {
+      const t = T(), o = t.objc(), q = (args || '').trim();
+      const all = [...o.classes.map((c) => ({ k: 'class', n: c.name, c })), ...o.categories.map((c) => ({ k: 'category', n: `${c.class} (${c.name})`, c })), ...o.protocols.map((p) => ({ k: 'protocol', n: p.name, c: p }))];
+      if (!all.length) return { output: 'No Objective-C classes, categories or protocols are defined in this binary.', summary: 'none' };
+      const exact = all.filter((x) => x.n === q || (x.k === 'category' && x.c.name === q));
+      if (!q || !exact.length) {
+        let re = null; if (q) { try { re = new RegExp(q, 'i'); } catch { re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'); } }
+        const hits = all.filter((x) => !re || re.test(x.n));
+        if (hits.length === 1) return tools.objc({ args: hits[0].k === 'category' ? hits[0].c.name : hits[0].n });
+        const ln = (x) => x.k === 'class' ? `class ${x.n} : ${x.c.super || '(root)'}  ${x.c.methods.length} methods, ${x.c.ivars.length} ivars, ${x.c.instanceSize} bytes${x.c.protocols.length ? ' <' + x.c.protocols.join(', ') + '>' : ''}`
+          : x.k === 'category' ? `category ${x.n}  ${x.c.methods.length} methods` : `protocol ${x.n}  ${x.c.required.length + x.c.requiredClass.length} required, ${x.c.optional.length + x.c.optionalClass.length} optional`;
+        return { output: hits.map(ln).join('\n') + '\n\n(`objc <name>` for the @interface, ivar offsets and each method\'s status)', summary: `${hits.length} entries` };
+      }
+      const x = exact[0];
+      if (x.k === 'protocol') return { output: protocolFor(x.c), summary: 'protocol' };
+      const c = x.c, out = [];
+      if (x.k === 'class') {
+        out.push(`${c.name} : ${c.super || '(root class)'} — instance size ${c.instanceSize} bytes, its ivars start at ${c.instanceStart}${c.cxxStructors ? '; has C++ ivars (the compiler emits .cxx_construct/.cxx_destruct)' : ''}${c.arc || t.importNames.has('_objc_storeStrong') || t.importNames.has('_objc_release') ? '; built with ARC' : '; manual retain/release (no ARC)'}`);
+        out.push('@interface recovered from the runtime metadata (exact: names, types, ivar order and offsets):\n' + interfaceFor(c));
+        const used = o.protocols.filter((p) => c.protocols.includes(p.name));
+        if (used.length) out.push('its own protocols:\n' + used.map(protocolFor).join('\n\n'));
+      } else out.push(`@interface ${c.class} (${c.name})\n` + c.methods.map((m) => `${m.cls ? '+' : '-'} ${m.sel}  ${m.types}`).join('\n') + '\n@end');
+      out.push('implementations:\n' + c.methods.map((m) => { const f = m.imp && t.fnByName.get(m.imp); return `  ${f ? hex(f.addr) + ' ' + String(f.size).padStart(5) + ' B' : '            '}  ${m.cls ? '+' : '-'}[${x.k === 'class' ? c.name : c.class + '(' + c.name + ')'} ${m.sel}]${f && statusOf(f) ? '  [' + statusOf(f) + ']' : ''}`; }).join('\n'));
       return { output: out.join('\n\n'), summary: `${c.methods.length} methods` };
     },
 

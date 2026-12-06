@@ -19,6 +19,8 @@ Nothing from the game is stored in this repository: no binaries, disassembly or 
 ## Tools the model can call
 `info`, `find <regex>`, `disasm <fn>`, `xrefs <fn>`, `strings <regex>`, `check [fn…]` + `=== source`, `header <name.h>` (+ `=== content`), `headers`, `source <fn>`, `note <fn>` + `=== text`, `status`, `more` (next page of long output; nothing is truncated).
 
+Objective-C and other binaries: `objc [name]` (exact `@interface` from the runtime metadata: ivars with offsets, properties, protocols, method types), `xrefs sel:<selector>` (every sender and implementation), `image [name] [opt=…] [lang=…]` (switch between the game dylib, the launcher executable and `libsteam_api.dylib`; each has its own build settings).
+
 Classes: `classes [pattern]`, `class <name>` (bases, derived classes, vtable slots, field offsets, methods, header skeleton), `hierarchy <name>`, `templates [pattern]`.
 Libraries: `libs`, `lib <id>`, `libfetch <id>`, `libcheck <id> <file> [opt=…]`.
 
@@ -27,6 +29,11 @@ Every function is tagged: **game** code, a third-party **library** (with pinned 
 
 ## Classes
 The class model is rebuilt from the binary: RTTI where present, vtables (slot order, which class each implementation comes from), base classes inferred from constructors (base constructors run before the vtable pointer store) and from inherited vtable slots, field offsets seen in each class's methods, and template families. The **Classes** tab draws the inheritance chain and children, a memory-layout bar of the fields, the vtable and the methods, and can hand the class to the model.
+
+## Objective-C and the app's other binaries
+Disassembly names selector, class, super and `@"…"` references (`@selector(set)`, `[NSBundle class]`, `super(SolidView)`, `@"png"`) the same way in the binary and in compiled objects, so they diff cleanly, and annotates each `objc_msgSend` with the receiver and selector it can track (`; [[NSBundle mainBundle] pathForResource:ofType:]`). Universal (fat) binaries are read through their x86-64 slice. Extra binaries are added in Setup or from the Assets tab; the launcher was built at `-Os` (Xcode's Release default), the dylib at `-O3`, and `check` uses the right one for the active image. Plain Objective-C (`lang=objective-c`) is supported alongside Objective-C++ and C.
+
+`check` can `#import` Foundation, AppKit, Cocoa, CoreFoundation, CoreGraphics, OpenGL (core up to 4.1 plus EXT_framebuffer_object), CGL, CoreAudio, AudioUnit, AudioToolbox, Carbon (keyboard layouts and key codes), IOKit and `mach/mach.h`. Apple's own headers can't be redistributed, so these are stand-ins written from what the game and launcher actually import and send, with Apple's types and signatures (`sdk-compat/`, compiled into `engine/src/compat.js` by `tools/gen-compat.py`). The OpenGL header is trimmed from Khronos's MIT-licensed `glcorearb.h`. Missing declarations go in a project header.
 
 ## The compiler
 Apple clang 10.0.0 (Xcode 10.0/10.1, Apple's `swift-4.2.1-RELEASE` sources). It was identified by compiling the game's bundled ImGui fork with candidate compilers and comparing the output (see `docs/findings.md`). The WebAssembly build's output is byte-identical to the native build's. Through the engine, 480 of 498 ImGui functions are identical to the shipped dylib. The prebuilt C libraries were built with older Xcodes; see `docs/findings.md` and the `Old Apple clang` workflow.
@@ -37,6 +44,7 @@ cd engine && npm ci
 node test/imgui.mjs <dylib> <clang.wasm> <cxxfilt.wasm> <clang-include-dir> <libcxx-include-dir> <sdk-dir> <imgui-dir>
 cd ../userscript && npm ci && npm run build      # -> dist/mac-decomp.user.js
 node test/tools.mjs <dylib> <clang.wasm> <cxxfilt.wasm> <sysroot-dir>
+node test/objc.mjs <dylib> <launcher> <libsteam_api.dylib> <clang.wasm> <cxxfilt.wasm> <sysroot-dir>
 ```
 
-Licences: iced-x86 (MIT), browser_wasi_shim (MIT/Apache-2.0), LLVM/clang/libc++ (Apache-2.0 with LLVM exception), macOS headers (APSL 2.0). The userscript adapts LearnHarness for Arena's Arena integration and is therefore AGPL-3.0-or-later; the engine is MIT.
+Licences: iced-x86 (MIT), Khronos glcorearb.h and khrplatform.h (MIT), browser_wasi_shim (MIT/Apache-2.0), LLVM/clang/libc++ (Apache-2.0 with LLVM exception), macOS headers (APSL 2.0). The userscript adapts LearnHarness for Arena's Arena integration and is therefore AGPL-3.0-or-later; the engine is MIT.

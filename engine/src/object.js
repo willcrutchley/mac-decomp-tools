@@ -2,6 +2,7 @@
 // including the linker's GOT-load relaxation so the two sides are comparable.
 import { parseMachO, sectionBytes, sectionRelocs, sectionAt, literalName, RELOC, N_STAB, N_TYPE, N_SECT, N_EXT } from './macho.js';
 import { disasm, trimPadding } from './x86.js';
+import { reader, objcRef, annotateSends } from './objc.js';
 
 const quote = (s, max = 60) => JSON.stringify(s.length > max ? s.slice(0, max) + '…' : s);
 
@@ -30,6 +31,8 @@ export class ObjectFile {
       }
     }
   }
+
+  objc() { return this._objc || (this._objc = reader(this.m, { relocs: this.relocs })); }
 
   functionByName(name) {
     return this.functions.find((f) => f.name === name) || null;
@@ -99,6 +102,11 @@ export class ObjectFile {
           const str = this.stringAt(sym.value + (r.type === RELOC.SIGNED ? this.m.dv.getInt32(sect.offset + r.address, true) + ((fnOff + off + len) - (r.address + 4)) : 0));
           if (str != null) return { text: quote(str), norm: 'str:' + str };
         }
+        // Objective-C data reached through a private symbol (l__unnamed_cfstring_, protocol refs).
+        if (kind === 'mem' && sym && (sym.type & N_TYPE) === N_SECT) {
+          const add = r.type === RELOC.SIGNED ? this.m.dv.getInt32(sect.offset + r.address, true) + ((fnOff + off + len) - (r.address + 4)) : 0;
+          const oc = objcRef(this.objc(), sym.value + add); if (oc) return oc;
+        }
         // Constant-pool labels (LCPI…) referenced by symbol: compare by value, like the linked image.
         if (kind === 'mem' && sym && (sym.type & N_TYPE) === N_SECT) {
           const ps = this.m.sections[sym.sect - 1];
@@ -133,6 +141,7 @@ export class ObjectFile {
       // Non-extern: the operand already points at a section address inside this object.
       const s = this.stringAt(t);
       if (s != null) return { text: quote(s), norm: 'str:' + s };
+      if (kind === 'mem') { const oc = objcRef(this.objc(), t); if (oc) return oc; }
       const ps = sectionAt(this.m, t);
       const lit = literalName(ps, this.m.u8, t, memSize);
       if (lit) return lit;
@@ -150,6 +159,8 @@ export class ObjectFile {
       }
       return kind === 'branch' ? { text: '?', norm: '?' } : null;
     };
-    return trimPadding(disasm(bytes, fn.addr, { fnStart: fn.addr, fnEnd: fn.addr + size, resolve }));
+    const out = trimPadding(disasm(bytes, fn.addr, { fnStart: fn.addr, fnEnd: fn.addr + size, resolve }));
+    out.sends = annotateSends(out);
+    return out;
   }
 }

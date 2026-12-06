@@ -23,7 +23,15 @@ export function parseMachO(u8) {
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
   const magic = dv.getUint32(0, true);
   if (magic !== MH_MAGIC_64) {
-    if (magic === 0xbebafeca || magic === 0xcafebabe) throw new Error('This is a universal (fat) binary. Extract the x86_64 slice first (lipo -thin x86_64).');
+    if (magic === 0xbebafeca) { // universal binary (big-endian header): use its x86-64 slice
+      const n = dv.getUint32(4, false), arches = [];
+      for (let i = 0; i < n; i++) {
+        const o = 8 + i * 20, cpu = dv.getUint32(o, false), off = dv.getUint32(o + 8, false), size = dv.getUint32(o + 12, false);
+        arches.push(cpu === 7 ? 'i386' : cpu === 0x01000007 ? 'x86_64' : cpu === 0x0100000c ? 'arm64' : 'cpu ' + cpu);
+        if (cpu === 0x01000007) { const m = parseMachO(u8.subarray(off, off + size)); m.fat = { arches, sliceOffset: off }; return m; }
+      }
+      throw new Error('This universal binary has no x86-64 slice (it has ' + arches.join(', ') + ').');
+    }
     throw new Error('Not a 64-bit Mach-O file.');
   }
   const cputype = dv.getUint32(4, true);
@@ -209,6 +217,8 @@ export function parseBinds(m) {
     const uleb = () => { let r = 0, sh = 0, b; do { b = u8[p++]; r += (b & 0x7f) * 2 ** sh; sh += 7; } while (b & 0x80); return r; };
     const sleb = () => { let r = 0, sh = 0, b; do { b = u8[p++]; r += (b & 0x7f) * 2 ** sh; sh += 7; } while (b & 0x80); if (b & 0x40) r -= 2 ** sh; return r; };
     const bind = () => { if (sym != null) out.set(addr, sym); };
+    // ADD_ADDR_ULEB is a uint64 that wraps: ld64 moves backwards by adding 2^64 - n.
+    const ulebAdd = () => { let r = 0n, sh = 0n, b; do { b = u8[p++]; r |= BigInt(b & 0x7f) << sh; sh += 7n; } while (b & 0x80); r &= 0xffffffffffffffffn; return Number(r >= 0x8000000000000000n ? r - 0x10000000000000000n : r); };
     while (p < end) {
       const b = u8[p++], op = b & 0xf0, imm = b & 0x0f;
       switch (op) {
@@ -219,9 +229,9 @@ export function parseBinds(m) {
         case 0x50: break;
         case 0x60: sleb(); break;
         case 0x70: addr = (segs[imm]?.vmaddr || 0) + uleb(); break;
-        case 0x80: addr += uleb(); break;
+        case 0x80: addr += ulebAdd(); break;
         case 0x90: bind(); addr += 8; break;
-        case 0xa0: bind(); addr += 8 + uleb(); break;
+        case 0xa0: bind(); addr += 8 + ulebAdd(); break;
         case 0xb0: bind(); addr += 8 + imm * 8; break;
         case 0xc0: { const n = uleb(), skip = uleb(); for (let i = 0; i < n; i++) { bind(); addr += 8 + skip; } break; }
         default: p = end;

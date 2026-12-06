@@ -16,5 +16,5 @@ SS.S.depotId = 324512; SS.S.manifestId = '700'; t = text(assetsTab(ctx)); ok(/De
 const mk = (name, size, flags = 0) => ({ name, size, flags, chunks: [], link: '', sha: '' });
 SS.S.manifest = { depot: 324512, id: '700', bytes: 5e9, files: [mk('Boundless.app/Contents/MacOS/Boundless', 1e7), mk('Boundless.app/Contents/Info.plist', 900), mk('Boundless.app/Contents/Resources/assets/a.msgpack', 5e3), mk('Boundless.app/Contents/Resources', 0, 64)] };
 t = text(assetsTab(ctx)); ok(/Download the app’s code \(2 files/.test(t) && /MacOS\/Boundless/.test(t), 'file list with the code-first button');
-SS.S.have['Boundless.app/Contents/MacOS/Boundless'] = 1e7; t = text(assetsTab(ctx)); ok(/Use as binary/.test(t), 'downloaded executable offers Use as binary');
+SS.S.have['Boundless.app/Contents/MacOS/Boundless'] = 1e7; t = text(assetsTab(ctx)); ok(/Use as main binary/.test(t), 'downloaded executable offers Use as binary');
 SS.S.busy = 'Downloading…'; SS.S.progress = { label: 'x', f: 0.4 }; SS.S.err = 'boom'; t = text(assetsTab(ctx)); ok(/boom/.test(t) && /Downloading/.test(t), 'busy and error states');

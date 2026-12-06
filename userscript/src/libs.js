@@ -115,6 +115,9 @@ export const LIBS = [
   { id: 'wwise', name: 'Audiokinetic Wwise SDK', version: '2017.2.x (soundbank format 128 = AK_SOUNDBANK_VERSION of 2017.2; point release not recorded in the binary)', kind: 'closed',
     source: 'Closed source; excluded until a source is found. Public 2017.2.7 headers: github.com/os-vector/wire-os-victor (3rd/wwise/2017.2.7_a/include).', flags: 'prebuilt by Audiokinetic',
     match: 'excluded from the work', notes: 'Covers the sound engine, music engine, memory/stream managers, CommunicationCentral (BaseChannel, Serializer, Network…: the authoring-tool connection), the Vorbis decoder, the effect plug-ins (Delay, StereoDelay, Meter, RoomVerb, PeakLimiter, PitchShifter, ParametricEQ) and the SDK sample file I/O (CAkFilePackageLowLevelIO…, whose source ships with the SDK). Found by Audiokinetic class and namespace names, then by growing over the contiguous blocks Wwise is linked as. AK::AllocHook and AK::FreeHook are written by the game (the SDK requires it), so they stay game code, as does turbulenz::boundless::Wwise.' },
+  { id: 'steamworks', name: 'Steamworks API (libsteam_api.dylib)', version: 'Valve, shipped prebuilt with the game', kind: 'closed',
+    source: 'Valve Steamworks SDK: prebuilt and closed-source (the SDK only ships headers and this dylib)', flags: '—', match: 'excluded from the work: a separate prebuilt library, never rebuilt by Turbulenz',
+    notes: 'The game calls it through its flat C API (SteamAPI_Init, SteamAPI_RunCallbacks, SteamUser(), …). Use it to name the game\'s Steam calls, not to decompile.' },
   { id: 'std', name: 'C++ standard library (libc++)', version: 'Apple libc++ from Xcode 10 (LLVM 6)', kind: 'runtime',
     source: 'Headers: https://github.com/llvm/llvm-project tag llvmorg-6.0.1 (libcxx/include)', flags: 'follows the code that instantiates it', match: 'not scored: it follows from correct game source', notes: 'std:: template instantiations (std::vector<Game type>…, std::function wrappers). They are emitted from the headers when game code uses them, so they are never decompiled or checked on their own.' },
   { id: 'runtime', name: 'Compiler-generated code', version: 'Apple clang', kind: 'runtime',
@@ -127,7 +130,7 @@ const WWISE_GAME_HOOKS = /^AK::(AllocHook|FreeHook|VirtualAllocHook|VirtualFreeH
 // namespace inside such a block belong to it (e.g. Wwise's Comm classes Serializer, Network, BaseChannel).
 const BLOCK_LIBS = new Set(['wwise']);
 
-const RUNTIME = /^(___cxx_global_var_init|__GLOBAL__sub_I_|___clang_call_terminate|___copy_helper_block|___destroy_helper_block|___Block_byref_object_(copy|dispose)_|_OUTLINED_FUNCTION_|___cxx_global_array_dtor|___dtor_|__ZT[hvcWH]|__ZGV|___cxa_|___gxx_)/;
+const RUNTIME = /^(__ZL\d+__(?:arclite|ARCLite)_|___arclite_|___cxx_global_var_init|__GLOBAL__sub_I_|___clang_call_terminate|___copy_helper_block|___destroy_helper_block|___Block_byref_object_(copy|dispose)_|_OUTLINED_FUNCTION_|___cxx_global_array_dtor|___dtor_|__ZT[hvcWH]|__ZGV|___cxa_|___gxx_)/;
 const STD = /^__Z(N[KVRO]*)?(St|NSt|9__gnu_cxx|N9__gnu_cxx|10__cxxabiv1|N10__cxxabiv1)|^__ZNK?St|^__ZSt/;
 
 const RULES = [

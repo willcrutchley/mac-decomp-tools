@@ -1,6 +1,7 @@
 // The original binary: functions, symbols, imports, strings, and symbolised disassembly.
 import { parseMachO, sectionByName, sectionAt, sectionBytes, importSlots, literalName, N_STAB, N_TYPE, N_SECT, N_EXT } from './macho.js';
 import { disasm, trimPadding } from './x86.js';
+import { reader, objcRef, annotateSends, parseObjC } from './objc.js';
 
 const quote = (s, max = 60) => JSON.stringify(s.length > max ? s.slice(0, max) + '…' : s);
 
@@ -123,6 +124,8 @@ export class Target {
     if (slot) return slot.kind === 'stub' ? { text: slot.name, norm: slot.name, import: true } : { text: `GOT(${slot.name})`, norm: `GOT(${slot.name})`, import: true };
     const s = this.cstringAt(t);
     if (s != null) return { text: quote(s), norm: 'str:' + s };
+    const oc = objcRef(this.objcReader || (this.objcReader = reader(this.m)), t);
+    if (oc) return oc;
     const lit = literalName(sectionAt(this.m, t), this.m.u8, t, memSize);
     if (lit) return lit;
     const sect = sectionAt(this.m, t);
@@ -142,6 +145,12 @@ export class Target {
     return null;
   }
 
+  /** Objective-C classes, categories and protocols defined in this image (parsed once). */
+  objc() { return this._objcMeta || (this._objcMeta = parseObjC(this.m)); }
+
+  /** Functions that send a selector (from the cross-reference index). */
+  senders(sel) { return (this.xrefs?.callers?.['sel:' + sel] || []).map((k) => this.functions[k]); }
+
   bytesOf(fn) {
     const off = this.text.offset + (fn.addr - this.text.addr);
     return this.m.u8.subarray(off, off + fn.size);
@@ -152,7 +161,9 @@ export class Target {
       fnStart: fn.addr, fnEnd: fn.addr + fn.size,
       resolve: ({ target, relocOnly, memSize }) => (relocOnly ? null : this.resolveAddr(target, memSize)),
     });
-    return trimPadding(ins);
+    const out = trimPadding(ins);
+    out.sends = annotateSends(out);
+    return out;
   }
 
   /** Find functions by exact name, address, or a case-insensitive regex over demangled names. */
@@ -213,7 +224,7 @@ export class Target {
           const s = n.slice(4);
           if (!strings.has(s)) strings.set(s, []);
           strings.get(s).push(k);
-        } else if (/^(call|jmp)\b/.test(i.text)) {
+        } else if (n.startsWith('sel:') || /^(call|jmp)\b/.test(i.text)) {
           if (!callers.has(n)) callers.set(n, new Set());
           callers.get(n).add(k);
         }

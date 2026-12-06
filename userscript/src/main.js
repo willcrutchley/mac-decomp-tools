@@ -3,7 +3,7 @@ import * as A from './arena.js';
 import { h, makeHost, diffPre, toast, setTheme } from './ui.js';
 import { isDcBlock, parseBlock, brief, resultsMessage, foldSummary, marker } from './protocol.js';
 import { makeTools } from './tools.js';
-import { loadProject, saveProject, loadSettings, saveSettings, blobGet, blobSet, kvGet, kvSet, Project } from './store.js';
+import { loadProject, saveProject, loadSettings, saveSettings, blobGet, blobSet, blobDel, kvGet, kvSet, Project } from './store.js';
 import { installEngine, installEngineFromFiles, engineInstalled, loadEngineAssets, extraCompilerAssets } from './assets.js';
 import { Engine } from '../../engine/src/engine.js';
 import { LIBS, libById, classifyAll, libManifest } from './libs.js';
@@ -53,8 +53,17 @@ function startEngine() {
         const sha = S.project.binary?.sha;
         const dm = sha ? await kvGet('demangled:' + sha) : null;
         stage = 'reading the binary';
-        const t = await eng.loadTarget(await toU8(bin), { demangled: dm });
+        const t = await eng.loadTarget(await toU8(bin), { demangled: dm, sha });
         if (!dm && sha) await kvSet('demangled:' + sha, t.functions.map((f) => f.pretty));
+      }
+      for (const im of S.project.images || []) {
+        try {
+          const b = await blobGet('image:' + im.name); if (!b) continue;
+          S.engineMsg = `Reading ${im.name}…`; drawSheet();
+          const dm2 = await kvGet('demangled:' + im.sha);
+          const t2 = await eng.addImage(im.name, await toU8(b), { demangled: dm2, sha: im.sha });
+          if (!dm2) await kvSet('demangled:' + im.sha, t2.functions.map((f) => f.pretty));
+        } catch (e) { console.error('[DC] image', im.name, e); }
       }
       S.engine = eng; S.engineState = 'ready'; S.engineMsg = ''; S.progress = null;
       drawAll();
@@ -77,7 +86,7 @@ async function loadBinaryFile(file) {
   saveProject(S.project, true);
   if (S.engine) {
     const dm = await kvGet('demangled:' + sha);
-    const t = await S.engine.loadTarget(u8, { demangled: dm });
+    const t = await S.engine.loadTarget(u8, { demangled: dm, sha });
     if (!dm) await kvSet('demangled:' + sha, t.functions.map((f) => f.pretty));
     drawAll();
   } else {
@@ -85,6 +94,32 @@ async function loadBinaryFile(file) {
     startEngine();
   }
   toast(`Loaded ${file.name} (${(u8.length / 1048576).toFixed(1)} MB).`);
+}
+
+/** Another binary of the same app (the launcher executable, a helper dylib): kept beside the main one, switched to with the `image` tool. */
+async function addImageFile(file) {
+  const u8 = new Uint8Array(await file.arrayBuffer());
+  const sha = await sha256Hex(u8);
+  if (sha === S.project.binary?.sha) throw new Error('that is already the main binary');
+  let name = (file.name || 'image').split('/').pop().replace(/^[0-9a-f]{8}-/, '');
+  S.project.images = (S.project.images || []).filter((i) => i.name !== name && i.sha !== sha);
+  await blobSet('image:' + name, u8);
+  S.project.images.push({ name, size: u8.length, sha });
+  saveProject(S.project, true);
+  if (S.engine) {
+    const dm = await kvGet('demangled:' + sha);
+    const t = await S.engine.addImage(name, u8, { demangled: dm, sha });
+    if (!dm) await kvSet('demangled:' + sha, t.functions.map((f) => f.pretty));
+  }
+  drawAll();
+  toast(`Added ${name} (${(u8.length / 1048576).toFixed(1)} MB). The AI switches to it with \`image ${name}\`.`);
+}
+async function removeImage(name) {
+  S.project.images = (S.project.images || []).filter((i) => i.name !== name);
+  saveProject(S.project, true);
+  await blobDel('image:' + name).catch(() => {});
+  S.engine?.removeImage(name);
+  drawAll();
 }
 
 // ---------- the tool loop ----------
@@ -444,6 +479,7 @@ SteamSession.S.onChange = steamRedraw;
 const assetsCtx = {
   toast, redraw: () => drawSheet(),
   useBinary: async (name, bytes) => { try { await loadBinaryFile(new File([bytes], name)); toast(name + ' loaded as the binary.'); } catch (e) { toast('Couldn’t load it: ' + e.message); } },
+  addImage: async (name, bytes) => { try { await addImageFile(new File([bytes], name)); } catch (e) { toast('Couldn’t add it: ' + e.message); } },
 };
 
 function filePick(accept, multiple, fn) {
@@ -478,7 +514,11 @@ function setupTab() {
     h('div.section', h('h3', 'Binary'),
       t ? h('div.small', `${S.project.binary?.name || 'binary'} · ${t.functions.length.toLocaleString()} functions · SDK ${t.m.sdk}`) : h('div.small.muted', S.project.binary ? `${S.project.binary.name} saved; loads with the engine.` : 'Not loaded. Pick the game’s dylib (x86-64).'),
       p ? h('div', { style: { margin: '8px 0' } }, h('div.small', `${p.matched} matched · ${p.attempted} attempted`), h('div.bar', h('i', { style: { width: Math.max(0.5, (100 * p.matched) / p.total) + '%' } }))) : null,
-      h('div.row', { style: { marginTop: '6px' } }, h('button', { onclick: () => filePick('', false, (f) => f[0] && loadBinaryFile(f[0]).catch((e) => toast('Couldn’t read that binary: ' + e.message))) }, t ? 'Replace binary' : 'Load binary'))),
+      h('div.row', { style: { marginTop: '6px' } }, h('button', { onclick: () => filePick('', false, (f) => f[0] && loadBinaryFile(f[0]).catch((e) => toast('Couldn’t read that binary: ' + e.message))) }, S.project.binary ? 'Replace binary' : 'Load binary'),
+        S.project.binary ? h('button', { onclick: () => filePick('', false, (f) => f[0] && addImageFile(f[0]).catch((e) => toast('Couldn’t add it: ' + e.message))) }, 'Add another binary') : null),
+      (S.project.images || []).length ? h('div', { style: { marginTop: '8px' } },
+        h('div.small.muted', 'Other binaries of the app (the AI switches with `image <name>`):'),
+        S.project.images.map((im) => { const it = S.engine?.images?.get(im.name); return h('div.row', { style: { marginTop: '4px' } }, h('div.small.grow', `${im.name} · ${it ? it.functions.length.toLocaleString() + ' functions' : (im.size / 1048576).toFixed(1) + ' MB'}${S.engine?.target === it && it ? ' · active' : ''}`), h('button.small.ghost', { onclick: () => removeImage(im.name) }, 'Remove')); })) : null),
     libsSection(t),
     h('div.section', h('h3', 'Session'),
       h('div.small.muted', 'Sends the brief (role, compiler, tools) to the model in this Arena chat. Use a model that writes code well; agent mode works best.'),
