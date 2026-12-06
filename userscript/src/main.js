@@ -178,7 +178,9 @@ async function scan() {
     if (firstScan) S.seenAtLoad.set(path, new Set());
     const seen = new Set();
     const counts = new Map();
+    S.diag = { t: now, busy, running: S.running, paused: S.paused, blocks: blocks.length, err: S.diag?.err || '', states: '' };
     for (const b of blocks) {
+     try {
       const base = fnv(b.text);
       const idx = counts.get(base) || 0;
       counts.set(base, idx + 1);
@@ -197,18 +199,24 @@ async function scan() {
       const ran = S.project.ran[card.key];
       if (ran && card.state !== 'running') { card.state = 'done'; card.results = ran.results; }
       if (!card.final && !busy && now - card.changed > 1200) card.final = true;
+      if (card.state === 'pending' && card.final === false && !busy && now - card.changed > 6000) card.final = true; // never wait forever
       if (card.final && card.state === 'pending') card.state = S.seenAtLoad.get(path).has(card.key) ? 'old' : 'ready';
       drawCard(card);
+     } catch (e) { S.diag.err = 'block: ' + (e && e.message || e); console.error('[DC] block', e); }
     }
     for (const [el, c] of S.cards) if (!seen.has(el) || !el.isConnected) { c.host.remove(); S.cards.delete(el); }
     // Auto-run: every finished, never-run block that appeared while this page was open.
+    const all = A.sortChrono([...S.cards.values()], (c) => c.el);
+    S.diag.states = all.slice(-3).map((c) => c.state + (c.final ? '' : '*')).join(' ');
     if (S.settings.autoRun && !S.running && !S.paused && !busy) {
-      const ready = [...S.cards.values()].filter((c) => c.state === 'ready' && c.final);
-      const stillStreaming = [...S.cards.values()].some((c) => !c.final);
+      // an older card that never settles must not block the newest ones
+      const newest = all.slice(-3);
+      const ready = newest.filter((c) => c.state === 'ready' && c.final);
+      const stillStreaming = newest.some((c) => !c.final && now - c.changed < 15000);
       if (ready.length && !stillStreaming) runBlocks(A.sortChrono(ready, (c) => c.el), { auto: true });
     }
   } catch (e) {
-    console.error('[DC] scan', e);
+    console.error('[DC] scan', e); S.diag = { ...(S.diag || {}), err: 'scan: ' + (e && e.message || e) };
   } finally {
     scanning = false;
   }
@@ -341,6 +349,10 @@ function setupTab() {
         const r = await send(brief({ projectId: S.project.id, info: t.info(), progress: S.project.progress(gameTotal(t)), headers: Object.keys(S.project.headers), focus: focus.value.trim() }));
         if (r.ok) closeSheet();
       } }, 'Start in this chat')),
+    h('div.section', h('h3', 'Status'),
+      h('div.small.muted', `busy ${S.diag?.busy} · running ${S.running} · paused ${S.paused} · blocks ${S.diag?.blocks ?? '?'} · newest: ${S.diag?.states || '-'}`),
+      S.diag?.err ? h('div.small', { style: { color: 'var(--bad)' } }, S.diag.err) : null,
+      h('button.small.primary', { onclick: () => { S.paused = false; const c = A.sortChrono([...S.cards.values()], (x) => x.el).slice(-1)[0]; if (c) { delete S.project.ran[c.key]; c.results = null; closeSheet(); runBlocks([c], { auto: true }); } } }, 'Run the newest block now')),
     h('div.section', h('h3', 'Settings'),
       toggle('Run tool blocks automatically', 'autoRun'), toggle('Send results automatically', 'autoSend'), toggle('Fold harness messages', 'fold'), toggle('Auto-answer Arena\'s “Was this task successful?” with Keep working', 'hideTaskPrompt'), toggle('Keep the screen on while working', 'keepAwake'),
       h('div.row', h('div.grow.small', 'Automatic rounds before pausing'), h('input', { type: 'number', value: S.settings.maxAutoSteps, style: { width: '80px' }, onchange: (e) => { S.settings.maxAutoSteps = Math.max(1, +e.target.value || 30); saveSettings(S.settings); } })),
