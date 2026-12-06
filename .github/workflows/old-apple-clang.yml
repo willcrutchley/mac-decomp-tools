@@ -74,8 +74,8 @@ jobs:
             # keep the libc++ headers, then drop the runtime projects (the drop has no test dirs for CMake)
             mkdir -p /keep && [ -d /llvm/projects/libcxx/include ] && cp -r /llvm/projects/libcxx/include /keep/libcxx-include || true
             rm -rf /llvm/projects/libcxx /llvm/projects/libcxxabi /llvm/projects/compiler-rt /llvm/projects/lldb /llvm/projects/test-suite /llvm/projects/dragonegg
-            # Apple's drops carry Mac-only tools whose CMake lists are out of date; we only need clang
-            rm -rf /llvm/tools/dsymutil; sed -i '/dsymutil/d' /llvm/tools/CMakeLists.txt || true
+            # the drops carry Mac-only tools with stale CMake lists; only clang is needed
+            rm -rf /llvm/tools/dsymutil; sed -i /dsymutil/d /llvm/tools/CMakeLists.txt || true
             cd /
             mkdir build && cd build
             cmake -G Ninja ../llvm \
