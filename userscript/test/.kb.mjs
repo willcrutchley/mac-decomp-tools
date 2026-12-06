@@ -49980,6 +49980,28 @@ function typeHeader(t, name) {
   for (let i = parts.length - 1; i >= 0; i--) L.push(`} // namespace ${parts[i]}`);
   return L.join("\n") + "\n";
 }
+function openQuestions(kind2, d = {}) {
+  const q = [];
+  const empty = (v) => v == null || v === "" || Array.isArray(v) && !v.length;
+  if (kind2 === "component") {
+    if (d.networked && empty(d.packed)) q.push("packed fields and bit widths: not documented yet (read Pack/Unpack)");
+    if (d.persisted && empty(d.persistedFields) && empty(d.version)) q.push("persisted fields and version: not documented yet (read PersistPersistantFields / MigratePersistentFields)");
+  } else if (kind2 === "system") {
+    if (d.order == null) q.push("update order: not documented yet");
+    if (!empty(d.uses) && empty(d.reads) && empty(d.writes)) q.push("which components it reads and which it writes: not split yet");
+  } else if (kind2 === "message") {
+    if (d.id == null) q.push("message id: not documented yet");
+    if (empty(d.payload)) q.push('payload layout: not documented yet (a Kaitai format via `ksy set`, then "payload": "<format>")');
+  } else if (kind2 === "endpoint") {
+    if (empty(d.method)) q.push("method, request and response: not documented yet");
+  } else if (kind2 === "pass") {
+    if (d.order == null) q.push("order in the frame: not documented yet");
+    if (empty(d.inputs) && empty(d.outputs)) q.push("render targets: not documented yet");
+  } else if (kind2 === "command") {
+    if (empty(d.handler)) q.push("handler: not identified yet");
+  }
+  return q;
+}
 
 // src/kb/export.js
 var safe = (s) => String(s).replace(/::/g, "/").replace(/[^\w./+-]/g, "_").replace(/^\/+/, "");
@@ -52804,7 +52826,7 @@ async function buildCatalogues(kb2, t, { onProgress = () => {
       packed: [],
       systems: []
     };
-    const warnings = [data.networked ? "packed fields and bit widths: not documented yet (read Pack/Unpack)" : null, data.persisted ? "persisted fields and version: not documented yet (read PersistPersistantFields / MigratePersistentFields)" : null].filter(Boolean);
+    const warnings = openQuestions("component", data);
     await kb2.put({ kind: "component", name, data, evidence: data.functions.slice(0, 4).map((fn) => ({ type: "fn", ref: fn, note: "generated" })), warnings }, { by: "import" });
     counts.components++;
   }
@@ -52825,7 +52847,7 @@ async function buildCatalogues(kb2, t, { onProgress = () => {
       name,
       data: { update: update?.fn.name || null, uses, reads: [], writes: [], methods: methods.length },
       evidence: [{ type: "fn", ref: s.reg, note: "registered with EntitySystems" }, ...update ? [{ type: "fn", ref: update.fn.name, note: "update" }] : []],
-      warnings: ["update order and thread: not documented yet", uses.length ? "which of the components it touches it reads and which it writes: not split yet" : "no components found in its methods by name"]
+      warnings: openQuestions("system", { uses })
     }, { by: "import" });
     counts.systems++;
   }
@@ -52846,7 +52868,7 @@ async function buildCatalogues(kb2, t, { onProgress = () => {
     const sender = senderKey ? send.get(senderKey) : null;
     const command = senderKey && /^Command/.test(senderKey);
     const data = { direction: handler && sender ? "both" : handler ? "s2c" : "c2s", transport: "websocket", handler, sender, kind: command ? "client command" : "message", id: null, payload: null, carries: [] };
-    await kb2.put({ kind: "message", name, data, evidence: [handler && { type: "fn", ref: handler, note: "parses it" }, sender && { type: "fn", ref: sender, note: "sends it" }].filter(Boolean), warnings: ["message id and payload layout: not documented yet"] }, { by: "import" });
+    await kb2.put({ kind: "message", name, data, evidence: [handler && { type: "fn", ref: handler, note: "parses it" }, sender && { type: "fn", ref: sender, note: "sends it" }].filter(Boolean), warnings: openQuestions("message", data) }, { by: "import" });
     counts.messages++;
   }
   const passes = /* @__PURE__ */ new Map();
@@ -52857,7 +52879,7 @@ async function buildCatalogues(kb2, t, { onProgress = () => {
   counts.passes = 0;
   for (const [name, fns] of passes) {
     if (keep("pass", name)) continue;
-    await kb2.put({ kind: "pass", name, data: { order: null, inputs: [], outputs: [], technique: null, functions: fns.slice(0, 12) }, evidence: fns.slice(0, 3).map((fn) => ({ type: "fn", ref: fn, note: "draws" })), warnings: ["order in the frame, render targets and technique: not documented yet"] }, { by: "import" });
+    await kb2.put({ kind: "pass", name, data: { order: null, inputs: [], outputs: [], technique: null, functions: fns.slice(0, 12) }, evidence: fns.slice(0, 3).map((fn) => ({ type: "fn", ref: fn, note: "draws" })), warnings: openQuestions("pass", {}) }, { by: "import" });
     counts.passes++;
   }
   counts.commands = 0;
@@ -52874,7 +52896,7 @@ async function buildCatalogues(kb2, t, { onProgress = () => {
       if (keep("command", name)) continue;
       const users = [...c.users].slice(0, 4).map((k) => t.functions[k]?.name).filter(Boolean);
       const file = kb2.list("file").find((f) => f.name.toLowerCase() === `duicommand_${name.toLowerCase()}.cpp`)?.name || null;
-      await kb2.put({ kind: "command", name, data: { help: c.help.slice(0, 20).join("\n"), args: null, handler: null, file, users }, evidence: users.map((fn) => ({ type: "fn", ref: fn, note: "uses its help text" })), warnings: ["handler: not identified yet"] }, { by: "import" });
+      await kb2.put({ kind: "command", name, data: { help: c.help.slice(0, 20).join("\n"), args: null, handler: null, file, users }, evidence: users.map((fn) => ({ type: "fn", ref: fn, note: "uses its help text" })), warnings: openQuestions("command", {}) }, { by: "import" });
       counts.commands++;
     }
   }
@@ -52883,7 +52905,7 @@ async function buildCatalogues(kb2, t, { onProgress = () => {
       if (!/^\/(api|dynamic|websocket|sandbox)[\w\-/{}%.]*$/.test(s) || s.length > 120) continue;
       if (keep("endpoint", s)) continue;
       const callers = users.slice(0, 6).map((k) => t.functions[k]?.name).filter(Boolean);
-      await kb2.put({ kind: "endpoint", name: s, data: { path: s, method: null, host: null, callers }, evidence: callers.map((fn) => ({ type: "fn", ref: fn, note: "uses the path string" })), warnings: ["method, host, request and response: not documented yet"] }, { by: "import" });
+      await kb2.put({ kind: "endpoint", name: s, data: { path: s, method: null, host: null, callers }, evidence: callers.map((fn) => ({ type: "fn", ref: fn, note: "uses the path string" })), warnings: openQuestions("endpoint", {}) }, { by: "import" });
       counts.endpoints++;
     }
   }
@@ -53066,7 +53088,7 @@ function makeKbTools(env) {
           `Knowledge store: ${st.total} entries (${Object.entries(st.kinds).map(([k, n]) => `${n} ${k}`).join(", ") || "empty"}); ${st.confidence.verified} verified, ${st.confidence.partial} partial, ${st.confidence.unverified} unverified.`,
           recent.length ? "Your recent changes:\n" + recent.map((l) => `  #${l.seq} ${l.after ? l.before ? "updated" : "created" : "removed"} ${l.id}${l.reverted ? " (reverted by the user)" : ""}`).join("\n") : "",
           `Kinds: ${Object.entries(KINDS).map(([k, v]) => `${k} (${v.about})`).join("; ")}.`,
-          "`kb <search>`, `kb get <id>`, `kb set <kind> <name>` + `=== json`, `kb rm <id>`, `kb kinds` (data shapes), `type`, `xref`, `doc`, `todo`, `export`."
+          '`kb <search>`, `kb get <id>`, `kb set <kind> <name>` + `=== json` (merges into an existing entry; "replace": true starts over, "remove": [fields] deletes), `kb mv <id> <new name>`, `kb rm <id>`, `kb kinds` (data shapes), `type`, `xref`, `doc`, `todo`, `export`, `catalogue`.'
         ].filter(Boolean).join("\n\n"), summary: `${st.total} entries` };
       }
       if (verb === "kinds") return { output: Object.entries(KINDS).map(([k, v]) => `${k}: ${v.about}
@@ -53089,14 +53111,30 @@ function makeKbTools(env) {
         if (kind2 === "type") return tools2.type({ args: "set " + name, sections });
         if (kind2 === "page") return tools2.doc({ args: "set " + name, sections });
         const body = parseJSON(sections.json || sections.data || "{}", "`=== json`");
-        const data = body.data || body;
-        const title = body.title || null;
+        const before = kb2.getKind(kind2, name);
+        const given = body.data || Object.fromEntries(Object.entries(body).filter(([k]) => !["title", "evidence", "replace", "remove", "note", "merge"].includes(k)));
+        const data = body.replace || !before ? { ...given } : { ...before.data, ...given };
+        for (const k of [].concat(body.remove || [])) delete data[k];
+        const title = body.title ?? before?.title ?? null;
         const e = { kind: kind2, name, data };
         const r = checkRefs(e);
         if (r.errors.length) return { output: `Not saved: ${r.errors.join("; ")}.`, summary: "rejected" };
-        const ev = [...r.evidence, ...(body.evidence || []).map((x) => typeof x === "string" ? { type: "note", ref: x } : x)];
-        const { entity, created } = await kb2.put({ kind: kind2, name, title, data, evidence: ev, warnings: r.warnings }, { by: "agent", merge: !!body.merge });
-        return { output: `${created ? "Created" : "Updated"} ${entity.id} (${entity.confidence}).${r.warnings.length ? "\nOpen: " + r.warnings.join("; ") : ""}${!ev.length ? '\nNo evidence: cite functions (fields that take a function) or add "evidence": ["\u2026"] so it is not left unverified.' : ""}`, summary: `${created ? "created" : "updated"} ${entity.confidence}` };
+        const own = (body.evidence || []).map((x) => typeof x === "string" ? { type: "note", ref: x } : x);
+        const kept = before && !body.replace ? (before.evidence || []).filter((x) => !r.evidence.some((y) => y.ref === x.ref)) : [];
+        const ev = [...r.evidence, ...kept, ...own];
+        const warnings = [...openQuestions(kind2, data), ...r.warnings];
+        const { entity, created } = await kb2.put({ kind: kind2, name, title, data, evidence: ev, warnings }, { by: "agent", note: body.note || (before?.by === "import" ? "corrected a catalogue entry" : "") });
+        const changed = before ? Object.keys(given).filter((k) => JSON.stringify(before.data[k]) !== JSON.stringify(data[k])) : [];
+        return { output: `${created ? "Created" : "Updated"} ${entity.id} (${entity.confidence})${changed.length ? ": changed " + changed.join(", ") : ""}.${warnings.length ? "\nStill open: " + warnings.join("; ") : ""}${!ev.length ? '\nNo evidence: cite functions (fields that take a function) or add "evidence": ["\u2026"] so it is not left unverified.' : ""}`, summary: `${created ? "created" : "updated"} ${entity.confidence}` };
+      }
+      if (verb === "mv") {
+        const e = kb2.resolve(rest[0]);
+        const to = rest.slice(1).join(" ");
+        if (!e || !to) throw new Error("usage: kb mv <id> <new name>");
+        if (kb2.getKind(e.kind, to)) throw new Error(`${e.kind}:${to} already exists.`);
+        await kb2.put({ ...e, name: to }, { by: "agent", note: `renamed from ${e.name}` });
+        await kb2.remove(e.id, { by: "agent", note: `renamed to ${to}` });
+        return { output: `Renamed ${e.id} to ${e.kind}:${to}.`, summary: "renamed" };
       }
       const hits = kb2.search(a);
       return { output: hits.length ? hits.map((e) => `${e.id}  ${e.confidence}${e.title ? "  " + e.title : ""}`).join("\n") : "Nothing in the store matches.", summary: `${hits.length} hits` };
@@ -53109,7 +53147,9 @@ function makeKbTools(env) {
       if (m && m[1] === "set") {
         const name = m[2].trim();
         const body = parseJSON(sections.json || sections.data || "", "`=== json` (the type)");
-        const d = { lang: "c++", kind: "struct", ...body };
+        const prev = kb2.resolve(name, "type");
+        const { replace, ...given } = body;
+        const d = prev && !replace ? { ...prev.data, ...given } : { lang: "c++", kind: "struct", ...given };
         for (const f of d.fields || []) {
           if (typeof f.off === "string") f.off = parseInt(f.off);
           if (typeof f.size === "string") f.size = parseInt(f.size);
@@ -54270,6 +54310,15 @@ await run2("kb", "get system:AttributeSystem", {}, /uses/);
 await run2("kb", "get message:HANDSHAKE", {}, /Created|both|websocket/);
 await run2("kb", "get command:bind", {}, /bind --list/);
 await run2("kb", "get command:bind", {}, /file → \[duicommand_bind\.cpp\]/);
+await run2("kb", "set message HANDSHAKE", { json: '{"id": 3}' }, /Updated message:HANDSHAKE[\s\S]*changed id[\s\S]*Still open: payload layout/);
+await run2("kb", "get message:HANDSHAKE", {}, /\*\*handler\*\*: __ZN/);
+await run2("kb", "set component Position", { json: '{"packed": [{"name": "x", "bits": 32, "type": "float"}], "persistedFields": ["x"], "version": 2}' }, /changed packed, persistedFields, version\.\nStill open: type: type turbulenz::boundless::components::Position is not documented yet$/);
+await run2("catalogue", "", {}, /ECS components/);
+await run2("kb", "get component:Position", {}, /"bits":32/);
+await run2("kb", "set system AttributeSystem", { json: '{"remove": ["uses"], "order": 12}' }, /Updated system:AttributeSystem/);
+await run2("kb", "get system:AttributeSystem", {}, /\*\*order\*\*: 12/);
+await run2("kb", "mv command:bind bindings", {}, /Renamed command:bind to command:bindings/);
+await run2("kb", "rm command:bindings", {}, /Removed command:bindings/);
 var KSY = "meta: {id: hdr, endian: le}\nseq:\n  - {id: magic, contents: [0x56, 0x5a]}\n  - {id: count, type: u2}\n  - {id: items, type: item, repeat: expr, repeat-expr: count}\ntypes:\n  item:\n    seq:\n      - {id: len, type: u1}\n      - {id: name, type: str, size: len, encoding: ascii}\n";
 await run2("ksy", "set hdr", { ksy: "meta: {id: hdr}\nseq:\n  - {id: a, type: nosuchtype}\n" }, /Not saved: Kaitai/);
 await run2("ksy", "set hdr", { ksy: KSY }, /Created format hdr/);

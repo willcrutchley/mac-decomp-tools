@@ -128,3 +128,30 @@ export function typeHeader(t, name) {
   for (let i = parts.length - 1; i >= 0; i--) L.push(`} // namespace ${parts[i]}`);
   return L.join('\n') + '\n';
 }
+
+/**
+ * What an entry still lacks, computed from its data (so a question disappears once the agent fills it in).
+ * Catalogue entries start as estimates; these are their open questions.
+ */
+export function openQuestions(kind, d = {}) {
+  const q = [];
+  const empty = (v) => v == null || v === '' || (Array.isArray(v) && !v.length);
+  if (kind === 'component') {
+    if (d.networked && empty(d.packed)) q.push('packed fields and bit widths: not documented yet (read Pack/Unpack)');
+    if (d.persisted && empty(d.persistedFields) && empty(d.version)) q.push('persisted fields and version: not documented yet (read PersistPersistantFields / MigratePersistentFields)');
+  } else if (kind === 'system') {
+    if (d.order == null) q.push('update order: not documented yet');
+    if (!empty(d.uses) && empty(d.reads) && empty(d.writes)) q.push('which components it reads and which it writes: not split yet');
+  } else if (kind === 'message') {
+    if (d.id == null) q.push('message id: not documented yet');
+    if (empty(d.payload)) q.push('payload layout: not documented yet (a Kaitai format via `ksy set`, then "payload": "<format>")');
+  } else if (kind === 'endpoint') {
+    if (empty(d.method)) q.push('method, request and response: not documented yet');
+  } else if (kind === 'pass') {
+    if (d.order == null) q.push('order in the frame: not documented yet');
+    if (empty(d.inputs) && empty(d.outputs)) q.push('render targets: not documented yet');
+  } else if (kind === 'command') {
+    if (empty(d.handler)) q.push('handler: not identified yet');
+  }
+  return q;
+}

@@ -1,7 +1,7 @@
 // Agent tools over the knowledge store. Every write is checked against the binary before it lands:
 // layouts against the field accesses seen in code (and the Objective-C metadata), headers by compiling them,
 // function references against the loaded images, prose links against the store.
-import { KINDS, entityId, parseId, refsOf, checkTypeShape, typeHeader, typeLayout } from './model.js';
+import { KINDS, entityId, parseId, refsOf, checkTypeShape, typeHeader, typeLayout, openQuestions } from './model.js';
 import { entityMarkdown, exportFiles } from './export.js';
 import { interfaceFor, decodeType } from '../../../engine/src/objc.js';
 import { loadCompiler, compileKsy, runParser, treeText } from './kaitai.js';
@@ -142,7 +142,7 @@ export function makeKbTools(env) {
         return { output: [`Knowledge store: ${st.total} entries (${Object.entries(st.kinds).map(([k, n]) => `${n} ${k}`).join(', ') || 'empty'}); ${st.confidence.verified} verified, ${st.confidence.partial} partial, ${st.confidence.unverified} unverified.`,
           recent.length ? 'Your recent changes:\n' + recent.map((l) => `  #${l.seq} ${l.after ? (l.before ? 'updated' : 'created') : 'removed'} ${l.id}${l.reverted ? ' (reverted by the user)' : ''}`).join('\n') : '',
           `Kinds: ${Object.entries(KINDS).map(([k, v]) => `${k} (${v.about})`).join('; ')}.`,
-          '`kb <search>`, `kb get <id>`, `kb set <kind> <name>` + `=== json`, `kb rm <id>`, `kb kinds` (data shapes), `type`, `xref`, `doc`, `todo`, `export`.'].filter(Boolean).join('\n\n'), summary: `${st.total} entries` };
+          '`kb <search>`, `kb get <id>`, `kb set <kind> <name>` + `=== json` (merges into an existing entry; "replace": true starts over, "remove": [fields] deletes), `kb mv <id> <new name>`, `kb rm <id>`, `kb kinds` (data shapes), `type`, `xref`, `doc`, `todo`, `export`, `catalogue`.'].filter(Boolean).join('\n\n'), summary: `${st.total} entries` };
       }
       if (verb === 'kinds') return { output: Object.entries(KINDS).map(([k, v]) => `${k}: ${v.about}\n  data ${v.fields}`).join('\n'), summary: 'kinds' };
       if (verb === 'get') {
@@ -157,13 +157,31 @@ export function makeKbTools(env) {
         if (kind === 'type') return tools.type({ args: 'set ' + name, sections });
         if (kind === 'page') return tools.doc({ args: 'set ' + name, sections });
         const body = parseJSON(sections.json || sections.data || '{}', '`=== json`');
-        const data = body.data || body; const title = body.title || null;
+        // Updates merge into the existing entry by default (catalogue entries are estimates to correct field by
+        // field); "replace": true starts the data over; "remove": ["field"] deletes fields.
+        const before = kb.getKind(kind, name);
+        const given = body.data || Object.fromEntries(Object.entries(body).filter(([k]) => !['title', 'evidence', 'replace', 'remove', 'note', 'merge'].includes(k)));
+        const data = body.replace || !before ? { ...given } : { ...before.data, ...given };
+        for (const k of [].concat(body.remove || [])) delete data[k];
+        const title = body.title ?? before?.title ?? null;
         const e = { kind, name, data };
         const r = checkRefs(e);
         if (r.errors.length) return { output: `Not saved: ${r.errors.join('; ')}.`, summary: 'rejected' };
-        const ev = [...r.evidence, ...((body.evidence || []).map((x) => (typeof x === 'string' ? { type: 'note', ref: x } : x)))];
-        const { entity, created } = await kb.put({ kind, name, title, data, evidence: ev, warnings: r.warnings }, { by: 'agent', merge: !!body.merge });
-        return { output: `${created ? 'Created' : 'Updated'} ${entity.id} (${entity.confidence}).${r.warnings.length ? '\nOpen: ' + r.warnings.join('; ') : ''}${!ev.length ? '\nNo evidence: cite functions (fields that take a function) or add "evidence": ["…"] so it is not left unverified.' : ''}`, summary: `${created ? 'created' : 'updated'} ${entity.confidence}` };
+        const own = (body.evidence || []).map((x) => (typeof x === 'string' ? { type: 'note', ref: x } : x));
+        const kept = before && !body.replace ? (before.evidence || []).filter((x) => !r.evidence.some((y) => y.ref === x.ref)) : [];
+        const ev = [...r.evidence, ...kept, ...own];
+        const warnings = [...openQuestions(kind, data), ...r.warnings];
+        const { entity, created } = await kb.put({ kind, name, title, data, evidence: ev, warnings }, { by: 'agent', note: body.note || (before?.by === 'import' ? 'corrected a catalogue entry' : '') });
+        const changed = before ? Object.keys(given).filter((k) => JSON.stringify(before.data[k]) !== JSON.stringify(data[k])) : [];
+        return { output: `${created ? 'Created' : 'Updated'} ${entity.id} (${entity.confidence})${changed.length ? ': changed ' + changed.join(', ') : ''}.${warnings.length ? '\nStill open: ' + warnings.join('; ') : ''}${!ev.length ? '\nNo evidence: cite functions (fields that take a function) or add "evidence": ["…"] so it is not left unverified.' : ''}`, summary: `${created ? 'created' : 'updated'} ${entity.confidence}` };
+      }
+      if (verb === 'mv') {
+        const e = kb.resolve(rest[0]); const to = rest.slice(1).join(' ');
+        if (!e || !to) throw new Error('usage: kb mv <id> <new name>');
+        if (kb.getKind(e.kind, to)) throw new Error(`${e.kind}:${to} already exists.`);
+        await kb.put({ ...e, name: to }, { by: 'agent', note: `renamed from ${e.name}` });
+        await kb.remove(e.id, { by: 'agent', note: `renamed to ${to}` });
+        return { output: `Renamed ${e.id} to ${e.kind}:${to}.`, summary: 'renamed' };
       }
       const hits = kb.search(a);
       return { output: hits.length ? hits.map((e) => `${e.id}  ${e.confidence}${e.title ? '  ' + e.title : ''}`).join('\n') : 'Nothing in the store matches.', summary: `${hits.length} hits` };
@@ -176,7 +194,10 @@ export function makeKbTools(env) {
       if (m && m[1] === 'set') {
         const name = m[2].trim();
         const body = parseJSON(sections.json || sections.data || '', '`=== json` (the type)');
-        const d = { lang: 'c++', kind: 'struct', ...body };
+        const prev = kb.resolve(name, 'type');
+        const { replace, ...given } = body;
+        // like kb set: given keys replace the stored ones (send "fields" whole), the rest are kept
+        const d = prev && !replace ? { ...prev.data, ...given } : { lang: 'c++', kind: 'struct', ...given };
         for (const f of d.fields || []) { if (typeof f.off === 'string') f.off = parseInt(f.off); if (typeof f.size === 'string') f.size = parseInt(f.size); }
         const shape = checkTypeShape(d);
         if (shape.errors.length) return { output: `Not saved: ${shape.errors.join('; ')}.`, summary: 'rejected' };

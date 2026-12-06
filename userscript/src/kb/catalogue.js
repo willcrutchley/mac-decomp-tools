@@ -4,6 +4,7 @@
 // Entries are imported with evidence; what names cannot tell (packed fields, message ids, read vs write)
 // is left as an open question for the agent.
 
+import { openQuestions } from './model.js';
 const NS = 'turbulenz::boundless::';
 const upperSnake = (camel) => camel.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2').toUpperCase();
 const GENERATED = ['Allocate', 'Clone', 'GetType', 'Deserialize', 'Serialize', 'ValidateData', 'Unpack', 'Pack', 'DeltaPack', 'CopyPackedFields', 'EqualPackedFields', 'DiffPackedFields', 'UnpersistPersistantFields', 'PersistPersistantFields', 'SerializePersistantFields', 'DeserializePersistantFields', 'CompactEntityIds', 'MigratePersistentFields', 'ComparePersistentFields', 'DiffPersistedFields', 'MigrateComponent', 'SanitizePersistentFields', 'SnapshotInterpolate'];
@@ -67,7 +68,7 @@ export async function buildCatalogues(kb, t, { onProgress = () => {}, strings = 
       persisted: has('PersistPersistantFields'), networked: has('Pack'), interpolated: has('SnapshotInterpolate'), migrations: has('MigrateComponent') || has('MigratePersistentFields'),
       functions: GENERATED.filter(has).map((n) => c.fns[n]), packed: [], systems: [],
     };
-    const warnings = [data.networked ? 'packed fields and bit widths: not documented yet (read Pack/Unpack)' : null, data.persisted ? 'persisted fields and version: not documented yet (read PersistPersistantFields / MigratePersistentFields)' : null].filter(Boolean);
+    const warnings = openQuestions('component', data);
     await kb.put({ kind: 'component', name, data, evidence: data.functions.slice(0, 4).map((fn) => ({ type: 'fn', ref: fn, note: 'generated' })), warnings }, { by: 'import' });
     counts.components++;
   }
@@ -83,7 +84,7 @@ export async function buildCatalogues(kb, t, { onProgress = () => {}, strings = 
     if (keep('system', name)) continue;
     await kb.put({ kind: 'system', name, data: { update: update?.fn.name || null, uses, reads: [], writes: [], methods: methods.length },
       evidence: [{ type: 'fn', ref: s.reg, note: 'registered with EntitySystems' }, ...(update ? [{ type: 'fn', ref: update.fn.name, note: 'update' }] : [])],
-      warnings: ['update order and thread: not documented yet', uses.length ? 'which of the components it touches it reads and which it writes: not split yet' : 'no components found in its methods by name'] }, { by: 'import' });
+      warnings: openQuestions('system', { uses }) }, { by: 'import' });
     counts.systems++;
   }
   // components learn their systems
@@ -99,7 +100,7 @@ export async function buildCatalogues(kb, t, { onProgress = () => {}, strings = 
     const sender = senderKey ? send.get(senderKey) : null;
     const command = senderKey && /^Command/.test(senderKey);
     const data = { direction: handler && sender ? 'both' : handler ? 's2c' : 'c2s', transport: 'websocket', handler, sender, kind: command ? 'client command' : 'message', id: null, payload: null, carries: [] };
-    await kb.put({ kind: 'message', name, data, evidence: [handler && { type: 'fn', ref: handler, note: 'parses it' }, sender && { type: 'fn', ref: sender, note: 'sends it' }].filter(Boolean), warnings: ['message id and payload layout: not documented yet'] }, { by: 'import' });
+    await kb.put({ kind: 'message', name, data, evidence: [handler && { type: 'fn', ref: handler, note: 'parses it' }, sender && { type: 'fn', ref: sender, note: 'sends it' }].filter(Boolean), warnings: openQuestions('message', data) }, { by: 'import' });
     counts.messages++;
   }
 
@@ -112,7 +113,7 @@ export async function buildCatalogues(kb, t, { onProgress = () => {}, strings = 
   counts.passes = 0;
   for (const [name, fns] of passes) {
     if (keep('pass', name)) continue;
-    await kb.put({ kind: 'pass', name, data: { order: null, inputs: [], outputs: [], technique: null, functions: fns.slice(0, 12) }, evidence: fns.slice(0, 3).map((fn) => ({ type: 'fn', ref: fn, note: 'draws' })), warnings: ['order in the frame, render targets and technique: not documented yet'] }, { by: 'import' });
+    await kb.put({ kind: 'pass', name, data: { order: null, inputs: [], outputs: [], technique: null, functions: fns.slice(0, 12) }, evidence: fns.slice(0, 3).map((fn) => ({ type: 'fn', ref: fn, note: 'draws' })), warnings: openQuestions('pass', {}) }, { by: 'import' });
     counts.passes++;
   }
 
@@ -130,7 +131,7 @@ export async function buildCatalogues(kb, t, { onProgress = () => {}, strings = 
       if (keep('command', name)) continue;
       const users = [...c.users].slice(0, 4).map((k) => t.functions[k]?.name).filter(Boolean);
       const file = kb.list('file').find((f) => f.name.toLowerCase() === `duicommand_${name.toLowerCase()}.cpp`)?.name || null;
-      await kb.put({ kind: 'command', name, data: { help: c.help.slice(0, 20).join('\n'), args: null, handler: null, file, users }, evidence: users.map((fn) => ({ type: 'fn', ref: fn, note: 'uses its help text' })), warnings: ['handler: not identified yet'] }, { by: 'import' });
+      await kb.put({ kind: 'command', name, data: { help: c.help.slice(0, 20).join('\n'), args: null, handler: null, file, users }, evidence: users.map((fn) => ({ type: 'fn', ref: fn, note: 'uses its help text' })), warnings: openQuestions('command', {}) }, { by: 'import' });
       counts.commands++;
     }
   }
@@ -141,7 +142,7 @@ export async function buildCatalogues(kb, t, { onProgress = () => {}, strings = 
       if (!/^\/(api|dynamic|websocket|sandbox)[\w\-/{}%.]*$/.test(s) || s.length > 120) continue;
       if (keep('endpoint', s)) continue;
       const callers = users.slice(0, 6).map((k) => t.functions[k]?.name).filter(Boolean);
-      await kb.put({ kind: 'endpoint', name: s, data: { path: s, method: null, host: null, callers }, evidence: callers.map((fn) => ({ type: 'fn', ref: fn, note: 'uses the path string' })), warnings: ['method, host, request and response: not documented yet'] }, { by: 'import' });
+      await kb.put({ kind: 'endpoint', name: s, data: { path: s, method: null, host: null, callers }, evidence: callers.map((fn) => ({ type: 'fn', ref: fn, note: 'uses the path string' })), warnings: openQuestions('endpoint', {}) }, { by: 'import' });
       counts.endpoints++;
     }
   }

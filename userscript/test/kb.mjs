@@ -57,6 +57,16 @@ await run('kb', 'get system:AttributeSystem', {}, /uses/);
 await run('kb', 'get message:HANDSHAKE', {}, /Created|both|websocket/);
 await run('kb', 'get command:bind', {}, /bind --list/);
 await run('kb', 'get command:bind', {}, /file → \[duicommand_bind\.cpp\]/);
+// correcting catalogue estimates
+await run('kb', 'set message HANDSHAKE', { json: '{"id": 3}' }, /Updated message:HANDSHAKE[\s\S]*changed id[\s\S]*Still open: payload layout/);
+await run('kb', 'get message:HANDSHAKE', {}, /\*\*handler\*\*: __ZN/);
+await run('kb', 'set component Position', { json: '{"packed": [{"name": "x", "bits": 32, "type": "float"}], "persistedFields": ["x"], "version": 2}' }, /changed packed, persistedFields, version\.\nStill open: type: type turbulenz::boundless::components::Position is not documented yet$/);
+await run('catalogue', '', {}, /ECS components/);
+await run('kb', 'get component:Position', {}, /"bits":32/);
+await run('kb', 'set system AttributeSystem', { json: '{"remove": ["uses"], "order": 12}' }, /Updated system:AttributeSystem/);
+await run('kb', 'get system:AttributeSystem', {}, /\*\*order\*\*: 12/);
+await run('kb', 'mv command:bind bindings', {}, /Renamed command:bind to command:bindings/);
+await run('kb', 'rm command:bindings', {}, /Removed command:bindings/);
 const KSY = 'meta: {id: hdr, endian: le}\nseq:\n  - {id: magic, contents: [0x56, 0x5a]}\n  - {id: count, type: u2}\n  - {id: items, type: item, repeat: expr, repeat-expr: count}\ntypes:\n  item:\n    seq:\n      - {id: len, type: u1}\n      - {id: name, type: str, size: len, encoding: ascii}\n';
 await run('ksy', 'set hdr', { ksy: 'meta: {id: hdr}\nseq:\n  - {id: a, type: nosuchtype}\n' }, /Not saved: Kaitai/);
 await run('ksy', 'set hdr', { ksy: KSY }, /Created format hdr/);
