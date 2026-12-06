@@ -1,0 +1,402 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 911505e4..f2074de3 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -758,7 +758,7 @@ endif()
+ # check its symbols. This is wasteful (the check was done when foo.so
+ # was created) and can fail since it is not the dynamic linker and
+ # doesn't know how to handle search paths correctly.
+-if (UNIX AND NOT APPLE AND NOT ${CMAKE_SYSTEM_NAME} MATCHES "SunOS|AIX")
++if (UNIX AND NOT APPLE AND NOT ${CMAKE_SYSTEM_NAME} MATCHES "SunOS|AIX" AND NOT CMAKE_SYSTEM_NAME STREQUAL "WASI")
+   set(CMAKE_EXE_LINKER_FLAGS
+       "${CMAKE_EXE_LINKER_FLAGS} -Wl,-allow-shlib-undefined")
+ endif()
+diff --git a/include/llvm/Support/ThreadPool.h b/include/llvm/Support/ThreadPool.h
+index 665cec24..6be422cd 100644
+--- a/include/llvm/Support/ThreadPool.h
++++ b/include/llvm/Support/ThreadPool.h
+@@ -15,6 +15,29 @@
+ #define LLVM_SUPPORT_THREAD_POOL_H
+ 
+ #include "llvm/Support/thread.h"
++#ifdef __wasi__
++// WASI has no threads: tasks run immediately on the calling thread.
++#include <functional>
++#include <utility>
++namespace llvm {
++struct ThreadPoolReadyFuture { void wait() const {} void get() const {} };
++class ThreadPool {
++public:
++  using TaskTy = std::function<void()>;
++  ThreadPool() {}
++  ThreadPool(unsigned) {}
++  ~ThreadPool() {}
++  template <typename Function, typename... Args>
++  inline ThreadPoolReadyFuture async(Function &&F, Args &&... ArgList) {
++    std::bind(std::forward<Function>(F), std::forward<Args>(ArgList)...)();
++    return {};
++  }
++  template <typename Function>
++  inline ThreadPoolReadyFuture async(Function &&F) { F(); return {}; }
++  void wait() {}
++};
++}
++#else
+ 
+ #ifdef _MSC_VER
+ // concrt.h depends on eh.h for __uncaught_exception declaration
+@@ -134,4 +157,5 @@ private:
+ };
+ }
+ 
++#endif // __wasi__
+ #endif // LLVM_SUPPORT_THREAD_POOL_H
+diff --git a/lib/LTO/LTO.cpp b/lib/LTO/LTO.cpp
+index e3e2f9f8..d0d378c8 100644
+--- a/lib/LTO/LTO.cpp
++++ b/lib/LTO/LTO.cpp
+@@ -629,13 +629,21 @@ public:
+ };
+ 
+ namespace {
++#ifdef __wasi__
++// WASI has no threads, so ThinLTO backends run serially and need no lock.
++struct LTOErrMutex {};
++struct LTOErrLock { explicit LTOErrLock(LTOErrMutex &) {} };
++#else
++using LTOErrMutex = std::mutex;
++using LTOErrLock = std::unique_lock<std::mutex>;
++#endif
+ class InProcessThinBackend : public ThinBackendProc {
+   ThreadPool BackendThreadPool;
+   AddStreamFn AddStream;
+   NativeObjectCache Cache;
+ 
+   Optional<Error> Err;
+-  std::mutex ErrMu;
++  LTOErrMutex ErrMu;
+ 
+ public:
+   InProcessThinBackend(
+@@ -706,7 +714,7 @@ public:
+               AddStream, Cache, Task, BM, CombinedIndex, ImportList,
+               ExportList, ResolvedODR, DefinedGlobals, ModuleMap);
+           if (E) {
+-            std::unique_lock<std::mutex> L(ErrMu);
++            LTOErrLock L(ErrMu);
+             if (Err)
+               Err = joinErrors(std::move(*Err), std::move(E));
+             else
+diff --git a/lib/Support/CrashRecoveryContext.cpp b/lib/Support/CrashRecoveryContext.cpp
+index 98865f5e..fb2a0df2 100644
+--- a/lib/Support/CrashRecoveryContext.cpp
++++ b/lib/Support/CrashRecoveryContext.cpp
+@@ -13,7 +13,9 @@
+ #include "llvm/Support/ManagedStatic.h"
+ #include "llvm/Support/Mutex.h"
+ #include "llvm/Support/ThreadLocal.h"
++#ifndef __wasi__
+ #include <setjmp.h>
++#endif
+ using namespace llvm;
+ 
+ namespace {
+@@ -31,7 +33,9 @@ struct CrashRecoveryContextImpl {
+   const CrashRecoveryContextImpl *Next;
+ 
+   CrashRecoveryContext *CRC;
++#ifndef __wasi__
+   ::jmp_buf JumpBuffer;
++#endif
+   volatile unsigned Failed : 1;
+   unsigned SwitchedThread : 1;
+ 
+@@ -66,7 +70,11 @@ public:
+     // FIXME: Stash the backtrace.
+ 
+     // Jump back to the RunSafely we were called under.
++#ifdef __wasi__
++    abort();
++#else
+     longjmp(JumpBuffer, 1);
++#endif
+   }
+ };
+ 
+@@ -140,7 +148,12 @@ CrashRecoveryContext::unregisterCleanup(CrashRecoveryContextCleanup *cleanup) {
+   delete cleanup;
+ }
+ 
+-#ifdef LLVM_ON_WIN32
++#if defined(__wasi__)
++// WASI: no signals or setjmp. Run the function directly; crashes abort.
++static void installExceptionOrSignalHandlers() {}
++static void uninstallExceptionOrSignalHandlers() {}
++
++#elif defined(LLVM_ON_WIN32)
+ 
+ #include "Windows/WindowsSupport.h"
+ 
+@@ -319,9 +332,11 @@ bool CrashRecoveryContext::RunSafely(function_ref<void()> Fn) {
+     CrashRecoveryContextImpl *CRCI = new CrashRecoveryContextImpl(this);
+     Impl = CRCI;
+ 
++#ifndef __wasi__
+     if (setjmp(CRCI->JumpBuffer) != 0) {
+       return false;
+     }
++#endif
+   }
+ 
+   Fn();
+diff --git a/lib/Support/LockFileManager.cpp b/lib/Support/LockFileManager.cpp
+index 8be9879f..248e6f6a 100644
+--- a/lib/Support/LockFileManager.cpp
++++ b/lib/Support/LockFileManager.cpp
+@@ -91,7 +91,7 @@ static std::error_code getHostID(SmallVectorImpl<char> &HostID) {
+   StringRef UUIDRef(UUIDStr);
+   HostID.append(UUIDRef.begin(), UUIDRef.end());
+ 
+-#elif LLVM_ON_UNIX
++#elif LLVM_ON_UNIX && !defined(__wasi__)
+   char HostName[256];
+   HostName[255] = 0;
+   HostName[0] = 0;
+@@ -108,7 +108,7 @@ static std::error_code getHostID(SmallVectorImpl<char> &HostID) {
+ }
+ 
+ bool LockFileManager::processStillExecuting(StringRef HostID, int PID) {
+-#if LLVM_ON_UNIX && !defined(__ANDROID__)
++#if LLVM_ON_UNIX && !defined(__ANDROID__) && !defined(__wasi__)
+   SmallString<256> StoredHostID;
+   if (getHostID(StoredHostID))
+     return true; // Conservatively assume it's executing on error.
+diff --git a/lib/Support/MemoryBuffer.cpp b/lib/Support/MemoryBuffer.cpp
+index a3a18c92..69b771d6 100644
+--- a/lib/Support/MemoryBuffer.cpp
++++ b/lib/Support/MemoryBuffer.cpp
+@@ -313,6 +313,11 @@ static bool shouldUseMmap(int FD,
+   }
+ 
+   // If we need a null terminator and the end of the map is inside the file,
++#ifdef __wasi__
++  // WASI's emulated mmap copies exactly FileSize bytes, so there is no
++  // implicit zero page after the data; always read into a heap buffer.
++  return false;
++#endif
+   // we cannot use mmap.
+   size_t End = Offset + MapSize;
+   assert(End <= FileSize);
+diff --git a/lib/Support/Program.cpp b/lib/Support/Program.cpp
+index 34e336b3..46b74edc 100644
+--- a/lib/Support/Program.cpp
++++ b/lib/Support/Program.cpp
+@@ -61,7 +61,9 @@ ProcessInfo sys::ExecuteNoWait(StringRef Program, const char **args,
+ }
+ 
+ // Include the platform-specific parts of this class.
+-#ifdef LLVM_ON_UNIX
++#if defined(__wasi__)
++#include "Wasi/Program.inc"
++#elif defined(LLVM_ON_UNIX)
+ #include "Unix/Program.inc"
+ #endif
+ #ifdef LLVM_ON_WIN32
+diff --git a/lib/Support/Signals.cpp b/lib/Support/Signals.cpp
+index e5e38f59..d846d1cc 100644
+--- a/lib/Support/Signals.cpp
++++ b/lib/Support/Signals.cpp
+@@ -176,7 +176,9 @@ static bool printSymbolizedStackTrace(StringRef Argv0,
+ }
+ 
+ // Include the platform-specific parts of this class.
+-#ifdef LLVM_ON_UNIX
++#if defined(__wasi__)
++#include "Wasi/Signals.inc"
++#elif defined(LLVM_ON_UNIX)
+ #include "Unix/Signals.inc"
+ #endif
+ #ifdef LLVM_ON_WIN32
+diff --git a/lib/Support/ThreadPool.cpp b/lib/Support/ThreadPool.cpp
+index db03a4d6..6e66d0a5 100644
+--- a/lib/Support/ThreadPool.cpp
++++ b/lib/Support/ThreadPool.cpp
+@@ -12,6 +12,7 @@
+ //===----------------------------------------------------------------------===//
+ 
+ #include "llvm/Support/ThreadPool.h"
++#ifndef __wasi__
+ 
+ #include "llvm/Config/llvm-config.h"
+ #include "llvm/Support/raw_ostream.h"
+@@ -156,3 +157,5 @@ ThreadPool::~ThreadPool() {
+ }
+ 
+ #endif
++
++#endif // __wasi__
+diff --git a/lib/Support/Unix/Path.inc b/lib/Support/Unix/Path.inc
+index e0b11aaf..6453b02a 100644
+--- a/lib/Support/Unix/Path.inc
++++ b/lib/Support/Unix/Path.inc
+@@ -192,6 +192,9 @@ std::string getMainExecutable(const char *argv0, void *MainAddr) {
+   char link_path[MAXPATHLEN];
+   if (realpath(DLInfo.dli_fname, link_path))
+     return link_path;
++#elif defined(__wasi__)
++  // WASI: report a fixed path; the resource directory is passed explicitly.
++  return "/clang/bin/clang";
+ #else
+ #error GetMainExecutable is not implemented on this host yet.
+ #endif
+@@ -366,6 +369,8 @@ static int convertAccessMode(AccessMode Mode) {
+   llvm_unreachable("invalid enum");
+ }
+ 
++#elif defined(__wasi__)
++  return true;
+ std::error_code access(const Twine &Path, AccessMode Mode) {
+   SmallString<128> PathStorage;
+   StringRef P = Path.toNullTerminatedStringRef(PathStorage);
+diff --git a/lib/Support/Unix/Process.inc b/lib/Support/Unix/Process.inc
+index 16f8f5a9..ab58ceb0 100644
+--- a/lib/Support/Unix/Process.inc
++++ b/lib/Support/Unix/Process.inc
+@@ -231,13 +231,22 @@ std::error_code Process::FixupStandardFileDescriptors() {
+ 
+     if (NullFD == StandardFD)
+       FDC.keepOpen();
++#ifdef __wasi__
++    else
++      return std::error_code(ENOSYS, std::generic_category());
++#else
+     else if (dup2(NullFD, StandardFD) < 0)
+       return std::error_code(errno, std::generic_category());
++#endif
+   }
+   return std::error_code();
+ }
+ 
+ std::error_code Process::SafelyCloseFileDescriptor(int FD) {
++#ifdef __wasi__
++  if (::close(FD) < 0) return std::error_code(errno, std::generic_category());
++  return std::error_code();
++#else
+   // Create a signal set filled with *all* signals.
+   sigset_t FullSet;
+   if (sigfillset(&FullSet) < 0)
+@@ -270,6 +279,7 @@ std::error_code Process::SafelyCloseFileDescriptor(int FD) {
+   if (ErrnoFromClose)
+     return std::error_code(ErrnoFromClose, std::generic_category());
+   return std::error_code(EC, std::generic_category());
++#endif
+ }
+ 
+ bool Process::StandardInIsUserInput() {
+diff --git a/lib/Support/Unix/Unix.h b/lib/Support/Unix/Unix.h
+index 239a6d60..0fa185f8 100644
+--- a/lib/Support/Unix/Unix.h
++++ b/lib/Support/Unix/Unix.h
+@@ -30,7 +30,9 @@
+ #include <cstring>
+ #include <string>
+ #include <sys/types.h>
++#ifndef __wasi__
+ #include <sys/wait.h>
++#endif
+ 
+ #ifdef HAVE_UNISTD_H
+ #include <unistd.h>
+diff --git a/lib/Support/Unix/Watchdog.inc b/lib/Support/Unix/Watchdog.inc
+index 5d89c0e5..8096280f 100644
+--- a/lib/Support/Unix/Watchdog.inc
++++ b/lib/Support/Unix/Watchdog.inc
+@@ -18,13 +18,13 @@
+ namespace llvm {
+   namespace sys {
+     Watchdog::Watchdog(unsigned int seconds) {
+-#ifdef HAVE_UNISTD_H
++#if defined(HAVE_UNISTD_H) && !defined(__wasi__)
+       alarm(seconds);
+ #endif
+     }
+ 
+     Watchdog::~Watchdog() {
+-#ifdef HAVE_UNISTD_H
++#if defined(HAVE_UNISTD_H) && !defined(__wasi__)
+       alarm(0);
+ #endif
+     }
+diff --git a/lib/Support/Wasi/Program.inc b/lib/Support/Wasi/Program.inc
+new file mode 100644
+index 00000000..b4c35b39
+--- /dev/null
++++ b/lib/Support/Wasi/Program.inc
+@@ -0,0 +1,36 @@
++//===- Wasi/Program.inc - WASI has no processes -----------------*- C++ -*-===//
++// clang runs as a single -cc1 invocation in WASI, so spawning is never needed.
++#include "llvm/Support/FileSystem.h"
++#include "llvm/Support/raw_ostream.h"
++#include "llvm/Support/Errc.h"
++// Declared at file scope in Program.cpp, so it must live outside namespace llvm.
++static bool Execute(ProcessInfo &PI, StringRef Program, const char **Args,
++                    const char **Envp, ArrayRef<Optional<StringRef>> Redirects,
++                    unsigned MemoryLimit, std::string *ErrMsg) {
++  if (ErrMsg) *ErrMsg = "process execution is not supported on WASI";
++  return false;
++}
++namespace llvm {
++using namespace sys;
++ProcessInfo::ProcessInfo() : Pid(0), ReturnCode(0) {}
++ErrorOr<std::string> sys::findProgramByName(StringRef Name, ArrayRef<StringRef> Paths) {
++  return errc::no_such_file_or_directory;
++}
++ProcessInfo sys::Wait(const ProcessInfo &PI, unsigned SecondsToWait,
++                      bool WaitUntilTerminates, std::string *ErrMsg) {
++  ProcessInfo R; R.Pid = PI.Pid; R.ReturnCode = -1;
++  if (ErrMsg) *ErrMsg = "process execution is not supported on WASI";
++  return R;
++}
++std::error_code sys::ChangeStdinToBinary() { return std::error_code(); }
++std::error_code sys::ChangeStdoutToBinary() { return std::error_code(); }
++std::error_code sys::writeFileWithEncoding(StringRef FileName, StringRef Contents,
++                                           WindowsEncodingMethod) {
++  std::error_code EC;
++  raw_fd_ostream OS(FileName, EC, sys::fs::OpenFlags::F_Text);
++  if (EC) return EC;
++  OS << Contents;
++  return OS.has_error() ? make_error_code(errc::io_error) : EC;
++}
++bool sys::commandLineFitsWithinSystemLimits(StringRef, ArrayRef<const char *>) { return true; }
++}
+diff --git a/lib/Support/Wasi/Signals.inc b/lib/Support/Wasi/Signals.inc
+new file mode 100644
+index 00000000..21ca72f9
+--- /dev/null
++++ b/lib/Support/Wasi/Signals.inc
+@@ -0,0 +1,25 @@
++//===- Wasi/Signals.inc - WASI has no signals -------------------*- C++ -*-===//
++#include "llvm/Support/FileSystem.h"
++#include "llvm/Support/raw_ostream.h"
++#include <vector>
++#include <string>
++static std::vector<std::string> *WasiFilesToRemove;
++void llvm::sys::RunInterruptHandlers() {
++  if (WasiFilesToRemove)
++    for (auto &F : *WasiFilesToRemove) llvm::sys::fs::remove(F);
++}
++void llvm::sys::SetInterruptFunction(void (*)()) {}
++bool llvm::sys::RemoveFileOnSignal(StringRef Filename, std::string *) {
++  if (!WasiFilesToRemove) WasiFilesToRemove = new std::vector<std::string>();
++  WasiFilesToRemove->push_back(Filename.str());
++  return false;
++}
++void llvm::sys::DontRemoveFileOnSignal(StringRef Filename) {
++  if (!WasiFilesToRemove) return;
++  for (auto I = WasiFilesToRemove->begin(); I != WasiFilesToRemove->end(); ++I)
++    if (*I == Filename) { WasiFilesToRemove->erase(I); return; }
++}
++void llvm::sys::AddSignalHandler(sys::SignalHandlerCallback, void *) {}
++void llvm::sys::PrintStackTrace(raw_ostream &) {}
++void llvm::sys::DisableSystemDialogsOnCrash() {}
++void llvm::sys::PrintStackTraceOnErrorSignal(StringRef, bool) {}

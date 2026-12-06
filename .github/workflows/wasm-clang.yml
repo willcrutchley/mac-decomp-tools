@@ -1,4 +1,4 @@
-name: Build Apple clang 10.0.0 for WebAssembly
+name: Build Apple clang for WebAssembly
 
 # Cross-compiles Apple's clang (swift-4.2.1-RELEASE = Apple clang 10.0.0, Xcode 10.0/10.1)
 # to wasm32-wasi so it can run inside a browser. Patches live in wasm-clang/.
@@ -11,13 +11,20 @@ on:
       - wasm-clang/**
 
 env:
-  TAG: swift-4.2.1-RELEASE
   WASI_SDK: 25
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        # swift-4.2.1 = Apple clang 10.0.0 (the game; already built and shipped as engine-files)
+        # swift-4.0.3 = Apple clang 9.0 (Xcode 9.2): OpenSSL, curl, jsoncpp and probably Wwise
+        tag: [swift-4.0.3-RELEASE]
+    env:
+      TAG: ${{ matrix.tag }}
     steps:
       - uses: actions/checkout@v4
 
@@ -34,7 +41,8 @@ jobs:
           sudo apt-get install -y -qq ninja-build ccache >/dev/null
           git clone -q --depth 1 --branch $TAG https://github.com/apple/swift-llvm.git llvm
           git clone -q --depth 1 --branch $TAG https://github.com/apple/swift-clang.git llvm/tools/clang
-          (cd llvm && git apply ../wasm-clang/llvm.patch)
+          P=wasm-clang/llvm-$TAG.patch; [ -f "$P" ] || P=wasm-clang/llvm.patch
+          (cd llvm && git apply "../$P")
           if [ -s wasm-clang/clang.patch ]; then (cd llvm/tools/clang && git apply ../../../wasm-clang/clang.patch); fi
           curl -sL https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$WASI_SDK/wasi-sdk-$WASI_SDK.0-x86_64-linux.tar.gz | tar xz
           mv wasi-sdk-$WASI_SDK.0-x86_64-linux wasi-sdk
@@ -81,7 +89,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: build-log
+          name: build-log-${{ matrix.tag }}
           path: wbuild/build.log
           retention-days: 14
 
@@ -100,12 +108,30 @@ jobs:
           path: clang-wasm-${{ env.TAG }}.tar.xz
           retention-days: 30
 
+      - name: Extra compiler file for the phone (clang-<tag>.wasm.gz), also printed base64 in the log
+        if: matrix.tag != 'swift-4.2.1-RELEASE'
+        run: |
+          gzip -9 -c wbuild/bin/clang > clang-$TAG.wasm.gz
+          ls -la clang-$TAG.wasm.gz
+          echo "=====BEGIN WASM $TAG====="
+          base64 -w 4000 clang-$TAG.wasm.gz
+          echo "=====END WASM $TAG====="
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.tag != 'swift-4.2.1-RELEASE'
+        with:
+          name: clang-${{ matrix.tag }}-wasm
+          path: clang-${{ matrix.tag }}.wasm.gz
+          retention-days: 30
+
       - name: Engine files for the phone (the five files the userscript loads)
+        if: matrix.tag == 'swift-4.2.1-RELEASE'
         run: |
           mkdir -p clangpkg && tar -xJf clang-wasm-$TAG.tar.xz -C clangpkg
           tools/assemble-engine.sh clangpkg engine-files
 
       - uses: actions/upload-artifact@v4
+        if: matrix.tag == 'swift-4.2.1-RELEASE'
         with:
           name: engine-files
           path: engine-files/
