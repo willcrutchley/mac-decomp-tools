@@ -9,20 +9,36 @@ import { hex } from './crypto.js';
 const gmApi = () => (typeof GM !== 'undefined' && GM.xmlHttpRequest) ? GM.xmlHttpRequest : (typeof GM_xmlhttpRequest !== 'undefined' ? GM_xmlhttpRequest : null); // eslint-disable-line camelcase
 
 // HTTP that returns the status instead of throwing, through the userscript manager (no CORS), else plain fetch.
+function gmOnce(api, url, kind) {
+  return new Promise((resolve, reject) => {
+    const opts = {
+      method: 'GET', url, anonymous: true, timeout: 120000,
+      onload: async (r) => {
+        try {
+          let data;
+          if (kind === 'arraybuffer') data = new Uint8Array(r.response || 0);
+          else if (kind === 'blob') data = new Uint8Array(await r.response.arrayBuffer());
+          else { const t = r.responseText || ''; data = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) data[i] = t.charCodeAt(i) & 255; }
+          resolve({ status: r.status, data });
+        } catch (e) { reject(new Error('bad response: ' + e.message)); }
+      },
+      onerror: (e) => reject(new Error('network error' + (e && e.error ? ' (' + e.error + ')' : ''))),
+      ontimeout: () => reject(new Error('timed out')),
+    };
+    if (kind === 'text') opts.overrideMimeType = 'text/plain; charset=x-user-defined'; else opts.responseType = kind;
+    try { api(opts); } catch (e) { reject(new Error('GM request threw: ' + e.message)); }
+  });
+}
+// HTTP that returns the status instead of throwing. Plain fetch first (works where the server allows CORS), then the
+// userscript manager three ways (some managers only support one response type), like the engine downloads do.
 export const net = {
-  get(url, { binary = true } = {}) {
+  async get(url) {
+    const errs = [];
+    try { const r = await fetch(url, { cache: 'no-store' }); return { status: r.status, data: new Uint8Array(await r.arrayBuffer()) }; } catch (e) { errs.push('fetch: ' + e.message); }
     const api = gmApi();
-    if (!api) return fetch(url).then(async (r) => ({ status: r.status, data: new Uint8Array(await r.arrayBuffer()) }));
-    return new Promise((resolve, reject) => {
-      try {
-        api({
-          method: 'GET', url, anonymous: true, timeout: 120000, responseType: 'arraybuffer',
-          onload: (r) => resolve({ status: r.status, data: r.response ? new Uint8Array(r.response) : new Uint8Array(0) }),
-          onerror: (e) => reject(new Error('network error' + (e && e.error ? ' (' + e.error + ')' : ''))),
-          ontimeout: () => reject(new Error('timed out')),
-        });
-      } catch (e) { reject(e); }
-    });
+    if (api) for (const kind of ['arraybuffer', 'blob', 'text']) { try { return await gmOnce(api, url, kind); } catch (e) { errs.push(kind + ': ' + e.message); } }
+    else errs.push('no userscript-manager request API');
+    throw new Error(new URL(url).host + ' unreachable (' + errs.join('; ') + ')');
   },
 };
 
