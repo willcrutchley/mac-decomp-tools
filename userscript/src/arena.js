@@ -317,6 +317,13 @@ export function parseMarker(text) {
 }
 const hasMarker = (el) => !!parseMarker((el.textContent || '').replace(/[​ ]/g, ' '));
 
+/** How many results messages for this project are in the transcript (used to confirm a send went through). */
+export function resultBubbleCount(projectId) {
+  let n = 0;
+  for (const b of markerBubbles()) { const m = parseMarker((b.textContent || '').replace(/[\u200b\u00a0]/g, ' ')); if (m && /results/i.test(m.kind) && (!projectId || m.id === projectId)) n++; }
+  return n;
+}
+
 /** User bubbles that carry a DC marker (to fold them). */
 export function markerBubbles(root = document.body) {
   const out = new Set();

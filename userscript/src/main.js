@@ -129,22 +129,72 @@ async function runBlocks(cards, { auto }) {
     S.project.autoSteps = (S.project.autoSteps || 0) + 1;
     if (S.project.autoSteps > S.settings.maxAutoSteps) {
       S.paused = true;
-      toast(`Paused after ${S.settings.maxAutoSteps} automatic rounds.`, { label: 'Send results', fn: () => { S.project.autoSteps = 0; S.paused = false; send(msg); } }, 0);
+      toast(`Paused after ${S.settings.maxAutoSteps} automatic rounds.`, { label: 'Send results', fn: () => { S.project.autoSteps = 0; S.paused = false; enqueue(msg); } }, 0);
       for (const c of cards) { c.state = 'old'; drawCard(c); } // show a Run button instead of silently dropping them
       return;
     }
   }
-  await send(msg);
+  enqueue(msg);
 }
 
 async function send(text) {
   await A.clearBlocker();
   const r = await A.sendToArena(text, { autoSend: S.settings.autoSend });
-  if (!r.ok) {
-    try { await navigator.clipboard.writeText(text); toast('Couldn’t reach Arena’s message box, so the results are on your clipboard. Paste and send them.'); }
-    catch { toast(r.message || 'Couldn’t reach Arena’s message box.'); }
-  } else if (!r.sent) toast(S.settings.autoSend ? 'The results are in Arena’s message box, but Send didn’t go through. Tap Send.' : 'Results are ready in Arena’s message box. Review and tap Send.');
+  if (!r.ok) toast(r.message || 'Couldn’t reach Arena’s message box (' + r.reason + ').');
+  else if (!r.sent) toast(S.settings.autoSend ? 'The results are in Arena’s message box, but Send didn’t go through. Tap Send.' : 'Results are ready in Arena’s message box. Review and tap Send.');
   return r;
+}
+
+// ---- outbox: results are retried until a new results message is seen in the transcript ----
+function sendLog(msg) {
+  S.sendLog = [...(S.sendLog || []), new Date().toTimeString().slice(0, 8) + ' ' + msg].slice(-12);
+  console.log('[DC] send', msg);
+}
+function enqueue(text) {
+  S.project.outbox = { text, path: A.chatPath(), baseline: A.resultBubbleCount(S.project.id), tries: 0, next: 0, at: Date.now() };
+  save();
+  sendLog('queued ' + text.length + ' chars');
+  pumpOutbox();
+}
+async function pumpOutbox() {
+  const ob = S.project.outbox;
+  if (!ob || S.sending || S.running) return;
+  if (ob.path !== A.chatPath()) return;
+  if (A.resultBubbleCount(S.project.id) > ob.baseline) { sendLog('delivered (seen in chat)'); S.project.outbox = null; save(); return; }
+  if (Date.now() < ob.next || A.isBusy()) return;
+  S.sending = true;
+  try {
+    ob.tries++;
+    await A.clearBlocker();
+    let ed = null;
+    for (let i = 0; i < 50 && !(ed = A.findEditor()); i++) { await A.clearBlocker(); await A.sleep(200); }
+    if (!ed) { sendLog(`try ${ob.tries}: no message box` + (A.composerBlocked() ? ' (task prompt showing)' : '')); }
+    else {
+      const r = await A.sendToArena(ob.text, { autoSend: S.settings.autoSend });
+      sendLog(`try ${ob.tries}: ` + (r.ok ? (r.sent ? 'sent' : 'written, ' + r.reason) : r.reason) + (A.lastWriteMethod ? ' via ' + A.lastWriteMethod : ''));
+      if (r.ok && !S.settings.autoSend) { S.project.outbox = null; save(); toast('Results are ready in Arena’s message box. Review and tap Send.'); return; }
+      if (r.ok && r.sent) {
+        for (let i = 0; i < 120; i++) {
+          await A.sleep(250);
+          if (A.resultBubbleCount(S.project.id) > ob.baseline || A.isBusy()) { sendLog('confirmed'); S.project.outbox = null; save(); return; }
+        }
+        sendLog('sent, but no new message appeared in 30 s');
+      }
+    }
+    if (ob.tries >= 8) {
+      sendLog('giving up after 8 tries');
+      S.project.outbox = null; save();
+      toast('Couldn’t deliver the tool results to Arena. See DC → Setup → Status.', { label: 'Try again', fn: () => enqueue(ob.text) }, 0);
+      return;
+    }
+    ob.next = Date.now() + Math.min(20000, 1500 * ob.tries);
+    save();
+  } catch (e) {
+    sendLog('error: ' + (e && e.message || e));
+    ob.next = Date.now() + 3000;
+  } finally {
+    S.sending = false;
+  }
 }
 
 // ---------- scanning the transcript ----------
@@ -208,7 +258,8 @@ async function scan() {
     // Auto-run: every finished, never-run block that appeared while this page was open.
     const all = A.sortChrono([...S.cards.values()], (c) => c.el);
     S.diag.states = all.slice(-3).map((c) => c.state + (c.final ? '' : '*')).join(' ');
-    if (S.settings.autoRun && !S.running && !S.paused && !busy) {
+    if (S.project.outbox && !S.running) pumpOutbox();
+    if (S.settings.autoRun && !S.running && !S.paused && !busy && !S.project.outbox) {
       // an older card that never settles must not block the newest ones
       const newest = all.slice(-3);
       const ready = newest.filter((c) => c.state === 'ready' && c.final);
@@ -352,6 +403,9 @@ function setupTab() {
     h('div.section', h('h3', 'Status'),
       h('div.small.muted', `busy ${S.diag?.busy} · running ${S.running} · paused ${S.paused} · blocks ${S.diag?.blocks ?? '?'} · newest: ${S.diag?.states || '-'}`),
       S.diag?.err ? h('div.small', { style: { color: 'var(--bad)' } }, S.diag.err) : null,
+      S.project.outbox ? h('div.small', `Results waiting to send (try ${S.project.outbox.tries})`) : null,
+      (S.sendLog || []).length ? h('pre.small', { style: { maxHeight: '160px', overflow: 'auto' } }, S.sendLog.join('\n')) : null,
+      S.project.outbox ? h('button.small', { onclick: () => { S.project.outbox.next = 0; S.project.outbox.tries = 0; pumpOutbox(); } }, 'Send waiting results now') : null,
       h('button.small.primary', { onclick: () => { S.paused = false; const c = A.sortChrono([...S.cards.values()], (x) => x.el).slice(-1)[0]; if (c) { delete S.project.ran[c.key]; c.results = null; closeSheet(); runBlocks([c], { auto: true }); } } }, 'Run the newest block now')),
     h('div.section', h('h3', 'Settings'),
       toggle('Run tool blocks automatically', 'autoRun'), toggle('Send results automatically', 'autoSend'), toggle('Fold harness messages', 'fold'), toggle('Auto-answer Arena\'s “Was this task successful?” with Keep working', 'hideTaskPrompt'), toggle('Keep the screen on while working', 'keepAwake'),

@@ -59,9 +59,10 @@ export class Project {
     this.binary = data.binary || null; // {name, size, sha}
     this.log = data.log || [];
     this.autoSteps = data.autoSteps || 0;
+    this.outbox = data.outbox || null;
   }
   toJSON() {
-    return { id: this.id, fns: this.fns, headers: this.headers, ran: this.ran, binary: this.binary, log: this.log.slice(-200), autoSteps: this.autoSteps };
+    return { id: this.id, fns: this.fns, headers: this.headers, ran: this.ran, binary: this.binary, log: this.log.slice(-200), autoSteps: this.autoSteps, outbox: this.outbox };
   }
   fn(name) { return (this.fns[name] ||= {}); }
   progress(total) {
