@@ -10,7 +10,7 @@ get zlib    madler/zlib  refs/tags/v1.2.7
 get libpng  glennrp/libpng refs/tags/v1.6.18
 get lz4     lz4/lz4      refs/tags/v1.7.5
 get lmdb    LMDB/lmdb    860527f66e461bd34c53e48e8525e11f6652a8b7
-get jsoncpp turbulenz/jsoncpp refs/tags/1.8.4-tz1
+get jsoncpp turbulenz/jsoncpp refs/heads/1.8.4-tz1
 [ -f jsoncpp/dist/jsoncpp.cpp ] || (cd jsoncpp && python3 amalgamate.py >/dev/null)
 if [ ! -d libcxx ]; then
   git clone -q --depth 1 --branch llvmorg-6.0.1 --filter=blob:none --sparse https://github.com/llvm/llvm-project.git lp

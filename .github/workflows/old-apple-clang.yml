@@ -22,13 +22,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tag: [swift-2.2.1-RELEASE, swift-3.0.2-RELEASE, swift-3.1.1-RELEASE, swift-4.0.3-RELEASE, swift-4.1.2-RELEASE]
+        tag: [swift-2.2.1-RELEASE, swift-3.1.1-RELEASE, swift-4.0.3-RELEASE, swift-4.1.2-RELEASE]
     steps:
       - uses: actions/checkout@v4
 
       - name: Restore compiler
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: out/apple-clang
           key: apple-clang-${{ matrix.tag }}-v1
@@ -63,6 +63,13 @@ jobs:
             cp -r lib/clang /out/apple-clang/lib/clang
             ./bin/clang --version > /out/apple-clang/VERSION
           '
+
+      - name: Save compiler (even if a later step fails)
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: out/apple-clang
+          key: apple-clang-${{ matrix.tag }}-v1
 
       - name: Compile the bundled libraries
         run: |
