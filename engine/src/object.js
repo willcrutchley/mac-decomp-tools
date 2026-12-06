@@ -89,12 +89,14 @@ export class ObjectFile {
           if (/^LCPI/.test(name) || /^__literal/.test(ps?.sectname || '')) return { text: name, norm: 'constpool' };
         }
         if (r.type === RELOC.GOT_LOAD || r.type === RELOC.GOT) {
-          const definedInImage = target ? (target.byName.has(name) && !target.importNames.has(name)) : false;
+          if (target && target._localSlotsPending) target._resolveLocalSlots();
+          const definedInImage = target ? (target.byName.has(name) && !target.importNames.has(name) && !target.gotNames?.has(name)) : false;
           if (r.type === RELOC.GOT_LOAD && definedInImage) {
             return { text: name, norm: name, rewrite: (norm) => norm.replace(/^mov (\w+), (?:qword ptr )?\[rip\+/, 'lea $1, [rip+') };
           }
           return { text: `GOT(${name})`, norm: `GOT(${name})` };
         }
+        if (kind !== 'branch' && /^(l_|L_|___unnamed_|l\.)/.test(name)) return { text: name, norm: '{anon}' };
         return { text: name, norm: name };
       }
       // Non-extern: the operand already points at a section address inside this object.
@@ -109,6 +111,9 @@ export class ObjectFile {
       }
       if (sym) {
         const n = sym.off ? `${sym.name}+0x${sym.off.toString(16)}` : sym.name;
+        // Private data (switch tables, anonymous constants) loses its name when linked: the binary
+        // shows whatever symbol precedes it. Mark it so the diff can pair it with the target operand.
+        if (kind !== 'branch' && /^(l_|L_|___unnamed_|l\.)/.test(sym.name) && ps && ps.sectname !== '__text') return { text: n, norm: '{anon}' };
         return { text: n, norm: n };
       }
       return kind === 'branch' ? { text: '?', norm: '?' } : null;

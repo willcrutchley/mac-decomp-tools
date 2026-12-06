@@ -47,6 +47,13 @@ export function score(A, B) {
  */
 export function report(target, mine, { context = 2, maxLines = 160 } = {}) {
   const A = target.map((i) => i.norm), B = mine.map((i) => i.norm);
+  // Pair anonymous private data references ({anon}) with the target instruction of the same shape.
+  for (let k = 0; k < B.length; k++) {
+    if (!B[k] || !B[k].includes('{anon}')) continue;
+    const re = new RegExp('^' + B[k].split('{anon}').map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^\\]]+') + '$');
+    const cands = A.filter((x) => re.test(x));
+    if (cands.length) B[k] = cands[0];
+  }
   const { ratio, equal, ops } = score(A, B);
   const exact = A.length === B.length && equal === A.length;
   const lines = [];

@@ -148,7 +148,19 @@ export function importSlots(m) {
     const n = Math.floor(s.size / entry);
     for (let i = 0; i < n; i++) {
       const idx = m.indirect[s.reserved1 + i];
-      if (idx === undefined || idx & 0xc0000000) continue; // INDIRECT_SYMBOL_LOCAL / ABS
+      if (idx === undefined) continue;
+      if (idx & 0xc0000000) {
+        // INDIRECT_SYMBOL_LOCAL: a GOT slot for a symbol defined in this image (e.g. a weak vtable,
+        // which ld64 will not relax to lea). The slot holds the symbol's address.
+        if (t === 6 && (idx & 0x80000000) && !(idx & 0x40000000)) {
+          const off = s.offset + i * 8;
+          if (s.offset && off + 8 <= m.u8.length) {
+            const dv = new DataView(m.u8.buffer, m.u8.byteOffset + off, 8);
+            slots.set(s.addr + i * entry, { local: Number(dv.getBigUint64(0, true)), kind: 'got' });
+          }
+        }
+        continue;
+      }
       const sym = m.symbols[idx];
       if (!sym) continue;
       slots.set(s.addr + i * entry, { name: sym.name, kind: t === 8 ? 'stub' : 'got' });

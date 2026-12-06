@@ -54,6 +54,7 @@ jobs:
               -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_DOCS=OFF \
               -DLLVM_ENABLE_TERMINFO=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_LIBXML2=OFF \
               -DCLANG_ENABLE_ARCMT=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
+              -DCMAKE_CXX_FLAGS="-fpermissive -w" -DCMAKE_C_FLAGS="-w" \
               -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
             ninja clang
             mkdir -p /out/apple-clang/bin /out/apple-clang/lib

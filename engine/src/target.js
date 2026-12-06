@@ -12,6 +12,7 @@ export class Target {
     if (!this.text) throw new Error('No __TEXT,__text section.');
     this.cstring = sectionByName(m, '__TEXT', '__cstring');
     this.slots = importSlots(m);
+    this._localSlotsPending = true;
 
     // Defined symbols, sorted by address (functions and data).
     const defined = [];
@@ -101,10 +102,22 @@ export class Target {
     return new TextDecoder().decode(u8.subarray(start, e));
   }
 
+  /** Name the GOT slots that point inside this image (weak definitions such as libc++ vtables). */
+  _resolveLocalSlots() {
+    this._localSlotsPending = false;
+    this.gotNames = new Set();
+    for (const [a, sl] of this.slots) {
+      if (sl.local === undefined) { if (sl.kind === 'got') this.gotNames.add(sl.name); continue; }
+      const sym = this.symbolAt(sl.local);
+      if (sym && !sym.off) { sl.name = sym.name; this.gotNames.add(sym.name); } else this.slots.delete(a);
+    }
+  }
+
   /** Name an address for display ({text}) and for comparison ({norm}). */
   resolveAddr(t, memSize = 0) {
     const textSeg = this.m.segments.find((g) => g.name === '__TEXT');
     if (textSeg && t === textSeg.vmaddr && this.m.filetype === 6) return { text: '___dso_handle', norm: '___dso_handle' };
+    if (this._localSlotsPending) this._resolveLocalSlots();
     const slot = this.slots.get(t);
     if (slot) return slot.kind === 'stub' ? { text: slot.name, norm: slot.name, import: true } : { text: `GOT(${slot.name})`, norm: `GOT(${slot.name})`, import: true };
     const s = this.cstringAt(t);
