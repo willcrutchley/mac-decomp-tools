@@ -88,6 +88,7 @@ async function run(label, fn) {
 export const signIn = (username, password, onGuard) => run('Signing in… (approve it in the Steam app if it asks)', async () => {
   const c = client(); c.logout(); S.steam = null;
   const cc = client();
+  note(`signing in as ${username} (password: ${[...password].length} characters)`);
   const a = await cc.login(username, password, { onGuard });
   S.remembered = { account: a.account, refreshToken: a.refreshToken };
   await kvSet('steam:auth', S.remembered);

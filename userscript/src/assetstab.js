@@ -28,8 +28,9 @@ export function assetsTab(ctx) {
     if (S.remembered) acct.append(h('div.row', h('div.grow.small', 'Saved sign-in for ', h('b', S.remembered.account)),
       h('button.small.primary', { disabled: busy, onclick: () => bg(SS.reconnect(), toast) }, 'Reconnect'), h('button.small', { disabled: busy, onclick: () => SS.forget().then(redraw) }, 'Forget')));
     acct.append(
-      h('div', { style: { margin: '8px 0 4px' } }, h('input', { type: 'text', placeholder: 'Steam account name', autocapitalize: 'none', autocomplete: 'username', value: ui.user, oninput: (e) => { ui.user = e.target.value; } })),
-      h('div', h('input', { type: 'text', placeholder: 'Password', autocapitalize: 'none', autocomplete: 'current-password', value: ui.pass, style: { WebkitTextSecurity: 'disc' }, oninput: (e) => { ui.pass = e.target.value; } })),
+      h('div', { style: { margin: '8px 0 4px' } }, h('input', { type: 'text', placeholder: 'Steam account name', autocapitalize: 'none', autocorrect: 'off', spellcheck: false, autocomplete: 'username', value: ui.user, oninput: (e) => { ui.user = e.target.value; } })),
+      h('div', h('input', { type: ui.show ? 'text' : 'password', placeholder: 'Password', autocapitalize: 'none', autocorrect: 'off', spellcheck: false, autocomplete: 'current-password', value: ui.pass, oninput: (e) => { ui.pass = e.target.value; } })),
+      h('label.switch', h('input', { type: 'checkbox', checked: !!ui.show, onchange: (e) => { ui.show = e.target.checked; redraw(); } }), h('span.small', 'Show what I typed (to check it)')),
       h('div.row', { style: { marginTop: '8px' } }, h('button.primary', { disabled: busy, onclick: () => {
         const u = ui.user.trim(), p = ui.pass;
         if (!u || !p) return toast('Enter your Steam account name and password first.');
