@@ -103,7 +103,7 @@ export class ObjectFile {
         }
         if (r.type === RELOC.GOT_LOAD || r.type === RELOC.GOT) {
           if (target && target._localSlotsPending) target._resolveLocalSlots();
-          const definedInImage = target ? (target.byName.has(name) && !target.importNames.has(name) && !target.weakNames?.has(name)) : false;
+          const definedInImage = target ? (target.byName.has(name) && !target.importNames.has(name) && !(target.weakNames?.has(name) && target.gotNames?.has(name))) : false;
           if (r.type === RELOC.GOT_LOAD && definedInImage) {
             const v = viaTarget(name, 0, 0); const cn = v?.norm || name;
             return { text: v?.text || name, norm: cn, rewrite: (norm) => norm.replace(/^mov (\w+), (?:qword ptr )?\[rip\+/, 'lea $1, [rip+') };

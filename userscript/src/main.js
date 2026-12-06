@@ -149,11 +149,25 @@ async function send(text) {
 // ---------- scanning the transcript ----------
 
 let scanning = false;
+// ---- keep the screen on while the loop is working (iOS suspends a page as soon as the screen locks) ----
+let wakeLock = null, lastActivity = 0;
+async function keepAwake(active) {
+  if (active) lastActivity = Date.now();
+  const want = S.settings.keepAwake && S.settings.autoRun && document.visibilityState === 'visible' && Date.now() - lastActivity < 10 * 60e3;
+  try {
+    if (want && !wakeLock && navigator.wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener?.('release', () => { wakeLock = null; }); }
+    else if (!want && wakeLock) { const w = wakeLock; wakeLock = null; await w.release(); }
+  } catch { wakeLock = null; }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { wakeLock = null; scan(); } });
+
 async function scan() {
   if (scanning) return;
   scanning = true;
   try {
     setTheme(A.detectTheme());
+    if (S.settings.hideTaskPrompt) A.hideTaskPrompt();
+    keepAwake(A.isBusy() || S.running);
     foldMessages();
     const now = Date.now();
     const busy = A.isBusy();
@@ -327,7 +341,7 @@ function setupTab() {
         if (r.ok) closeSheet();
       } }, 'Start in this chat')),
     h('div.section', h('h3', 'Settings'),
-      toggle('Run tool blocks automatically', 'autoRun'), toggle('Send results automatically', 'autoSend'), toggle('Fold harness messages', 'fold'),
+      toggle('Run tool blocks automatically', 'autoRun'), toggle('Send results automatically', 'autoSend'), toggle('Fold harness messages', 'fold'), toggle('Hide Arena\'s “Was this task successful?” prompt', 'hideTaskPrompt'), toggle('Keep the screen on while working', 'keepAwake'),
       h('div.row', h('div.grow.small', 'Automatic rounds before pausing'), h('input', { type: 'number', value: S.settings.maxAutoSteps, style: { width: '80px' }, onchange: (e) => { S.settings.maxAutoSteps = Math.max(1, +e.target.value || 30); saveSettings(S.settings); } })),
       h('div.row', { style: { marginTop: '6px' } }, h('div.grow.small', 'Results size limit (characters)'), h('input', { type: 'number', value: S.settings.resultBudget, style: { width: '100px' }, onchange: (e) => { S.settings.resultBudget = Math.max(2000, +e.target.value || 40000); saveSettings(S.settings); } }))),
     h('div.section', h('h3', 'Project'),

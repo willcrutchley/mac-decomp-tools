@@ -41,6 +41,8 @@ export const DEFAULT_SETTINGS = {
   maxAutoSteps: 30, // consecutive automatic result messages before pausing
   resultBudget: 40000, // characters per results message; longer output is paged with `more`, never cut
   fold: true, // fold harness messages in the transcript
+  hideTaskPrompt: true, // hide Arena's 'Was this task successful? Yes / No / Keep working' prompt
+  keepAwake: true, // keep the screen on while the automatic loop is running (iOS stops pages when it locks)
 };
 
 /**

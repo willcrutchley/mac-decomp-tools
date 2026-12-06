@@ -237,6 +237,7 @@ export const markdownComposer = () => /^\/agent(\/|$)/.test(chatPath()) || /agen
 
 /** Put text in Arena's composer and (optionally) press Send. */
 export async function sendToArena(text, { autoSend = true, method = 'auto' } = {}) {
+  await dismissTaskPrompt(); // the task-feedback prompt can block the composer
   const ed = findEditor();
   if (!ed) return { ok: false, sent: false, reason: composerBlocked() ? 'blocked' : 'no-editor', message: composerBlocked() };
   if (isBusy()) {
@@ -359,3 +360,35 @@ export function detectTheme() {
 
 export const chatPath = () => location.pathname.replace(/\/+$/, '') || '/';
 export const isConversation = (p = chatPath()) => /^\/(c|agent)\/[\w-]{6,}$/.test(p);
+
+
+// ---------- Arena's "Was this task successful?  Yes / No / Keep working" prompt ----------
+
+const TASK_PROMPT = /^\s*Was this task successful\?\s*$/;
+/** The prompt's container (the smallest ancestor holding the question and its buttons), or null. */
+export function findTaskPrompt() {
+  const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = w.nextNode(); n; n = w.nextNode()) {
+    if (!TASK_PROMPT.test(n.nodeValue || '')) continue;
+    let el = n.parentElement;
+    for (let i = 0; el && i < 6; i++, el = el.parentElement) {
+      const btns = [...el.querySelectorAll('button')];
+      if (btns.some((b) => /keep working/i.test(b.textContent || ''))) return { box: el, keep: btns.find((b) => /keep working/i.test(b.textContent || '')) };
+    }
+  }
+  return null;
+}
+/** Hide the prompt (it stays in the page, so Arena's own state is untouched). */
+export function hideTaskPrompt() {
+  const p = findTaskPrompt();
+  if (p && !p.box.hasAttribute('data-dc-hidden')) { p.box.setAttribute('data-dc-hidden', ''); p.box.style.setProperty('display', 'none', 'important'); }
+  return p;
+}
+/** If the prompt is holding the conversation, answer "Keep working" (never Yes/No). */
+export async function dismissTaskPrompt() {
+  const p = findTaskPrompt();
+  if (!p?.keep) return false;
+  p.keep.click();
+  await sleep(300);
+  return true;
+}
