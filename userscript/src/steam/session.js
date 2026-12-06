@@ -287,14 +287,14 @@ export async function testConnection() {
   const api = gmApi();
   if (!api) add(false, 'No GM.xmlHttpRequest in this script (the manager did not grant it)');
   else {
-    for (const u of ['https://api.github.com/zen', 'https://store.steampowered.com/', 'https://api.steampowered.com/ISteamWebAPIUtil/GetServerInfo/v1/', 'https://cmp1-sea1.steamserver.net/cmsocket/', 'https://steamcdn-a.akamaihd.net/', 'https://api.steampowered.com/ISteamDirectory/GetCMListForConnect/v1/?cellid=0&cmtype=websockets']) {
+    for (const u of ['https://api.github.com/zen', 'https://store.steampowered.com/', 'https://api.steampowered.com/ISteamWebAPIUtil/GetServerInfo/v1/', 'https://cmp1-sea1.steamserver.net/cmsocket/', 'https://steamcdn-a.akamaihd.net/', 'https://cdn.cloudflare.steamstatic.com/', 'https://cache1-lon1.steamcontent.com/', 'https://cache8-fra1.steamcontent.com/', 'https://cache2-waw2.steamcontent.com/', 'https://api.steampowered.com/ISteamDirectory/GetCMListForConnect/v1/?cellid=0&cmtype=websockets']) {
       let res = null; const errs = [];
       for (const kind of ['arraybuffer', 'text']) { try { res = await gmOnce(api, u, kind); break; } catch (e) { errs.push(kind + ': ' + e.message); } }
       add(!!res && res.status < 500, res ? `Manager request to ${new URL(u).host}${/cmsocket/.test(u) ? '/cmsocket/' : ''}: HTTP ${res.status}${/cmsocket/.test(u) ? ' ' + String(res.headers).replace(/\s+/g, ' ').slice(0, 200) : ''}` : `Manager request to ${new URL(u).host} failed (${errs.join('; ')})`);
     }
   }
   // 2b. can the page itself reach Steam hosts (opaque no-cors responses prove the connection worked)
-  for (const u of ['https://store.steampowered.com/', 'https://api.steampowered.com/', 'https://cmp1-sea1.steamserver.net/', 'https://steamcdn-a.akamaihd.net/']) {
+  for (const u of ['https://store.steampowered.com/', 'https://api.steampowered.com/', 'https://cmp1-sea1.steamserver.net/', 'https://steamcdn-a.akamaihd.net/', 'https://cdn.cloudflare.steamstatic.com/', 'https://cache1-lon1.steamcontent.com/', 'https://cache2-waw2.steamcontent.com/']) {
     try { await fetch(u, { mode: 'no-cors', cache: 'no-store' }); add(true, 'Page reaches ' + new URL(u).host); } catch (e) { add(false, 'Page cannot reach ' + new URL(u).host + ': ' + e.message); }
   }
   if (api && steps.some((x) => !x.ok && /Manager request to (store|api)\.steampowered/.test(x.msg)) && steps.some((x) => x.ok && /Manager request to api\.github/.test(x.msg))) add(false, 'The manager reaches GitHub but not Steam: likely Safari’s per-site permission for the Userscripts extension. Settings → Safari → Extensions → Userscripts → set other websites to Allow, then rerun.');
