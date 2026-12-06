@@ -55,6 +55,8 @@ const tc = Date.now(); await run('catalogue', '', {}, /\d+ ECS components, \d+ s
 await run('kb', 'get component:Position', {}, /\*\*persisted\*\*: true/);
 await run('kb', 'get system:AttributeSystem', {}, /uses/);
 await run('kb', 'get message:HANDSHAKE', {}, /Created|both|websocket/);
+await run('kb', 'get command:bind', {}, /bind --list/);
+await run('kb', 'get command:bind', {}, /file → \[duicommand_bind\.cpp\]/);
 const KSY = 'meta: {id: hdr, endian: le}\nseq:\n  - {id: magic, contents: [0x56, 0x5a]}\n  - {id: count, type: u2}\n  - {id: items, type: item, repeat: expr, repeat-expr: count}\ntypes:\n  item:\n    seq:\n      - {id: len, type: u1}\n      - {id: name, type: str, size: len, encoding: ascii}\n';
 await run('ksy', 'set hdr', { ksy: 'meta: {id: hdr}\nseq:\n  - {id: a, type: nosuchtype}\n' }, /Not saved: Kaitai/);
 await run('ksy', 'set hdr', { ksy: KSY }, /Created format hdr/);

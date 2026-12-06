@@ -103,6 +103,38 @@ export async function buildCatalogues(kb, t, { onProgress = () => {}, strings = 
     counts.messages++;
   }
 
+  // render passes: renderer:: classes with Draw/Render/Apply methods
+  const passes = new Map();
+  for (const f of t.functions) {
+    const m = /^turbulenz::boundless::renderer::(\w+)::(Draw|Render|Apply|Execute|Update)\w*\(/.exec(f.pretty || '');
+    if (m) (passes.get(m[1]) || passes.set(m[1], []).get(m[1])).push(f.name);
+  }
+  counts.passes = 0;
+  for (const [name, fns] of passes) {
+    if (keep('pass', name)) continue;
+    await kb.put({ kind: 'pass', name, data: { order: null, inputs: [], outputs: [], technique: null, functions: fns.slice(0, 12) }, evidence: fns.slice(0, 3).map((fn) => ({ type: 'fn', ref: fn, note: 'draws' })), warnings: ['order in the frame, render targets and technique: not documented yet'] }, { by: 'import' });
+    counts.passes++;
+  }
+
+  // console commands from their help text ("cmd args ; what it does" / "cmd args - what it does")
+  counts.commands = 0;
+  if (strings) {
+    const cmds = new Map();
+    for (const [s, users] of Object.entries(strings)) {
+      const m = /^([a-z][\w]{2,30})((?: +(?:--[\w=.\[\]|-]+|\[[^\]]+\]|[\w|.]+))*) *(?:;|\s-\s) *(.{6,})$/.exec(s);
+      if (!m || s.length > 300) continue;
+      const c = cmds.get(m[1]) || cmds.set(m[1], { help: [], users: new Set() }).get(m[1]);
+      c.help.push(s.trim()); for (const u of users) c.users.add(u);
+    }
+    for (const [name, c] of cmds) {
+      if (keep('command', name)) continue;
+      const users = [...c.users].slice(0, 4).map((k) => t.functions[k]?.name).filter(Boolean);
+      const file = kb.list('file').find((f) => f.name.toLowerCase() === `duicommand_${name.toLowerCase()}.cpp`)?.name || null;
+      await kb.put({ kind: 'command', name, data: { help: c.help.slice(0, 20).join('\n'), args: null, handler: null, file, users }, evidence: users.map((fn) => ({ type: 'fn', ref: fn, note: 'uses its help text' })), warnings: ['handler: not identified yet'] }, { by: 'import' });
+      counts.commands++;
+    }
+  }
+
   // HTTP endpoints: path strings used by code
   if (strings) {
     for (const [s, users] of Object.entries(strings)) {

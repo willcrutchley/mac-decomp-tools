@@ -49872,7 +49872,7 @@ var KINDS = {
   endpoint: { label: "HTTP endpoint", about: "method, path, request and response, caller", fields: "{method, path, host, request, response, callers:[fn]}", refs: { callers: "fn" } },
   pass: { label: "Render pass", about: "order in the frame, inputs, outputs, technique", fields: "{order, inputs:[target], outputs:[target], technique, functions:[fn]}", refs: { functions: "fn" } },
   thread: { label: "Thread", about: "a thread or worker pool and what runs on it", fields: "{create:fn, runs:[fn|system]}", refs: { create: "fn" } },
-  command: { label: "Console command", about: "a debug console command", fields: "{help, args, handler:fn}", refs: { handler: "fn" } },
+  command: { label: "Console command", about: "a debug console command", fields: "{help, args, handler:fn, file, users:[fn]}", refs: { handler: "fn", users: "fn", file: "file" } },
   library: { label: "Library", about: "third-party code linked into a binary", fields: "{version, source, functions}", refs: {} },
   page: { label: "Page", about: "prose that links entities with [[kind:name]]", fields: "{text}", refs: {} }
 };
@@ -52849,6 +52849,35 @@ async function buildCatalogues(kb2, t, { onProgress = () => {
     await kb2.put({ kind: "message", name, data, evidence: [handler && { type: "fn", ref: handler, note: "parses it" }, sender && { type: "fn", ref: sender, note: "sends it" }].filter(Boolean), warnings: ["message id and payload layout: not documented yet"] }, { by: "import" });
     counts.messages++;
   }
+  const passes = /* @__PURE__ */ new Map();
+  for (const f of t.functions) {
+    const m = /^turbulenz::boundless::renderer::(\w+)::(Draw|Render|Apply|Execute|Update)\w*\(/.exec(f.pretty || "");
+    if (m) (passes.get(m[1]) || passes.set(m[1], []).get(m[1])).push(f.name);
+  }
+  counts.passes = 0;
+  for (const [name, fns] of passes) {
+    if (keep("pass", name)) continue;
+    await kb2.put({ kind: "pass", name, data: { order: null, inputs: [], outputs: [], technique: null, functions: fns.slice(0, 12) }, evidence: fns.slice(0, 3).map((fn) => ({ type: "fn", ref: fn, note: "draws" })), warnings: ["order in the frame, render targets and technique: not documented yet"] }, { by: "import" });
+    counts.passes++;
+  }
+  counts.commands = 0;
+  if (strings2) {
+    const cmds = /* @__PURE__ */ new Map();
+    for (const [s, users] of Object.entries(strings2)) {
+      const m = /^([a-z][\w]{2,30})((?: +(?:--[\w=.\[\]|-]+|\[[^\]]+\]|[\w|.]+))*) *(?:;|\s-\s) *(.{6,})$/.exec(s);
+      if (!m || s.length > 300) continue;
+      const c = cmds.get(m[1]) || cmds.set(m[1], { help: [], users: /* @__PURE__ */ new Set() }).get(m[1]);
+      c.help.push(s.trim());
+      for (const u of users) c.users.add(u);
+    }
+    for (const [name, c] of cmds) {
+      if (keep("command", name)) continue;
+      const users = [...c.users].slice(0, 4).map((k) => t.functions[k]?.name).filter(Boolean);
+      const file = kb2.list("file").find((f) => f.name.toLowerCase() === `duicommand_${name.toLowerCase()}.cpp`)?.name || null;
+      await kb2.put({ kind: "command", name, data: { help: c.help.slice(0, 20).join("\n"), args: null, handler: null, file, users }, evidence: users.map((fn) => ({ type: "fn", ref: fn, note: "uses its help text" })), warnings: ["handler: not identified yet"] }, { by: "import" });
+      counts.commands++;
+    }
+  }
   if (strings2) {
     for (const [s, users] of Object.entries(strings2)) {
       if (!/^\/(api|dynamic|websocket|sandbox)[\w\-/{}%.]*$/.test(s) || s.length > 120) continue;
@@ -53192,7 +53221,7 @@ ${treeText(res)}`, summary: res.ok ? `parsed ${Math.round(100 * res.coverage)}%`
       const n = await buildCatalogues(KB2(), t, { onProgress: (l, f) => ctx.onProgress?.(l, f), strings: x?.strings });
       ctx.project.kbCatalogues = Date.now();
       ctx.save?.();
-      return { output: `Catalogues built from the binary's names: ${n.components} ECS components, ${n.systems} systems (with the components their methods touch), ${n.messages} network messages (handlers and senders), ${n.endpoints} HTTP endpoints. Each has open questions (packed fields, message ids and payloads, read vs write, update order): fill them with \`kb set\`. Entries you have edited are never overwritten.`, summary: `${n.components} components, ${n.systems} systems, ${n.messages} messages` };
+      return { output: `Catalogues built from the binary's names: ${n.components} ECS components, ${n.systems} systems (with the components their methods touch), ${n.messages} network messages (handlers and senders), ${n.endpoints} HTTP endpoints, ${n.passes} render passes, ${n.commands} console commands. Each has open questions (packed fields, message ids and payloads, read vs write, update order): fill them with \`kb set\`. Entries you have edited are never overwritten.`, summary: `${n.components} components, ${n.systems} systems, ${n.messages} messages` };
     },
     async vtable({ args }) {
       const a = (args || "").trim();
@@ -54239,6 +54268,8 @@ console.log("catalogue", Date.now() - tc, "ms");
 await run2("kb", "get component:Position", {}, /\*\*persisted\*\*: true/);
 await run2("kb", "get system:AttributeSystem", {}, /uses/);
 await run2("kb", "get message:HANDSHAKE", {}, /Created|both|websocket/);
+await run2("kb", "get command:bind", {}, /bind --list/);
+await run2("kb", "get command:bind", {}, /file → \[duicommand_bind\.cpp\]/);
 var KSY = "meta: {id: hdr, endian: le}\nseq:\n  - {id: magic, contents: [0x56, 0x5a]}\n  - {id: count, type: u2}\n  - {id: items, type: item, repeat: expr, repeat-expr: count}\ntypes:\n  item:\n    seq:\n      - {id: len, type: u1}\n      - {id: name, type: str, size: len, encoding: ascii}\n";
 await run2("ksy", "set hdr", { ksy: "meta: {id: hdr}\nseq:\n  - {id: a, type: nosuchtype}\n" }, /Not saved: Kaitai/);
 await run2("ksy", "set hdr", { ksy: KSY }, /Created format hdr/);

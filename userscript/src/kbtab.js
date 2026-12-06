@@ -31,6 +31,8 @@ export function knowledgeTab(ctx) {
     body = [h('div.section', search), h('div.section', h('h3', `${ui.kind ? KINDS[ui.kind].label + 's' : 'Results'} (${items.length})`), h('div.list', items.map(row)), !items.length ? h('div.small.muted', 'Nothing here yet.') : null)];
   } else if (ui.view === 'ecs') {
     body = [ecsView(kb, open)];
+  } else if (ui.view === 'frame') {
+    body = [frameView(kb, open)];
   } else if (ui.view === 'messages') {
     body = [messagesView(kb, open)];
   } else if (ui.view === 'activity') {
@@ -53,6 +55,7 @@ export function knowledgeTab(ctx) {
       h('div.section', h('h3', 'Views'), h('div.row',
         h('button.small', { disabled: !st.kinds.system, onclick: () => go('ecs') }, 'ECS: systems × components'),
         h('button.small', { disabled: !st.kinds.message, onclick: () => go('messages') }, 'Network messages'),
+        h('button.small', { disabled: !st.kinds.pass, onclick: () => go('frame') }, 'Frame (render passes)'),
         ctx.buildCatalogues && !st.kinds.component ? h('button.small.primary', { onclick: () => ctx.buildCatalogues() }, 'Build catalogues from the binary') : null)),
       h('div.section', h('h3', 'By kind'), h('div.row', Object.keys(KINDS).map((k) => h('button.small', { disabled: !st.kinds[k], onclick: () => go('list', { kind: k, q: '' }) }, `${KINDS[k].label}s ${st.kinds[k] || 0}`)))),
       h('div.section', h('div.row', h('h3.grow', { style: { margin: 0 } }, 'The agent’s latest changes'), h('button.small.ghost', { onclick: () => go('activity') }, 'All changes')),
@@ -105,6 +108,7 @@ function entityPage(kb, e, open, toast) {
     out.push(h('div.section', h('div', { style: { whiteSpace: 'pre-wrap', lineHeight: 1.5 } }, parts)));
   }
   if (e.kind === 'format') out.push(...formatView(kb, e, ctx_));
+  if (e.kind === 'flow') out.push(h('div.section', h('h3', 'Sequence'), sequenceSvg(kb, e, open)));
   const rest = Object.entries(d).filter(([k, v]) => v != null && v !== '' && !(e.kind === 'format' && ['ksy', 'tested', 'samples'].includes(k)) && !(e.kind === 'type' && ['fields', 'bases', 'interface', 'lang', 'kind', 'size', 'start', 'vtable', 'derived', 'observed', 'methods'].includes(k)) && !['text', 'notes', 'summary'].includes(k));
   if (rest.length) out.push(h('div.section', h('h3', 'Details'), h('div', rest.map(([k, v]) => h('div.small', { style: { margin: '3px 0', wordBreak: 'break-word' } }, h('b', k + ': '), typeof v === 'object' ? h('code', JSON.stringify(v)) : String(v))))));
   if ((e.evidence || []).length) out.push(h('div.section', h('h3', 'Evidence'), e.evidence.map((x) => h('div.small', h('span.tag', x.type), ' ', h('code', x.ref), x.note ? h('span.muted', ' — ' + x.note) : null))));
@@ -210,4 +214,38 @@ function messagesView(kb, open) {
     h('div.list', { style: { marginTop: '6px' } }, list.map((m) => h('button.item', { onclick: () => open(m.id) }, h('div.row',
       h('div.grow', h('div.n', m.name), h('div.small.muted', `${arrow[m.data.direction] || ''}${m.data.kind === 'client command' ? ' · client command' : ''}${m.data.id != null ? ' · id ' + m.data.id : ''}${m.data.payload ? ' · payload ' + m.data.payload : ''}`)),
       conf(m.confidence))))));
+}
+
+// ---- a flow as a sequence diagram: one lane per participant, one arrow per step ----
+function sequenceSvg(kb, e, open) {
+  const steps = e.data?.steps || [];
+  if (!steps.length) return h('div.small.muted', 'No steps yet.');
+  const parts = [];
+  for (const s of steps) for (const p of [s.from, s.to]) if (p && !parts.includes(p)) parts.push(p);
+  if (!parts.length) parts.push('client', 'server');
+  const W = 340, lane = W / parts.length, top = 30, gap = 38;
+  const x = (p) => lane * parts.indexOf(p) + lane / 2;
+  const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  const H = top + steps.length * gap + 14;
+  const svg = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W * 1.5}px;font:11px -apple-system,sans-serif">`];
+  parts.forEach((p) => svg.push(`<text x="${x(p)}" y="14" text-anchor="middle" font-weight="600" fill="currentColor">${esc(p)}</text><line x1="${x(p)}" y1="20" x2="${x(p)}" y2="${H}" stroke="currentColor" stroke-opacity=".25" stroke-dasharray="3 3"/>`));
+  steps.forEach((s, i) => {
+    const y = top + i * gap + 16;
+    if (s.state && !s.message) { svg.push(`<rect x="8" y="${y - 12}" width="${W - 16}" height="18" rx="5" fill="currentColor" fill-opacity=".07"/><text x="${W / 2}" y="${y + 1}" text-anchor="middle" fill="currentColor">${esc(s.state)}</text>`); return; }
+    const a = x(s.from || parts[0]), b = x(s.to || parts[1] || parts[0]);
+    const doc = s.message && kb.getKind('message', s.message);
+    svg.push(`<g data-msg="${esc(s.message || '')}" style="cursor:${doc ? 'pointer' : 'default'}"><line x1="${a}" y1="${y}" x2="${b}" y2="${y}" stroke="${doc ? 'var(--accent)' : 'currentColor'}" stroke-width="1.5"/><path d="M${b - Math.sign(b - a) * 7},${y - 4} L${b},${y} L${b - Math.sign(b - a) * 7},${y + 4}" fill="none" stroke="${doc ? 'var(--accent)' : 'currentColor'}" stroke-width="1.5"/><text x="${(a + b) / 2}" y="${y - 5}" text-anchor="middle" fill="currentColor">${esc(s.message || s.note || '')}</text>${s.note && s.message ? `<text x="${(a + b) / 2}" y="${y + 12}" text-anchor="middle" fill="currentColor" fill-opacity=".6">${esc(s.note)}</text>` : ''}</g>`);
+  });
+  svg.push('</svg>');
+  const el = h('div'); el.innerHTML = svg.join('');
+  el.addEventListener('click', (ev) => { const g = ev.target.closest('[data-msg]'); const m = g && g.getAttribute('data-msg'); const d = m && kb.getKind('message', m); if (d) open(d.id); });
+  return el;
+}
+
+// ---- the frame: render passes in order with their targets ----
+function frameView(kb, open) {
+  const ps = kb.list('pass').sort((a, b) => (a.data.order ?? 1e9) - (b.data.order ?? 1e9) || a.name.localeCompare(b.name));
+  const ordered = ps.filter((p) => p.data.order != null), rest = ps.filter((p) => p.data.order == null);
+  const card = (p) => h('button.item', { onclick: () => open(p.id) }, h('div.row', h('span.tag', p.data.order != null ? '#' + p.data.order : '?'), h('div.grow', h('div.n', p.name), h('div.small.muted', [(p.data.inputs || []).length ? 'reads ' + p.data.inputs.join(', ') : '', (p.data.outputs || []).length ? 'writes ' + p.data.outputs.join(', ') : '', p.data.technique ? 'technique ' + p.data.technique : ''].filter(Boolean).join(' · ') || 'targets not documented')), conf(p.confidence)));
+  return h('div.section', h('h3', `Frame: ${ordered.length} passes in order`), h('div.list', ordered.map(card)), rest.length ? h('div', h('h3', { style: { marginTop: '12px' } }, `Not placed in the frame yet (${rest.length})`), h('div.list', rest.map(card))) : null);
 }

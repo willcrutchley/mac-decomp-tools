@@ -16,7 +16,7 @@ export const KINDS = {
   endpoint: { label: 'HTTP endpoint', about: 'method, path, request and response, caller', fields: '{method, path, host, request, response, callers:[fn]}', refs: { callers: 'fn' } },
   pass: { label: 'Render pass', about: 'order in the frame, inputs, outputs, technique', fields: '{order, inputs:[target], outputs:[target], technique, functions:[fn]}', refs: { functions: 'fn' } },
   thread: { label: 'Thread', about: 'a thread or worker pool and what runs on it', fields: '{create:fn, runs:[fn|system]}', refs: { create: 'fn' } },
-  command: { label: 'Console command', about: 'a debug console command', fields: '{help, args, handler:fn}', refs: { handler: 'fn' } },
+  command: { label: 'Console command', about: 'a debug console command', fields: '{help, args, handler:fn, file, users:[fn]}', refs: { handler: 'fn', users: 'fn', file: 'file' } },
   library: { label: 'Library', about: 'third-party code linked into a binary', fields: '{version, source, functions}', refs: {} },
   page: { label: 'Page', about: 'prose that links entities with [[kind:name]]', fields: '{text}', refs: {} },
 };

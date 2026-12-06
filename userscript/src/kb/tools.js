@@ -254,7 +254,7 @@ export function makeKbTools(env) {
       const x = env.xrefIndex ? await env.xrefIndex() : t.xrefs;
       const n = await buildCatalogues(KB(), t, { onProgress: (l, f) => ctx.onProgress?.(l, f), strings: x?.strings });
       ctx.project.kbCatalogues = Date.now(); ctx.save?.();
-      return { output: `Catalogues built from the binary's names: ${n.components} ECS components, ${n.systems} systems (with the components their methods touch), ${n.messages} network messages (handlers and senders), ${n.endpoints} HTTP endpoints. Each has open questions (packed fields, message ids and payloads, read vs write, update order): fill them with \`kb set\`. Entries you have edited are never overwritten.`, summary: `${n.components} components, ${n.systems} systems, ${n.messages} messages` };
+      return { output: `Catalogues built from the binary's names: ${n.components} ECS components, ${n.systems} systems (with the components their methods touch), ${n.messages} network messages (handlers and senders), ${n.endpoints} HTTP endpoints, ${n.passes} render passes, ${n.commands} console commands. Each has open questions (packed fields, message ids and payloads, read vs write, update order): fill them with \`kb set\`. Entries you have edited are never overwritten.`, summary: `${n.components} components, ${n.systems} systems, ${n.messages} messages` };
     },
 
     async vtable({ args }) {

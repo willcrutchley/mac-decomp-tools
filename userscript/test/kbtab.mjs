@@ -25,6 +25,11 @@ await kb.put({ kind: 'system', name: 'MoveSystem', data: { uses: ['Position'], w
 await kb.put({ kind: 'message', name: 'HANDSHAKE', data: { direction: 'both' }, evidence: [{ type: 'fn', ref: 'z' }] }, { by: 'import' });
 click(/Overview/); click(/ECS: systems/); ok(/1 systems/.test(text()) && /Move/.test(text()) && /Position/.test(text()), 'ECS matrix');
 click(/Overview/); click(/^Network messages$/); ok(/HANDSHAKE/.test(text()) && /both ways/.test(text()), 'message catalogue');
+await kb.put({ kind: 'flow', name: 'join', data: { steps: [{ from: 'client', to: 'server', message: 'HANDSHAKE' }, { state: 'authenticated' }, { from: 'server', to: 'client', message: 'JOIN_GAME', note: 'world id' }] }, evidence: [{ type: 'link', ref: 'HANDSHAKE' }] }, { by: 'agent' });
+await kb.put({ kind: 'pass', name: 'HdrEffect', data: { order: 3, inputs: ['scene'], outputs: ['backbuffer'] }, evidence: [{ type: 'fn', ref: 'h' }] }, { by: 'import' });
+click(/Overview/); click(/^Flows 1/); root.filter(Boolean).flatMap((e) => [...e.querySelectorAll('button.item')])[0].click();
+ok(/Sequence/.test(text()) && /HANDSHAKE/.test(text()) && /authenticated/.test(text()), 'flow sequence diagram');
+click(/Overview/); click(/Frame \(render passes\)/); ok(/1 passes in order/.test(text()) && /writes backbuffer/.test(text()), 'frame view');
 // a format page parses a sample and draws the hex overlay
 const fs = await import('node:fs');
 const code = fs.readFileSync(process.env.KSC || '/tmp/ks/node_modules/kaitai-struct-compiler/kaitai-struct-compiler.js', 'utf8');
