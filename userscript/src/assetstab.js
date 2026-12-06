@@ -86,6 +86,7 @@ export function assetsTab(ctx) {
       list.append(h('div.item', h('div.n', f.name), h('div.row', h('span.small.muted.grow', mb(f.size) + (have ? ' · here' : '')),
         have ? null : h('button.small', { disabled: busy, onclick: () => bg(SS.downloadFiles([f.name]).then(redraw), toast) }, 'Download'),
         macho ? h('button.small.primary', { onclick: async () => { const b = await SS.readFile(f.name); if (b) useBinary(f.name.split('/').pop(), b); } }, 'Use as binary') : null,
+        have ? h('button.small', { onclick: () => saveToPhone(f.name, toast) }, 'Save to phone') : null,
         have ? h('button.small.ghost', { onclick: () => SS.deleteFile(f.name).then(redraw) }, 'Delete') : null)));
     }
     sec.append(list);
@@ -96,4 +97,19 @@ export function assetsTab(ctx) {
   }
   if (S.log.length) out.push(h('div.section', h('h3', 'Log'), h('pre.small', { style: { maxHeight: '140px' } }, S.log.slice(-25).join('\n'))));
   return out;
+}
+
+// The downloaded files live in the script's own storage; this hands one to the phone (share sheet → Save to Files, or a normal download).
+async function saveToPhone(path, toast) {
+  const bytes = await SS.readFile(path);
+  if (!bytes) { toast('That file is not stored here.'); return; }
+  const name = path.split('/').pop() || 'file';
+  const file = new File([bytes], name, { type: 'application/octet-stream' });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  toast('Saved as ' + name + ' (check Downloads in the Files app)');
 }
