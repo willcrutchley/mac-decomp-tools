@@ -85,7 +85,7 @@ async function run(label, fn) {
   try { return await fn(); } catch (e) { set({ err: String(e.message || e) }); note('error: ' + (e.message || e)); throw e; } finally { set({ busy: '', progress: null }); }
 }
 
-export const signIn = (username, password, onGuard) => run('Signing in…', async () => {
+export const signIn = (username, password, onGuard) => run('Signing in… (approve it in the Steam app if it asks)', async () => {
   const c = client(); c.logout(); S.steam = null;
   const cc = client();
   const a = await cc.login(username, password, { onGuard });

@@ -30,8 +30,10 @@ export function assetsTab(ctx) {
     acct.append(
       h('div', { style: { margin: '8px 0 4px' } }, h('input', { type: 'text', placeholder: 'Steam account name', autocapitalize: 'none', autocomplete: 'username', value: ui.user, oninput: (e) => { ui.user = e.target.value; } })),
       h('div', h('input', { type: 'text', placeholder: 'Password', autocapitalize: 'none', autocomplete: 'current-password', value: ui.pass, style: { WebkitTextSecurity: 'disc' }, oninput: (e) => { ui.pass = e.target.value; } })),
-      h('div.row', { style: { marginTop: '8px' } }, h('button.primary', { disabled: busy || !ui.user, onclick: () => {
-        const u = ui.user.trim(), p = ui.pass; ui.pass = '';
+      h('div.row', { style: { marginTop: '8px' } }, h('button.primary', { disabled: busy, onclick: () => {
+        const u = ui.user.trim(), p = ui.pass;
+        if (!u || !p) return toast('Enter your Steam account name and password first.');
+        ui.pass = '';
         bg(SS.signIn(u, p, (g) => new Promise((resolve) => { S.guard = { ...g, resolve }; redraw(); })), toast).finally(() => { S.guard = null; redraw(); });
       } }, 'Sign in')),
       h('div.small.muted', { style: { marginTop: '6px' } }, 'Your password is sent only to Steam, encrypted with Steam’s own key, and never saved. After sign-in the device keeps a Steam login token (not the password) so it can reconnect; “Forget” deletes it. A throwaway account that owns the game is safest.'));
