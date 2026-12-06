@@ -8,6 +8,12 @@
   },
   "devDependencies": {
     "esbuild": "^0.25.0",
-    "fake-indexeddb": "^6.2.9"
+    "fake-indexeddb": "^6.2.9",
+    "ws": "^8.23.1"
+  },
+  "dependencies": {
+    "aes-js": "^3.1.2",
+    "fflate": "^0.8.3",
+    "protobufjs": "^8.8.1"
   }
 }

@@ -1,0 +1,222 @@
+// The app-wide Steam session: sign-in, chosen app/branch/depot/manifest, the file list and downloaded files (IndexedDB).
+import { Steam, PROTOCOL } from './client.js';
+import { CM, EMSG } from './cm.js';
+import { kvGet, kvSet, kvDel, blobGet, blobSet, blobDel } from '../store.js';
+import { isDir } from './manifest.js';
+import { hex } from './crypto.js';
+
+/* global GM */
+const gmApi = () => (typeof GM !== 'undefined' && GM.xmlHttpRequest) ? GM.xmlHttpRequest : (typeof GM_xmlhttpRequest !== 'undefined' ? GM_xmlhttpRequest : null); // eslint-disable-line camelcase
+
+// HTTP that returns the status instead of throwing, through the userscript manager (no CORS), else plain fetch.
+export const net = {
+  get(url, { binary = true } = {}) {
+    const api = gmApi();
+    if (!api) return fetch(url).then(async (r) => ({ status: r.status, data: new Uint8Array(await r.arrayBuffer()) }));
+    return new Promise((resolve, reject) => {
+      try {
+        api({
+          method: 'GET', url, anonymous: true, timeout: 120000, responseType: 'arraybuffer',
+          onload: (r) => resolve({ status: r.status, data: r.response ? new Uint8Array(r.response) : new Uint8Array(0) }),
+          onerror: (e) => reject(new Error('network error' + (e && e.error ? ' (' + e.error + ')' : ''))),
+          ontimeout: () => reject(new Error('timed out')),
+        });
+      } catch (e) { reject(e); }
+    });
+  },
+};
+
+export const DEFAULT_APP = 324510;
+const fileKey = (depot, mid, name) => `sf:${depot}:${mid}:${name}`;
+
+export const S = {
+  steam: null, signedIn: false, account: null, remembered: null, // {account, refreshToken}
+  appId: DEFAULT_APP, app: null, branch: 'public', depotId: 0, manifestId: '',
+  manifest: null, have: {}, busy: '', err: '', log: [], guard: null, progress: null, onChange: () => {},
+};
+const note = (m) => { S.log.push(new Date().toLocaleTimeString('en-GB') + ' ' + m); if (S.log.length > 80) S.log.shift(); S.onChange(); };
+const set = (patch) => { Object.assign(S, patch); S.onChange(); };
+
+export const hooks = { make: () => new Steam({ net, log: note }) };
+function client() {
+  if (!S.steam) S.steam = hooks.make();
+  return S.steam;
+}
+
+export async function init() {
+  S.remembered = (await kvGet('steam:auth')) || null;
+  const sel = (await kvGet('steam:sel')) || {};
+  Object.assign(S, { appId: sel.appId || DEFAULT_APP, branch: sel.branch || 'public', depotId: sel.depotId || 0, manifestId: sel.manifestId || '' });
+  if (sel.app) S.app = sel.app;
+  if (S.depotId && S.manifestId) await openManifest(S.depotId, S.manifestId, { quiet: true });
+  S.onChange();
+}
+const saveSel = () => kvSet('steam:sel', { appId: S.appId, branch: S.branch, depotId: S.depotId, manifestId: S.manifestId, app: S.app });
+
+async function run(label, fn) {
+  if (S.busy) throw new Error('Busy: ' + S.busy);
+  set({ busy: label, err: '' });
+  try { return await fn(); } catch (e) { set({ err: String(e.message || e) }); note('error: ' + (e.message || e)); throw e; } finally { set({ busy: '', progress: null }); }
+}
+
+export const signIn = (username, password, onGuard) => run('Signing in…', async () => {
+  const c = client(); c.logout(); S.steam = null;
+  const cc = client();
+  const a = await cc.login(username, password, { onGuard });
+  S.remembered = { account: a.account, refreshToken: a.refreshToken };
+  await kvSet('steam:auth', S.remembered);
+  set({ signedIn: true, account: a.account });
+  note('signed in as ' + a.account);
+});
+
+// Sign in again with the remembered refresh token (no password, no Guard).
+export const reconnect = () => run('Reconnecting…', async () => {
+  if (!S.remembered) throw new Error('No saved sign-in. Sign in with your password once.');
+  if (S.steam) S.steam.logout(); S.steam = null;
+  const c = client();
+  try { await c.logonToken(S.remembered.account, S.remembered.refreshToken); }
+  catch (e) { if (e.eresult === 5 || e.eresult === 8 || /AccessDenied|Expired|InvalidPassword/.test(e.message)) { await forget(); throw new Error('Steam rejected the saved sign-in; sign in with your password again.'); } throw e; }
+  set({ signedIn: true, account: S.remembered.account });
+  note('signed in as ' + S.remembered.account + ' (saved sign-in)');
+});
+
+export async function ensureOnline() {
+  if (S.steam && S.steam.loggedOn && S.steam.cm && S.steam.cm.ws) return;
+  if (!S.remembered) throw new Error('Not signed in to Steam. Open DC → Assets and sign in.');
+  S.signedIn = false;
+  if (S.busy) throw new Error('Busy: ' + S.busy);
+  await reconnect();
+}
+
+export async function forget() {
+  if (S.steam) S.steam.logout();
+  S.steam = null; S.remembered = null;
+  await kvDel('steam:auth');
+  set({ signedIn: false, account: null });
+}
+export function signOut() { if (S.steam) S.steam.logout(); S.steam = null; set({ signedIn: false }); }
+
+export const loadApp = (appId) => run('Loading app info…', async () => {
+  await ensureOnlineInner();
+  const info = await client().appInfo(appId);
+  S.appId = appId; S.app = info;
+  if (!info.branches[S.branch]) S.branch = 'public';
+  pickDepot();
+  await saveSel(); S.onChange();
+  note(`app ${appId}: ${info.name || '?'} · ${info.depots.length} depots · ${Object.keys(info.branches).length} branches`);
+  return info;
+});
+async function ensureOnlineInner() { if (!(S.steam && S.steam.loggedOn && S.steam.cm && S.steam.cm.ws)) { if (!S.remembered) throw new Error('Not signed in to Steam.'); if (S.steam) S.steam.logout(); S.steam = null; const c = client(); await c.logonToken(S.remembered.account, S.remembered.refreshToken); S.signedIn = true; S.account = S.remembered.account; } }
+
+// Default depot: the macOS one that has a manifest on the chosen branch; manifest id follows the branch.
+export function pickDepot() {
+  const a = S.app; if (!a) return;
+  const has = (d) => d.manifests[S.branch] && d.manifests[S.branch].gid;
+  let d = a.depots.find((x) => x.id === S.depotId && has(x)) || a.depots.find((x) => /mac/i.test(x.os) && has(x)) || a.depots.find((x) => /mac/i.test(x.os)) || a.depots.find(has) || a.depots[0];
+  if (d) { S.depotId = d.id; const m = d.manifests[S.branch]; if (m && m.gid) S.manifestId = m.gid; }
+}
+export function choose({ branch, depotId, manifestId }) {
+  if (branch !== undefined) { S.branch = branch; pickDepot(); }
+  if (depotId !== undefined) { S.depotId = depotId; const d = S.app && S.app.depots.find((x) => x.id === depotId); const m = d && d.manifests[S.branch]; S.manifestId = m && m.gid ? m.gid : ''; }
+  if (manifestId !== undefined) S.manifestId = String(manifestId).trim();
+  saveSel(); S.onChange();
+}
+
+async function haveIndex(depot, mid) { return (await kvGet(`steam:have:${depot}:${mid}`)) || {}; }
+
+async function openManifest(depot, mid, { quiet } = {}) {
+  const m = await kvGet(`steam:man:${depot}:${mid}`);
+  if (!m) return false;
+  S.manifest = m; S.have = await haveIndex(depot, mid);
+  if (!quiet) note(`manifest ${mid}: ${m.files.length} files (from this device)`);
+  return true;
+}
+
+export const fetchManifest = ({ force = false } = {}) => run('Fetching the file list…', async () => {
+  const depot = S.depotId, mid = S.manifestId;
+  if (!depot || !mid) throw new Error('Pick a depot and manifest first.');
+  if (!force && await openManifest(depot, mid)) { S.onChange(); return S.manifest; }
+  await ensureOnlineInner();
+  const m = await client().manifest(S.appId, depot, mid, S.branch);
+  const slim = { depot: m.depot, id: m.id, time: m.time, bytes: m.bytes, cbytes: m.cbytes, chunks: m.chunks, files: m.files };
+  await kvSet(`steam:man:${depot}:${m.id}`, slim);
+  S.manifest = slim; S.have = await haveIndex(depot, m.id);
+  await saveSel();
+  note(`manifest ${m.id}: ${m.files.length} files, ${(m.bytes / 1048576).toFixed(0)} MB`);
+  return slim;
+});
+
+export const findFile = (name) => S.manifest && S.manifest.files.find((f) => f.name === name);
+
+/** Resolve a user/AI-given path: exact, then unique case-insensitive suffix, else null. */
+export function resolveFile(p) {
+  if (!S.manifest) return null;
+  const want = p.replace(/^\/+/, '').replace(/\\/g, '/');
+  const files = S.manifest.files;
+  const exact = files.find((f) => f.name === want); if (exact) return exact;
+  const lw = want.toLowerCase();
+  const sfx = files.filter((f) => !isDir(f) && f.name.toLowerCase().endsWith('/' + lw) || f.name.toLowerCase() === lw);
+  return sfx.length === 1 ? sfx[0] : null;
+}
+
+export const downloadFiles = (names, { maxBytes = Infinity } = {}) => run('Downloading…', async () => {
+  const m = S.manifest; if (!m) throw new Error('Fetch the file list first.');
+  await ensureOnlineInner();
+  const todo = names.map((n) => findFile(n)).filter((f) => f && !isDir(f) && !S.have[f.name]);
+  const total = todo.reduce((a, f) => a + f.size, 0);
+  if (total > maxBytes) throw new Error(`That is ${(total / 1048576).toFixed(0)} MB, over the ${(maxBytes / 1048576).toFixed(0)} MB limit for one request. Ask for fewer or smaller files.`);
+  let done = 0;
+  const out = { ok: [], failed: [] };
+  for (const f of todo) {
+    try {
+      set({ progress: { label: f.name, f: total ? done / total : 0 } });
+      const bytes = await client().file(S.appId, m.depot, f, { onBytes: (n) => { done += n; S.progress = { label: f.name, f: total ? done / total : 0 }; S.onChange(); } });
+      await blobSet(fileKey(m.depot, m.id, f.name), bytes);
+      S.have[f.name] = f.size;
+      await kvSet(`steam:have:${m.depot}:${m.id}`, S.have);
+      out.ok.push(f.name);
+    } catch (e) { out.failed.push(`${f.name}: ${e.message}`); note('download failed: ' + f.name + ': ' + e.message); }
+  }
+  S.onChange();
+  return out;
+});
+
+export async function readFile(name) {
+  const m = S.manifest; if (!m) return null;
+  return (await blobGet(fileKey(m.depot, m.id, name))) || null;
+}
+export async function deleteFile(name) {
+  const m = S.manifest; if (!m) return;
+  await blobDel(fileKey(m.depot, m.id, name)); delete S.have[name];
+  await kvSet(`steam:have:${m.depot}:${m.id}`, S.have); S.onChange();
+}
+
+// Files worth fetching first: the code (executables, dylibs, Info.plist) so the AI can start reversing right away.
+export const isCode = (f) => !isDir(f) && (/\.(dylib|so)$/i.test(f.name) || /\.app\/Contents\/MacOS\//.test(f.name) || /\.app\/Contents\/Info\.plist$/.test(f.name) || /\.app\/Contents\/Frameworks\/[^/]+\.framework\/Versions\/[^/]+\/[^/.]+$/.test(f.name));
+export const codeFiles = () => (S.manifest ? S.manifest.files.filter(isCode) : []);
+
+// Step-by-step connection diagnostics: the quickest way to learn whether Steam accepts this browser.
+export async function testConnection() {
+  const steps = [];
+  const add = (ok, msg) => { steps.push({ ok, msg }); S.diag = steps.slice(); S.onChange(); };
+  const c = new Steam({ net, log: () => {} });
+  let eps;
+  try { eps = await c.cmList(0); add(true, `Steam server list: ${eps.length} servers (via the userscript manager)`); } catch (e) { add(false, 'Server list failed: ' + e.message); return steps; }
+  let opened = null;
+  for (const ep of eps.slice(0, 3)) {
+    try {
+      const cm = new CM({}); await cm.open('wss://' + ep + '/cmsocket/', 8000);
+      cm.send(EMSG.ClientHello, 'CMsgClientHello', { protocol_version: PROTOCOL }, { steamid: '0', client_sessionid: 0 });
+      opened = { cm, ep };
+      add(true, 'WebSocket opened to ' + ep); break;
+    } catch (e) { add(false, `WebSocket to ${ep}: ${e.message}`); }
+  }
+  if (!opened) { add(false, 'Steam refuses (or the page blocks) browser WebSocket connections. A helper on a computer would be needed.'); return steps; }
+  try {
+    const r = await opened.cm.service('Authentication.GetPasswordRSAPublicKey#1', 'CAuthentication_GetPasswordRSAPublicKey_Request', { account_name: 'steam' }, 'CAuthentication_GetPasswordRSAPublicKey_Response', { authed: false, timeoutMs: 10000 });
+    add(true, 'Steam answered a protocol request (RSA key ' + (r.publickey_mod || '').length / 2 * 8 + ' bit)');
+  } catch (e) { add(false, 'Steam did not answer: ' + e.message); }
+  opened.cm.close();
+  return steps;
+}
+export { hex };

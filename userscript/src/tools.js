@@ -4,6 +4,7 @@ import { PAGER } from './protocol.js';
 import { LIBS, libById, classifyAll, classify, CATEGORY, libManifest, libReproduced, LIB_INCLUDE, libHeaderIndex, COMPILERS } from './libs.js';
 import { buildClasses, splitTop, parseFunctionName, stripTemplateArgs } from '../../engine/src/classes.js';
 import { fetchLibSource, libSourceGet, libSourceState } from './assets.js';
+import { makeAssetTools } from './steam/assettools.js';
 
 const hex = (n) => '0x' + n.toString(16);
 const pct = (r) => (r * 100).toFixed(1) + '%';
@@ -448,6 +449,7 @@ export function makeTools(ctx) {
       };
     },
   };
+  Object.assign(tools, makeAssetTools());
   return tools;
 }
 

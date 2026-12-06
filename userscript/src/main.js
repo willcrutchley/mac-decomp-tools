@@ -11,6 +11,8 @@ import { fetchLibSource, libSourceGet } from './assets.js';
 import { toU8 } from '../../engine/src/tar.js';
 import { classesTab } from './classview.js';
 import { parseFunctionName } from '../../engine/src/classes.js';
+import { assetsTab } from './assetstab.js';
+import * as SteamSession from './steam/session.js';
 
 const VERSION = '__VERSION__';
 const S = {
@@ -105,7 +107,8 @@ async function runBlocks(cards, { auto }) {
     await startEngine();
     if (!S.engine) { toast('The engine isn’t ready. Open the DC panel → Setup.', { label: 'Open', fn: () => openSheet('setup') }); return; }
   }
-  if (!S.engine.target) { toast('Load the game binary first (DC panel → Setup).', { label: 'Open', fn: () => openSheet('setup') }); return; }
+  const onlyAssets = cards.every((c) => c.parsed.cmds.every((x) => ['steam', 'assets', 'asset', 'assetfetch', 'more'].includes(x.tool)));
+  if (!S.engine.target && !onlyAssets) { toast('Load the game binary first (DC panel → Setup).', { label: 'Open', fn: () => openSheet('setup') }); return; }
   S.running = true;
   const results = [];
   try {
@@ -425,13 +428,22 @@ function drawAll() { drawLauncher(); drawSheet(); redrawCards(); }
 
 function drawSheet() {
   if (!S.sheet) return;
-  const tabs = [['setup', 'Setup'], ['fns', 'Functions'], ['classes', 'Classes'], ['headers', 'Headers']];
-  const body = S.tab === 'fns' ? fnsTab() : S.tab === 'classes' ? classesTab(S, classCtx) : S.tab === 'headers' ? headersTab() : setupTab();
+  const tabs = [['setup', 'Setup'], ['assets', 'Assets'], ['fns', 'Functions'], ['classes', 'Classes'], ['headers', 'Headers']];
+  const body = S.tab === 'assets' ? assetsTab(assetsCtx) : S.tab === 'fns' ? fnsTab() : S.tab === 'classes' ? classesTab(S, classCtx) : S.tab === 'headers' ? headersTab() : setupTab();
   S.sheet.box.replaceChildren(h('div.sheet',
     h('header', h('div.tabs', tabs.map(([id, label]) => h('button' + (S.tab === id ? '.on' : ''), { onclick: () => { S.tab = id; drawSheet(); } }, label))), h('button.small.ghost', { onclick: closeSheet }, 'Close')),
     h('div.body', body),
   ));
 }
+
+
+let steamTimer = null;
+function steamRedraw() { if (S.sheet && S.tab === 'assets' && !steamTimer) { steamTimer = setTimeout(() => { steamTimer = null; drawSheet(); }, 250); } }
+SteamSession.S.onChange = steamRedraw;
+const assetsCtx = {
+  toast, redraw: () => drawSheet(),
+  useBinary: async (name, bytes) => { try { await loadBinaryFile(new File([bytes], name)); toast(name + ' loaded as the binary.'); } catch (e) { toast('Couldn’t load it: ' + e.message); } },
+};
 
 function filePick(accept, multiple, fn) {
   const i = h('input', { type: 'file', accept, multiple, style: { display: 'none' }, onchange: () => { fn(i.files); i.remove(); } });
@@ -627,6 +639,7 @@ async function boot() {
   S.settings = await loadSettings();
   S.paused = false;
   S.project = await loadProject();
+  SteamSession.init().catch((e) => console.error('[DC] steam init', e));
   S.project.autoSteps = 0;
   drawLauncher();
   startEngine();

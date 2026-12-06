@@ -1,7 +1,7 @@
 // Bundle the userscript (engine included) into one file for the Userscripts app.
 import { build } from 'esbuild';
 import fs from 'node:fs';
-const pkgVersion = '0.2.0';
+const pkgVersion = '0.3.0';
 import zlib from 'node:zlib';
 // Library manifest (which upstream functions were reproduced byte-for-byte), embedded gzip+base64.
 const man = fs.existsSync('../data/lib-manifest.json') ? fs.readFileSync('../data/lib-manifest.json') : Buffer.from('{}');
@@ -29,7 +29,7 @@ const banner = `// ==UserScript==
 // @connect      cdn.jsdelivr.net
 // @connect      *
 // ==/UserScript==
-// Bundles iced-x86 (MIT), @bjorn3/browser_wasi_shim (MIT/Apache-2.0). Arena integration adapted from LearnHarness for Arena.
+// Bundles iced-x86 (MIT), @bjorn3/browser_wasi_shim (MIT/Apache-2.0), protobufjs (BSD-3-Clause), fflate (MIT), aes-js (MIT); Steam protocol schemas from SteamDatabase/Protobufs. Arena integration adapted from LearnHarness for Arena.
 `;
 fs.mkdirSync('dist', { recursive: true });
 await build({

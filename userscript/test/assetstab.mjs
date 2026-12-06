@@ -1,0 +1,20 @@
+// Smoke test: the Assets tab renders in each state.
+import 'fake-indexeddb/auto';
+import { JSDOM } from 'jsdom';
+const dom = new JSDOM('<!doctype html><body></body>');
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, Node: dom.window.Node, HTMLElement: dom.window.HTMLElement });
+const { assetsTab } = await import('../src/assetstab.js');
+const SS = await import('../src/steam/session.js');
+const ctx = { toast: () => {}, redraw: () => {}, useBinary: () => {} };
+const text = (els) => els.map((e) => e.textContent).join(' | ');
+const ok = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) process.exitCode = 1; };
+let t = text(assetsTab(ctx)); ok(/Steam account/.test(t) && /Sign in/.test(t) && /Test connection/.test(t), 'signed-out view');
+SS.S.guard = { type: 'device', canApprove: true, resolve() {} }; t = text(assetsTab(ctx)); ok(/Steam Guard code/.test(t) && /approved it in the Steam app/.test(t), 'guard prompt'); SS.S.guard = null;
+SS.S.signedIn = true; SS.S.account = 'tester';
+SS.S.app = { appId: 324510, name: 'Boundless', branches: { public: { buildid: '1', pwd: false }, beta: { buildid: '2', pwd: true } }, depots: [{ id: 324512, os: 'macos', name: '', manifests: { public: { gid: '700' } } }] };
+SS.S.depotId = 324512; SS.S.manifestId = '700'; t = text(assetsTab(ctx)); ok(/Boundless/.test(t) && /Fetch file list/.test(t), 'app picker');
+const mk = (name, size, flags = 0) => ({ name, size, flags, chunks: [], link: '', sha: '' });
+SS.S.manifest = { depot: 324512, id: '700', bytes: 5e9, files: [mk('Boundless.app/Contents/MacOS/Boundless', 1e7), mk('Boundless.app/Contents/Info.plist', 900), mk('Boundless.app/Contents/Resources/assets/a.msgpack', 5e3), mk('Boundless.app/Contents/Resources', 0, 64)] };
+t = text(assetsTab(ctx)); ok(/Download the app’s code \(2 files/.test(t) && /MacOS\/Boundless/.test(t), 'file list with the code-first button');
+SS.S.have['Boundless.app/Contents/MacOS/Boundless'] = 1e7; t = text(assetsTab(ctx)); ok(/Use as binary/.test(t), 'downloaded executable offers Use as binary');
+SS.S.busy = 'Downloading…'; SS.S.progress = { label: 'x', f: 0.4 }; SS.S.err = 'boom'; t = text(assetsTab(ctx)); ok(/boom/.test(t) && /Downloading/.test(t), 'busy and error states');
