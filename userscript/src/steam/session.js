@@ -56,6 +56,7 @@ export const DEFAULT_APP = 324510;
 const fileKey = (depot, mid, name) => `sf:${depot}:${mid}:${name}`;
 
 export const S = {
+  codes: {},
   steam: null, signedIn: false, account: null, remembered: null, // {account, refreshToken}
   appId: DEFAULT_APP, app: null, branch: 'public', depotId: 0, manifestId: '',
   keys: {}, manifest: null, have: {}, busy: '', err: '', log: [], guard: null, progress: null, onChange: () => {},
@@ -66,6 +67,7 @@ const set = (patch) => { Object.assign(S, patch); S.onChange(); };
 export const hooks = { make: () => new SteamWeb({ net, log: note }) };
 function client() {
   if (!S.steam) S.steam = hooks.make();
+  S.steam.codes = S.codes;
   return S.steam;
 }
 
@@ -76,7 +78,7 @@ export async function importBridge({ quiet = false } = {}) {
   let n = 0;
   for (const [d, k] of Object.entries(r.keys || {})) if (S.keys[d] !== k) { S.keys[d] = k; n++; }
   await kvSet('steam:keys', S.keys);
-  S.app = r.app; S.appId = r.app.appId; S.bridgeAt = r.at;
+  S.app = r.app; S.appId = r.app.appId; S.bridgeAt = r.at; Object.assign(S.codes, r.codes || {});
   pickDepot(); await saveSel();
   if (n || !quiet) note(`from the Steam tab: ${Object.keys(r.keys || {}).length} depot keys, ${r.app.depots.length} depots`);
   S.onChange();

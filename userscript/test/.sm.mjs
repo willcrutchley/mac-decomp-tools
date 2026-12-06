@@ -8846,8 +8846,19 @@ ${body}\r
       }
       async manifestRequestCode(appId, depotId, manifestId, branch = "public") {
         const token = await this.access();
-        const r3 = await this.api("ContentServerDirectory", "GetManifestRequestCode", "CContentServerDirectory_GetManifestRequestCode_Request", { app_id: appId, depot_id: depotId, manifest_id: manifestId, app_branch: branch }, "CContentServerDirectory_GetManifestRequestCode_Response", { token });
-        return r3.manifest_request_code;
+        const args = ["ContentServerDirectory", "GetManifestRequestCode", "CContentServerDirectory_GetManifestRequestCode_Request", { app_id: appId, depot_id: depotId, manifest_id: manifestId, app_branch: branch }, "CContentServerDirectory_GetManifestRequestCode_Response"];
+        let err2;
+        for (const get of [true, false]) {
+          try {
+            const r3 = await this.api(...args, { token, get });
+            if (r3.manifest_request_code && String(r3.manifest_request_code) !== "0") return r3.manifest_request_code;
+          } catch (e) {
+            err2 = e;
+          }
+        }
+        const c = this.codes && this.codes[depotId + ":" + manifestId];
+        if (c) return c.code;
+        throw new Error((err2 ? err2.message + ". " : "") + "The web API would not give a manifest code. Open the Steam tab and tap \u201CGet keys and app info\u201D (it fetches codes for the current builds), then try again right away.");
       }
     };
   }
@@ -9001,6 +9012,7 @@ function gmOnce(api, url, kind2, extra = {}) {
 }
 function client() {
   if (!S.steam) S.steam = hooks.make();
+  S.steam.codes = S.codes;
   return S.steam;
 }
 async function importBridge({ quiet = false } = {}) {
@@ -9018,6 +9030,7 @@ async function importBridge({ quiet = false } = {}) {
   S.app = r3.app;
   S.appId = r3.app.appId;
   S.bridgeAt = r3.at;
+  Object.assign(S.codes, r3.codes || {});
   pickDepot();
   await saveSel();
   if (n || !quiet) note(`from the Steam tab: ${Object.keys(r3.keys || {}).length} depot keys, ${r3.app.depots.length} depots`);
@@ -9349,6 +9362,7 @@ var init_session = __esm({
     DEFAULT_APP = 324510;
     fileKey = (depot, mid, name) => `sf:${depot}:${mid}:${name}`;
     S = {
+      codes: {},
       steam: null,
       signedIn: false,
       account: null,

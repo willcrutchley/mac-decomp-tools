@@ -2,6 +2,7 @@
 import { h } from './ui.js';
 import * as SS from './steam/session.js';
 import { isDir } from './steam/manifest.js';
+import { depotLabel } from './steam/client.js';
 
 const S = SS.S;
 const mb = (n) => n >= 1073741824 ? (n / 1073741824).toFixed(2) + ' GB' : n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? (n / 1024).toFixed(0) + ' KB' : n + ' B';
@@ -49,7 +50,7 @@ export function assetsTab(ctx) {
     h('div.small', S.app ? `${S.app.name || 'App ' + S.app.appId}: ${S.app.depots.length} depots, ${Object.keys(S.keys).filter((k) => S.keys[k]).length} keys` + (S.bridgeAt ? ` (from the Steam tab, ${new Date(S.bridgeAt).toLocaleString('en-GB')})` : '') : 'Depot keys come from Steam itself, which only hands them out to its own websites. Open the Steam tab, sign in there and tap “Get keys and app info”; they appear here automatically.'),
     h('div.row', { style: { marginTop: '8px' } }, h('button.primary', { onclick: () => SS.openSteamTab() }, 'Open the Steam tab'), h('button.small', { onclick: () => SS.importBridge().then(redraw) }, 'Check for keys now'))));
   if (S.app) g.append(h('div.small.muted', { style: { margin: '8px 0 4px' } }, 'Tap a depot to use it:'),
-    h('div', S.app.depots.map((d) => { const m = d.manifests[S.branch] || Object.values(d.manifests)[0]; return h('button.small' + (d.id === S.depotId ? '.primary' : ''), { style: { margin: '0 6px 6px 0' }, onclick: () => { SS.setTarget({ depotId: d.id, manifestId: m ? m.gid : S.manifestId }); redraw(); } }, `${d.id} ${d.os || 'all'}${S.keys[d.id] ? ' 🔑' : ''}`); })));
+    h('div', S.app.depots.map((d) => { const m = d.manifests[S.branch] || Object.values(d.manifests)[0]; return h('button.small' + (d.id === S.depotId ? '.primary' : ''), { style: { margin: '0 6px 6px 0' }, onclick: () => { SS.setTarget({ depotId: d.id, manifestId: m ? m.gid : S.manifestId }); redraw(); } }, `${depotLabel(d)} · ${d.id}${S.keys[d.id] ? ' 🔑' : ''}`); })));
   const num = (v, fn) => (e) => { fn(e.target.value.trim()); };
   g.append(
     h('div.row', h('label.small.muted', { style: { width: '84px' } }, 'App ID'), h('input', { type: 'text', inputmode: 'numeric', value: String(S.appId), onchange: num(0, (v) => { SS.setTarget({ appId: parseInt(v, 10) || SS.DEFAULT_APP }); redraw(); }) })),

@@ -122,7 +122,13 @@ export class SteamWeb extends Steam {
 
   async manifestRequestCode(appId, depotId, manifestId, branch = 'public') {
     const token = await this.access();
-    const r = await this.api('ContentServerDirectory', 'GetManifestRequestCode', 'CContentServerDirectory_GetManifestRequestCode_Request', { app_id: appId, depot_id: depotId, manifest_id: manifestId, app_branch: branch }, 'CContentServerDirectory_GetManifestRequestCode_Response', { token });
-    return r.manifest_request_code;
+    const args = ['ContentServerDirectory', 'GetManifestRequestCode', 'CContentServerDirectory_GetManifestRequestCode_Request', { app_id: appId, depot_id: depotId, manifest_id: manifestId, app_branch: branch }, 'CContentServerDirectory_GetManifestRequestCode_Response'];
+    let err;
+    for (const get of [true, false]) {
+      try { const r = await this.api(...args, { token, get }); if (r.manifest_request_code && String(r.manifest_request_code) !== '0') return r.manifest_request_code; } catch (e) { err = e; }
+    }
+    const c = this.codes && this.codes[depotId + ':' + manifestId];
+    if (c) return c.code;
+    throw new Error((err ? err.message + '. ' : '') + 'The web API would not give a manifest code. Open the Steam tab and tap “Get keys and app info” (it fetches codes for the current builds), then try again right away.');
   }
 }

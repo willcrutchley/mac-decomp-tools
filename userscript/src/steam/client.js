@@ -238,3 +238,10 @@ export function summariseApp(appId, kv) {
   depots.sort((a, b) => a.id - b.id);
   return { appId, name: common.name || '', type: common.type || '', branches, depots };
 }
+
+// A readable name for a depot: Steam's own name if it has one, otherwise what the config says it is.
+export function depotLabel(d) {
+  if (d.name) return d.name;
+  const bits = [d.os && d.os.replace(/,/g, '/'), d.arch, d.lang, d.dlc ? 'DLC ' + d.dlc : '', d.shared ? 'shared from app ' + d.shared : ''].filter(Boolean);
+  return bits.length ? bits.join(' · ') : 'Depot ' + d.id;
+}

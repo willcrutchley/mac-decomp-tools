@@ -66,6 +66,7 @@ const signIn = () => run('Signing in… (approve it in the Steam app if it asks)
   note('signed in as ' + a.account);
 });
 
+import { depotLabel } from './client.js';
 const getKeys = () => run('Getting app info and depot keys…', async () => {
   const c = await client();
   const appId = parseInt(B.appId, 10);
@@ -77,8 +78,14 @@ const getKeys = () => run('Getting app info and depot keys…', async () => {
     try { keys[d.id] = hex(await c.depotKey(appId, d.id)); note(`key for depot ${d.id} ✓`); }
     catch (e) { refused[d.id] = e.message; }
   }
+  const codes = {};
+  for (const d of order) for (const [bn, m] of Object.entries(d.manifests)) {
+    if (!keys[d.id] || codes[d.id + ':' + m.gid]) continue;
+    try { codes[d.id + ':' + m.gid] = { code: String(await c.manifestRequestCode(appId, d.id, m.gid, bn)), at: Date.now() }; } catch (e) { refused['code ' + d.id] = e.message; }
+  }
+  note(`${Object.keys(codes).length} manifest codes`);
   const prev = (await sharedGet(BRIDGE_KEY)) || {};
-  const result = { at: Date.now(), account: c.account, app, keys: { ...(prev.app && prev.app.appId === appId ? prev.keys : {}), ...keys }, refused };
+  const result = { at: Date.now(), account: c.account, app, keys: { ...(prev.app && prev.app.appId === appId ? prev.keys : {}), ...keys }, refused, codes };
   await sharedSet(BRIDGE_KEY, result);
   B.result = result;
   note(`${Object.keys(keys).length} keys saved for the Arena tab`);
@@ -115,7 +122,7 @@ function draw() {
       r ? h('div', { style: { marginTop: '8px' } },
         h('div.small', `${r.app.name || 'App ' + r.app.appId} · saved for the Arena tab ${new Date(r.at).toLocaleTimeString('en-GB')}`),
         r.app.depots.map((d) => h('div.card',
-          h('div.small', h('b', String(d.id)), ` · ${d.os || 'all'}${d.name ? ' · ' + d.name : ''}`, Object.entries(d.manifests).map(([b, m]) => h('div.small.muted', `${b}: manifest ${m.gid}`))),
+          h('div.small', h('b', depotLabel(d)), ` · ${d.id}`, Object.entries(d.manifests).map(([b, m]) => h('div.small.muted', `${b}: manifest ${m.gid}`))),
           r.keys[d.id] ? h('div.row', h('code.grow', { style: { wordBreak: 'break-all', fontSize: '11px' } }, r.keys[d.id]), h('button.small', { onclick: () => navigator.clipboard.writeText(String(r.keys[d.id])).then(() => toast('Copied')) }, 'Copy'))
             : h('div.small', { style: { color: 'var(--bad)' } }, 'no key: ' + (r.refused[d.id] || 'not requested'))))) : null),
     B.busy ? h('div.small.muted', B.busy) : null,
