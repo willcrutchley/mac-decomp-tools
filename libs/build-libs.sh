@@ -37,7 +37,10 @@ OPTS_SAVE=$OPTS; OPTS="-O2 -O3 -Os"
 lib libjpeg-int32 libjpeg "-DXMD_H -DINT32=int" jaricom.c jcapimin.c jcapistd.c jcarith.c jccoefct.c jccolor.c jcdctmgr.c jchuff.c jcinit.c jcmainct.c jcmarker.c jcmaster.c jcomapi.c jcparam.c jcprepct.c jcsample.c jctrans.c jdapimin.c jdapistd.c jdarith.c jdatadst.c jdatasrc.c jdcoefct.c jdcolor.c jddctmgr.c jdhuff.c jdinput.c jdmainct.c jdmarker.c jdmaster.c jdmerge.c jdpostct.c jdsample.c jdtrans.c jerror.c jfdctflt.c jfdctfst.c jfdctint.c jidctflt.c jidctfst.c jidctint.c jquant1.c jquant2.c jutils.c jmemmgr.c jmemnobs.c
 OPTS=$OPTS_SAVE
 # jsoncpp: built unoptimised; try each libc++ header version (file name as the original build saw it)
-for v in 4.0.1 5.0.2 6.0.1; do
+# plus this compiler's own libc++ (Apple clang source drops carry it) and Apple's libc++ releases
+OWN="$(dirname "$CC")/../libcxx-include"; [ -d "$OWN" ] && { rm -rf "$S/libcxx-own"; mkdir -p "$S/libcxx-own"; cp -r "$OWN" "$S/libcxx-own/include"; }
+for v in 4.0.1 5.0.2 6.0.1 own apple-400.9 apple-400.9.4; do
+  [ -d "$S/libcxx-$v/include" ] || continue
   OPTS_SAVE=$OPTS; OPTS="-O0"
   lib "jsoncpp-libcxx$v" jsoncpp "-x c++ -std=c++11 -stdlib=libc++ -nostdinc++ -isystem $S/libcxx-$v/include -I$S/jsoncpp/dist" dist/jsoncpp.cpp
   # as part of the game build: Objective-C++, C++14 and the game's flags

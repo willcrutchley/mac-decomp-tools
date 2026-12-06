@@ -21,6 +21,13 @@ for v in 4.0.1 5.0.2 6.0.1; do
   mv lp/libcxx "libcxx-$v"; rm -rf lp
 done
 [ -e libcxx ] || ln -s libcxx-6.0.1 libcxx
+# Apple's libc++ source releases for macOS 10.13/10.14 (closest to the Xcode 9/10 headers), when reachable
+for v in 400.9 400.9.4; do
+  [ -d "libcxx-apple-$v" ] && continue
+  if curl -fsSL --max-time 120 "https://opensource.apple.com/tarballs/libcxx/libcxx-$v.tar.gz" -o lcx.tgz; then
+    mkdir -p "libcxx-apple-$v" && tar xzf lcx.tgz -C "libcxx-apple-$v" --strip-components=1 && rm lcx.tgz
+  else echo "libcxx-$v not reachable"; fi
+done
 get openssl turbulenz/openssl refs/heads/OpenSSL_1_1_1b-tblz
 get curl    curl/curl    refs/tags/curl-7_62_0
 get libjpeg winlibs/libjpeg refs/tags/libjpeg-8d

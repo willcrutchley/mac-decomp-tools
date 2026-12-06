@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tag: [llvmorg-3.4.2, llvmorg-3.5.2, llvmorg-3.6.2, llvmorg-3.7.1, swift-2.2-SNAPSHOT-2015-12-01-a, swift-2.2.1-RELEASE, swift-3.1.1-RELEASE, swift-4.0.3-RELEASE, swift-4.1.2-RELEASE, swift-4.2-RELEASE, swift-5.0-RELEASE]
+        tag: [aclang-600.0.57, aclang-602.0.53, aclang-700.0.72, aclang-700.1.81, aclang-703.0.31, aclang-800.0.42.1, llvmorg-3.4.2, llvmorg-3.5.2, llvmorg-3.6.2, llvmorg-3.7.1, swift-2.2-SNAPSHOT-2015-12-01-a, swift-2.2.1-RELEASE, swift-3.1.1-RELEASE, swift-4.0.3-RELEASE, swift-4.1.2-RELEASE, swift-4.2-RELEASE, swift-5.0-RELEASE]
     steps:
       - uses: actions/checkout@v4
 
@@ -49,6 +49,9 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/csrc" && cd "$RUNNER_TEMP/csrc"
           case "$TAG" in
+            aclang-*)  # Apple's own clang source drop for an Xcode release (Xcode 6.0 - 8.2), with its libc++
+              git clone -q --depth 1 --branch "${TAG#a}" https://github.com/apple-oss-distributions/clang.git ac
+              mv ac/src llvm ;;
             llvmorg-*)  # public LLVM release: approximates the Xcode 6/7.0 Apple clang, whose source is not public
               git clone -q --depth 1 --branch "$TAG" --filter=blob:none --sparse https://github.com/llvm/llvm-project.git lp
               git -C lp sparse-checkout set llvm clang >/dev/null
@@ -63,7 +66,7 @@ jobs:
         run: |
           mkdir -p "$GITHUB_WORKSPACE/out"
           # LLVM 3.4/3.5 predate GCC 5; build them with Ubuntu 14.04's GCC 4.8
-          case "${{ matrix.tag }}" in llvmorg-3.4*|llvmorg-3.5*) IMAGE=ubuntu:14.04 ;; *) IMAGE=ubuntu:16.04 ;; esac
+          case "${{ matrix.tag }}" in llvmorg-3.4*|llvmorg-3.5*|aclang-60*|aclang-700*) IMAGE=ubuntu:14.04 ;; *) IMAGE=ubuntu:16.04 ;; esac
           docker run --rm -v "$GITHUB_WORKSPACE/out:/out" -v "$RUNNER_TEMP/csrc/llvm:/llvm" -e TAG=${{ matrix.tag }} "$IMAGE" bash -euxc '
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
@@ -83,6 +86,8 @@ jobs:
             cp -L bin/clang /out/apple-clang/bin/clang
             strip /out/apple-clang/bin/clang
             cp -r lib/clang /out/apple-clang/lib/clang
+            # the libc++ headers that shipped with this compiler, when the source has them
+            [ -d /llvm/projects/libcxx/include ] && cp -r /llvm/projects/libcxx/include /out/apple-clang/libcxx-include || true
             ./bin/clang --version > /out/apple-clang/VERSION
           '
 
@@ -96,6 +101,10 @@ jobs:
       - name: Compile the bundled libraries
         run: |
           cat out/apple-clang/VERSION
+          # Swift's libc++ fork at the same tag = the libc++ headers of that Xcode
+          case "${{ matrix.tag }}" in swift-*)
+            [ -d out/apple-clang/libcxx-include ] || { git clone -q --depth 1 --branch "${{ matrix.tag }}" https://github.com/apple/swift-libcxx.git slcx && cp -r slcx/include out/apple-clang/libcxx-include; } ;;
+          esac
           libs/fetch-sources.sh "$RUNNER_TEMP/src"
           libs/build-libs.sh "$PWD/out/apple-clang/bin/clang" "$RUNNER_TEMP/src" objs
           libs/build-ssl-curl.sh "$PWD/out/apple-clang/bin/clang" "$RUNNER_TEMP/src" objs || true
