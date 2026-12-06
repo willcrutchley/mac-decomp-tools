@@ -1,0 +1,18 @@
+import 'fake-indexeddb/auto';
+import fs from 'node:fs';
+import { Engine } from '../../engine/src/engine.js';
+import { readDirInto } from '../../engine/test/load-sys.mjs';
+import { makeTools } from '../src/tools.js';
+import { Project } from '../src/store.js';
+const [, , dylib, clangWasm, cxxfiltWasm, sysDir] = process.argv;
+const sysFiles = {}; readDirInto(sysFiles, sysDir, '/sys');
+const eng = await new Engine().init({ iced: fs.readFileSync(new URL('../../engine/vendor/iced_x86_bg.wasm', import.meta.url)), clang: await WebAssembly.compile(fs.readFileSync(clangWasm)), cxxfilt: await WebAssembly.compile(fs.readFileSync(cxxfiltWasm)), sysFiles });
+await eng.loadTarget(new Uint8Array(fs.readFileSync(dylib)));
+const tools = makeTools({ engine: eng, project: new Project({ binary: { sha: 't' } }), save() {}, onProgress() {} });
+const run = async (name, args, sections = {}) => { const r = await tools[name]({ args, sections }); console.log(`\n### ${name} ${args}\n` + r.output.split('\n').slice(0, +(process.env.L || 25)).join('\n')); };
+await run('classes', 'Component');
+await run('class', 'SubEntity');
+await run('hierarchy', 'SubEntity');
+await run('templates', 'WrapVector');
+await run('find', 'vector');
+await run('check', '', { source: '#include <unordered_map>\n#include <cstdint>\nnamespace turbulenz { namespace boundless {\nenum BackerTier : int {};\nstruct EnumHash { size_t operator()(BackerTier t) const { return (size_t)t; } };\nuint8_t GetBackerTierRank(BackerTier t) { static const std::unordered_map<BackerTier, uint8_t, EnumHash> r = {{(BackerTier)0,0}}; auto it = r.find(t); return it == r.end() ? 0 : it->second; }\n}}\n' });

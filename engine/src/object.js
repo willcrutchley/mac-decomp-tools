@@ -97,6 +97,12 @@ export class ObjectFile {
           return { text: `GOT(${name})`, norm: `GOT(${name})` };
         }
         if (kind !== 'branch' && /^(l_|L_|___unnamed_|l\.)/.test(name)) return { text: name, norm: '{anon}' };
+        // Data references with an addend (sym+4, array[i] with constant i): the addend sits in the field.
+        if (kind === 'mem' && (r.type === RELOC.SIGNED || r.type === RELOC.SIGNED_1 || r.type === RELOC.SIGNED_2 || r.type === RELOC.SIGNED_4)) {
+          // the field holds the addend minus the bytes that follow it (SIGNED_1/2/4: an imm8/16/32)
+          const add = this.m.dv.getInt32(sect.offset + r.address, true) + (r.type === RELOC.SIGNED_1 ? 1 : r.type === RELOC.SIGNED_2 ? 2 : r.type === RELOC.SIGNED_4 ? 4 : (fnOff + off + len) - (r.address + 4));
+          if (add > 0) { const n = `${name}+0x${add.toString(16)}`; return { text: n, norm: n }; }
+        }
         return { text: name, norm: name };
       }
       // Non-extern: the operand already points at a section address inside this object.

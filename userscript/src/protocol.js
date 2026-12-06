@@ -3,6 +3,10 @@
 export const TOOLS = {
   info: { args: '', about: 'binary facts, compiler, project progress' },
   find: { args: '<regex|name|0xaddr>', about: 'search functions (demangled names); shows address, size and status' },
+  classes: { args: '[pattern]', about: 'search classes (recovered from vtables, RTTI, constructors and method names)' },
+  class: { args: '<name>', about: 'one class: bases, derived classes, vtable slots, inferred field offsets, methods, and a header skeleton' },
+  hierarchy: { args: '<name>', about: 'the inheritance tree around a class' },
+  templates: { args: '[pattern]', about: 'template families and their instantiations' },
   libs: { args: '', about: 'third-party libraries in the binary with versions, function counts and whether their source is on the device' },
   lib: { args: '<id>', about: 'version evidence, upstream source, build flags and match rate for one library' },
   libfetch: { args: '<id>', about: 'download that library\'s pinned upstream source onto the device' },
@@ -96,6 +100,12 @@ After your blocks, stop and wait: results arrive in a message tagged ⟦DC · re
 
 ## Third-party code (do not decompile by hand)
 The binary statically contains: Dear ImGui (Turbulenz fork), OpenSSL 1.1.1b, libcurl 7.62.0, libpng 1.6.18, zlib 1.2.7, LZ4 1.7.5, LMDB (Dec 2015), IJG libjpeg 8, libwebsockets 2.1.0, jsoncpp 1.8.4, MPack, rg_etc1, PCRE and Audiokinetic Wwise (closed source), plus libc++ template instantiations. Only the game's own code is worth reconstructing: \`status\` and \`find\` already count and show only game code. \`libs\` lists the libraries; \`lib <id>\` gives version evidence, how each was built and the match rate; \`libfetch <id>\` downloads the exact upstream source onto the device and \`libcheck <id> <file>\` compiles it with the original compiler and diffs it against the binary. If a function is tagged {library} in \`find\`/\`disasm\`, read the upstream source instead of reverse engineering it.
+
+## What not to decompile
+Only the game's own functions are work. \`find\`, \`status\` and the progress count already leave out std:: (libc++ template instantiations), compiler-generated code (static initialisers, thunks, guard variables, block helpers) and the third-party libraries, and \`check\` does not score them when your source pulls them in from headers. Calls into the system (libc, libc++.dylib, Objective-C runtime, OpenGL, Cocoa) are imports: declare them, don't write them.
+
+## Classes and templates
+Use \`class <name>\` before writing any method: it gives the bases (from RTTI, or inferred from constructors and vtables), the vtable slot order, field offsets seen in its methods and a header skeleton. Declare virtual functions in exactly the vtable slot order, keep base classes in order, and put shared class definitions in a \`header\` so every \`check\` uses the same layout. \`hierarchy\` shows the tree, \`templates\` lists template families: write the template once, and its instantiations follow.
 
 ## How to work
 1. **Read before writing.** \`disasm\` the function; \`xrefs\`/\`strings\` for context. Infer types from how memory is used (offsets, sizes, calls).

@@ -65,6 +65,12 @@ export function parseMachO(u8) {
       symtab = { symoff: dv.getUint32(off + 8, true), nsyms: dv.getUint32(off + 12, true), stroff: dv.getUint32(off + 16, true), strsize: dv.getUint32(off + 20, true) };
     } else if (cmd === LC_DYSYMTAB) {
       dysymtab = { indirectsymoff: dv.getUint32(off + 56, true), nindirectsyms: dv.getUint32(off + 60, true) };
+    } else if (cmd === 0x22 || cmd === 0x80000022) { // LC_DYLD_INFO(_ONLY)
+      out.dyldInfo = {
+        bind: [dv.getUint32(off + 16, true), dv.getUint32(off + 20, true)],
+        weak: [dv.getUint32(off + 24, true), dv.getUint32(off + 28, true)],
+        lazy: [dv.getUint32(off + 32, true), dv.getUint32(off + 36, true)],
+      };
     } else if (cmd === LC_LOAD_DYLIB || cmd === LC_ID_DYLIB) {
       const name = cstr(u8, off + dv.getUint32(off + 8, true), 400);
       if (cmd === LC_ID_DYLIB) out.id = name; else out.dylibs.push(name);
@@ -186,4 +192,41 @@ export function literalName(sect, u8, addr, size) {
   else if (size === 8) pretty = String(dv.getFloat64(0, true));
   else pretty = '{' + [0, 4, 8, 12].map((o) => dv.getFloat32(o, true)).join(', ') + '}';
   return { text: 'const ' + pretty, norm: 'lit:' + hexs };
+}
+
+/**
+ * Pointers dyld binds at load time (vtable slots of external base classes, typeinfo vptrs, GOT):
+ * Map(address -> symbol name). Covers bind, weak-bind and lazy-bind streams.
+ */
+export function parseBinds(m) {
+  const out = new Map();
+  if (!m.dyldInfo) return out;
+  const u8 = m.u8, segs = m.segments;
+  for (const [kind, [off, size]] of Object.entries(m.dyldInfo)) {
+    if (!size) continue;
+    let p = off; const end = off + size;
+    let sym = null, seg = 0, addr = 0;
+    const uleb = () => { let r = 0, sh = 0, b; do { b = u8[p++]; r += (b & 0x7f) * 2 ** sh; sh += 7; } while (b & 0x80); return r; };
+    const sleb = () => { let r = 0, sh = 0, b; do { b = u8[p++]; r += (b & 0x7f) * 2 ** sh; sh += 7; } while (b & 0x80); if (b & 0x40) r -= 2 ** sh; return r; };
+    const bind = () => { if (sym != null) out.set(addr, sym); };
+    while (p < end) {
+      const b = u8[p++], op = b & 0xf0, imm = b & 0x0f;
+      switch (op) {
+        case 0x00: if (kind !== 'lazy') p = end; break;
+        case 0x10: case 0x30: break;
+        case 0x20: uleb(); break;
+        case 0x40: { const s0 = p; while (u8[p]) p++; sym = new TextDecoder().decode(u8.subarray(s0, p)); p++; break; }
+        case 0x50: break;
+        case 0x60: sleb(); break;
+        case 0x70: addr = (segs[imm]?.vmaddr || 0) + uleb(); break;
+        case 0x80: addr += uleb(); break;
+        case 0x90: bind(); addr += 8; break;
+        case 0xa0: bind(); addr += 8 + uleb(); break;
+        case 0xb0: bind(); addr += 8 + imm * 8; break;
+        case 0xc0: { const n = uleb(), skip = uleb(); for (let i = 0; i < n; i++) { bind(); addr += 8 + skip; } break; }
+        default: p = end;
+      }
+    }
+  }
+  return out;
 }

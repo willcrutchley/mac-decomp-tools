@@ -49,7 +49,7 @@ export function disasm(bytes, addr, { resolve = () => null, fnStart = addr, fnEn
       } else if (t >= fnStart && t < fnEnd) {
         const lbl = 'L+' + hex(t - fnStart);
         text = text.replace(hex(t), lbl);
-        norm = norm.replace(hex(t), lbl);
+        norm = norm.replace(hex(t), '\u0000' + (t - addr) + '\u0000'); // fixed up below to an instruction index
       } else {
         const r = resolve({ kind: 'branch', target: t, off, len, insn: ins });
         ref = r;
@@ -71,6 +71,10 @@ export function disasm(bytes, addr, { resolve = () => null, fnStart = addr, fnEn
     out.push({ addr: ip, off, len, text, norm, ref, mnemonic: text.split(' ')[0] });
     ins.free();
   }
+  // Local branch targets compare by instruction index, not byte offset, so one differently-encoded
+  // instruction (or alignment padding) earlier in a function doesn't make every later branch differ.
+  const idx = new Map(out.map((x, i) => [x.off, i]));
+  for (const x of out) if (x.norm.includes('\u0000')) x.norm = x.norm.replace(/\u0000(\d+)\u0000/, (_, o) => (idx.has(+o) ? '#' + idx.get(+o) : 'L+' + hex(+o)));
   return out;
 }
 

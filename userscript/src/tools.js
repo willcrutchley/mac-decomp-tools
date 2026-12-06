@@ -1,7 +1,8 @@
 // Execute dc commands against the engine and the project. Each returns {output, summary, data}.
 import { kvGet, kvSet } from './store.js';
 import { PAGER } from './protocol.js';
-import { LIBS, libById, classifyAll } from './libs.js';
+import { LIBS, libById, classifyAll, classify, CATEGORY } from './libs.js';
+import { buildClasses, splitTop, parseFunctionName, stripTemplateArgs } from '../../engine/src/classes.js';
 import { fetchLibSource, libSourceGet } from './assets.js';
 
 const hex = (n) => '0x' + n.toString(16);
@@ -19,6 +20,15 @@ export function makeTools(ctx) {
     return (t.libTags ||= classifyAll(t.functions));
   };
   const libOf = (f) => libTags().get(f.name) || null;
+  let classDB = null;
+  const CDB = async () => {
+    const t = T();
+    if (t.classDB) return t.classDB;
+    ctx.onProgress?.('Building the class model…', 0.1);
+    t.classDB = await buildClasses(t, (names) => ctx.engine.demangle(names), (l, f) => ctx.onProgress?.(l, f));
+    ctx.onProgress?.('', 1);
+    return t.classDB;
+  };
   const isGame = (f) => !libOf(f);
   const gameTotal = () => T().functions.filter(isGame).length;
   const statusOf = (f) => {
@@ -81,7 +91,7 @@ export function makeTools(ctx) {
       if (only) hits = hits.filter((f) => libOf(f) === only);
       else if (!all) hits = hits.filter(isGame);
       const shown = hits.slice(0, 60);
-      return { output: shown.length ? shown.map(line).join('\n') + (hits.length > 60 ? `\n… (first 60 of ${hits.length}; narrow the pattern)` : '') + (!only && !all ? '\n(library code hidden; use `find all <pattern>` or `find lib:<id> <pattern>`)' : '') : 'No matches' + (!only && !all ? ' in game code (try `find all <pattern>`)' : '') + '.', summary: `${hits.length} hits` };
+      return { output: shown.length ? shown.map(line).join('\n') + (hits.length > 60 ? `\n… (first 60 of ${hits.length}; narrow the pattern)` : '') + (!only && !all ? '\n(std::, compiler-generated and library code hidden; use `find all <pattern>` or `find lib:<id> <pattern>`)' : '') : 'No matches' + (!only && !all ? ' in game code (try `find all <pattern>`)' : '') + '.', summary: `${hits.length} hits` };
     },
 
     async more() {
@@ -95,7 +105,7 @@ export function makeTools(ctx) {
       const ins = t.disasm(f);
       const st = ctx.project.fns[f.name];
       const head = [`${f.pretty || f.name}`, `mangled ${f.name}  at ${hex(f.addr)}  ${f.size} bytes  ${ins.length} instructions${st?.status ? '  [' + statusOf(f) + ']' : ''}`];
-      { const lid = libOf(f); if (lid) { const L = libById(lid); head.push(`LIBRARY CODE: ${L.name} ${L.version}. Do not hand-decompile it${L.archive ? `: its upstream source is public (run \`libfetch ${lid}\` then \`libcheck ${lid} <file>\`)` : '; its source is not public'}. Run \`lib ${lid}\` for details.`); } }
+      { const lid = libOf(f); if (lid === 'std' || lid === 'runtime') head.push(`NOT GAME CODE (${CATEGORY(lid)}): it is produced by the compiler from the game's source and headers, so it is never decompiled or checked on its own. Work on the game function that uses it instead.`); else if (lid) { const L = libById(lid); head.push(`LIBRARY CODE: ${L.name} ${L.version}. Do not hand-decompile it${L.archive ? `: its upstream source is public (run \`libfetch ${lid}\` then \`libcheck ${lid} <file>\`)` : '; its source is not public'}. Run \`lib ${lid}\` for details.`); } }
       if (f.aliases?.length) head.push('aliases: ' + f.aliases.join(', '));
       if (st?.note) head.push('note: ' + st.note);
       const body = ins.map((i) => `${('+' + i.off.toString(16)).padStart(6)}  ${i.text}`);
@@ -141,6 +151,18 @@ export function makeTools(ctx) {
       if (r.errors) lines.push('Compiler warnings:\n' + r.errors.slice(0, 1500) + '\n');
       if (!r.results.length) lines.push(`Compiled, but none of its functions exist in the binary under these names. Your object defines:\n${r.objFunctions.slice(0, 30).map((n) => '  ' + n).join('\n')}\nCheck the namespaces, parameter types and const-ness: the mangled name must be identical.`);
       const sums = [];
+      // Code that comes from headers (std::, compiler-generated, third-party) is not the user's work:
+      // skip it unless it was named explicitly.
+      const named = new Set(refs.map((x) => { try { return t.resolveFunction(x).name; } catch { return x; } }));
+      const skipped = { std: 0, runtime: 0, lib: 0 };
+      r.results = r.results.filter((x) => {
+        if (named.has(x.fn.name)) return true;
+        const k = classify(x.fn.name, x.fn.pretty);
+        if (!k) return true;
+        skipped[k === 'std' || k === 'runtime' ? k : 'lib']++;
+        return false;
+      });
+      if (!r.results.length && (skipped.std + skipped.runtime + skipped.lib)) lines.push('Only header-generated code (std::, compiler-generated or library functions) from your source exists in the binary; those are not scored. Make sure your game functions have the exact names from `disasm`.');
       for (const x of r.results) {
         const name = x.fn.pretty || x.fn.name;
         if (x.missing) {
@@ -156,7 +178,8 @@ export function makeTools(ctx) {
         }
       }
       ctx.save();
-      lines.push(`\n(compiled in ${(r.ms / 1000).toFixed(1)} s)`);
+      const sk = Object.entries(skipped).filter(([, n]) => n).map(([k, n]) => `${n} ${k === 'std' ? 'std::' : k === 'runtime' ? 'compiler-generated' : 'library'}`);
+      lines.push(`\n(compiled in ${(r.ms / 1000).toFixed(1)} s${sk.length ? `; not scored: ${sk.join(', ')} functions from headers` : ''})`);
       return { output: lines.join('\n'), summary: sums.join(' ') || 'no functions', data: { results: r.results.map((x) => ({ name: x.fn.name, pretty: x.fn.pretty, exact: x.exact, ratio: x.ratio, text: x.text, missing: x.missing })) } };
     },
 
@@ -253,6 +276,52 @@ export function makeTools(ctx) {
       const exact = done.filter((x) => x.exact).length;
       const worst = done.filter((x) => !x.exact).sort((a, b) => a.ratio - b.ratio).slice(0, 5);
       return { output: `${file} at ${opt} (${lang}): ${exact} of ${done.length} functions byte-identical (${r.results.filter((x) => x.missing).length} named functions not found in your object).\n` + worst.map((x) => `≈ ${x.fn.pretty || x.fn.name}: ${pct(x.ratio)}\n${x.text}`).join('\n\n'), summary: `${exact}/${done.length} exact` };
+    },
+
+    async classes({ args }) {
+      const db = await CDB();
+      const q = (args || '').trim();
+      const hits = db.find(q || '', { limit: 80, filter: (c) => !/^std::|^__cxxabiv1|^__gnu_cxx/.test(c.name) });
+      const ln = (c) => `${c.name}${c.bases.length ? ' : ' + c.bases.map((b) => b.name.split('::').pop()).join(', ') : ''}  (${c.methods.length} methods${c.polymorphic ? `, ${db.slots(c).length} virtual slots` : ''}${c.derived.length ? `, ${c.derived.length} derived` : ''})`;
+      return { output: hits.length ? hits.map(ln).join('\n') + (hits.length === 80 ? '\n… (narrow the pattern)' : '') : 'No classes match.', summary: `${hits.length} classes` };
+    },
+
+    async class({ args }) {
+      const db = await CDB(); const t = T();
+      const c = db.resolve(args || '');
+      const anc = db.ancestors(c), desc = db.descendants(c);
+      const out = [`${c.kind} ${c.name}${c.polymorphic ? ' (polymorphic)' : ''}${c.objc ? ' (Objective-C)' : ''}`];
+      out.push(anc.length ? 'bases:\n' + anc.map((b) => `  ${'  '.repeat(b.depth)}${b.virtual ? 'virtual ' : ''}${b.name}${b.offset ? ` at +0x${b.offset.toString(16)}` : ''}${b.inferred ? `  (inferred from ${b.inferred})` : ''}`).join('\n') : 'bases: none found');
+      if (desc.length) out.push(`derived (${desc.length}):\n` + desc.slice(0, 40).map((d) => `  ${'  '.repeat(d.depth)}${d.name}`).join('\n') + (desc.length > 40 ? `\n  … ${desc.length - 40} more (use \`hierarchy\`)` : ''));
+      const sl = db.slots(c);
+      if (sl.length) out.push(`vtable ${c.vtable.symbol} (${sl.length} slots):\n` + sl.map((x) => `  [${x.i}] ${x.text}${x.owner && x.owner !== 'own' ? '  — ' + x.owner : ''}`).join('\n'));
+      const fs = db.fields(c);
+      if (fs.length) out.push('fields (this-relative accesses in its methods; offset size reads/writes):\n' + fs.map((f) => `  +0x${f.off.toString(16).padStart(2, '0')}  ${[...f.sizes].sort().join('/') || '?'} B  ${f.vptr ? 'vtable pointer' : (f.reads || f.writes ? `${f.reads}r ${f.writes}w` : '') + (f.sub ? (f.reads || f.writes ? ', ' : '') + 'address taken (sub-object, array or member object)' : '')}`).join('\n'));
+      const roles = { ctor: 'constructors', dtor: 'destructors', method: 'methods', instance: 'instance methods', class: 'class methods' };
+      for (const [role, label] of Object.entries(roles)) {
+        const ms = c.methods.filter((m) => m.role === role);
+        if (!ms.length) continue;
+        out.push(`${label} (${ms.length}):\n` + ms.slice(0, 80).map((m) => { const f = t.fnByName.get(m.fn); return `  ${f ? hex(f.addr) : ''} ${String(m.size).padStart(5)} B  ${m.virtual ? 'virtual ' : ''}${m.name}(${m.params})${m.cv ? ' ' + m.cv : ''}${statusOf(f || {}) ? '  [' + statusOf(f) + ']' : ''}`; }).join('\n') + (ms.length > 80 ? `\n  … ${ms.length - 80} more` : ''));
+      }
+      out.push('starting point for a header:\n' + db.skeleton(c));
+      return { output: out.join('\n\n'), summary: `${c.methods.length} methods` };
+    },
+
+    async hierarchy({ args }) {
+      const db = await CDB();
+      const c = db.resolve(args || '');
+      const root = (() => { let x = c; const seen = new Set(); while (x.bases[0] && !seen.has(x.name)) { seen.add(x.name); const b = db.classes.get(x.bases[0].name); if (!b) break; x = b; } return x; })();
+      const lines = []; let n = 0;
+      const walk = (x, d) => { if (n++ > 400) return; lines.push(`${'  '.repeat(d)}${x.name === c.name ? '▶ ' : ''}${x.name}${x.polymorphic ? '' : ' (no vtable)'}`); for (const k of x.derived) { const kc = db.classes.get(k); if (kc) walk(kc, d + 1); } };
+      walk(root, 0);
+      return { output: lines.join('\n') + (n > 400 ? '\n… (truncated tree; ask about a subclass)' : ''), summary: `${n} classes` };
+    },
+
+    async templates({ args }) {
+      const db = await CDB();
+      const q = (args || '').trim().toLowerCase();
+      const fams = [...db.templates.entries()].filter(([f]) => !/^std::/.test(f) && f.toLowerCase().includes(q)).sort((a, b) => b[1].length - a[1].length).slice(0, 40);
+      return { output: fams.map(([f, inst]) => `${f}  ×${inst.length}\n${inst.slice(0, 8).map((i) => '    ' + i).join('\n')}${inst.length > 8 ? '\n    …' : ''}`).join('\n') || 'No template families match.', summary: `${fams.length} families` };
     },
 
     async status() {

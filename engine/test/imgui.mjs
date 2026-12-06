@@ -23,18 +23,19 @@ console.log('sample', target.functions.slice(0, 3).map((f) => f.pretty));
 const headers = {};
 for (const f of fs.readdirSync(imguiDir)) if (/\.h$/.test(f)) headers[f] = fs.readFileSync(imguiDir + '/' + f, 'utf8');
 let exact = 0, total = 0, sum = 0;
-const misses = [];
+const best = new Map(); // a function emitted by both files (inline templates) counts once, at its best
 for (const file of ['imgui.cpp', 'imgui_draw.cpp']) {
   const r = await eng.check(fs.readFileSync(imguiDir + '/' + file, 'utf8'), [], { headers });
   if (!r.ok) { console.log('compile failed', r.errors.slice(0, 2000)); process.exit(1); }
   console.log(file, 'compiled in', r.ms, 'ms;', r.results.length, 'functions compared');
   for (const x of r.results) {
-    if (x.missing) continue;
-    if (x.targetCount < 4) continue;
-    total++; sum += x.ratio;
-    if (x.exact) exact++; else misses.push(x);
+    if (x.missing || x.targetCount < 4) continue;
+    const o = best.get(x.fn.name);
+    if (!o || x.ratio > o.ratio) best.set(x.fn.name, x);
   }
 }
+const misses = [];
+for (const x of best.values()) { total++; sum += x.ratio; if (x.exact) exact++; else misses.push(x); }
 console.log(`exact ${exact}/${total}, avg ${(100 * sum / total).toFixed(1)}%`);
 misses.sort((a, b) => b.ratio - a.ratio);
-for (const m of misses.slice(0, 4)) console.log('---', m.fn.pretty, (m.ratio * 100).toFixed(1) + '%\n' + m.text.split('\n').slice(0, 10).join('\n'));
+for (const m of misses.slice(0, +(process.env.N || 4))) console.log('---', m.fn.pretty, (m.ratio * 100).toFixed(1) + '%\n' + m.text.split('\n').slice(0, +(process.env.L || 10)).join('\n'));

@@ -9,6 +9,8 @@ import { Engine } from '../../engine/src/engine.js';
 import { LIBS, libById, classifyAll } from './libs.js';
 import { fetchLibSource, libSourceGet } from './assets.js';
 import { toU8 } from '../../engine/src/tar.js';
+import { classesTab } from './classview.js';
+import { parseFunctionName } from '../../engine/src/classes.js';
 
 const VERSION = '__VERSION__';
 const S = {
@@ -273,8 +275,8 @@ function drawAll() { drawLauncher(); drawSheet(); redrawCards(); }
 
 function drawSheet() {
   if (!S.sheet) return;
-  const tabs = [['setup', 'Setup'], ['fns', 'Functions'], ['headers', 'Headers']];
-  const body = S.tab === 'fns' ? fnsTab() : S.tab === 'headers' ? headersTab() : setupTab();
+  const tabs = [['setup', 'Setup'], ['fns', 'Functions'], ['classes', 'Classes'], ['headers', 'Headers']];
+  const body = S.tab === 'fns' ? fnsTab() : S.tab === 'classes' ? classesTab(S, classCtx) : S.tab === 'headers' ? headersTab() : setupTab();
   S.sheet.box.replaceChildren(h('div.sheet',
     h('header', h('div.tabs', tabs.map(([id, label]) => h('button' + (S.tab === id ? '.on' : ''), { onclick: () => { S.tab = id; drawSheet(); } }, label))), h('button.small.ghost', { onclick: closeSheet }, 'Close')),
     h('div.body', body),
@@ -385,6 +387,13 @@ function libsSection(t) {
 }
 
 let fnQuery = '', fnSel = null;
+const classCtx = {
+  state: { q: '', sel: null, hist: [] },
+  redraw: () => drawSheet(),
+  openFunction: (name) => { fnSel = name; S.tab = 'fns'; drawSheet(); },
+  send: (text) => send(text),
+  closeSheet: () => closeSheet(),
+};
 function fnsTab() {
   const t = S.engine?.target;
   if (!t) return h('div.muted', 'Load the engine and the binary in Setup first.');
@@ -399,13 +408,13 @@ function fnsTab() {
   }
   return [
     input,
-    h('div.row', { style: { margin: '6px 0' } }, h('label.small', h('input', { type: 'checkbox', checked: hideLibs, onchange: (e) => { hideLibs = e.target.checked; drawSheet(); } }), ' Hide library code')),
+    h('div.row', { style: { margin: '6px 0' } }, h('label.small', h('input', { type: 'checkbox', checked: hideLibs, onchange: (e) => { hideLibs = e.target.checked; drawSheet(); } }), ' Hide library, std:: and compiler-generated code')),
     h('div.small.muted', { style: { margin: '8px 0' } }, fnQuery.trim() ? `${list.length} shown` : Object.keys(S.project.fns).length ? 'Recently worked on' : 'Some small game functions to start with'),
     h('div.list', list.map((f) => {
       const s = S.project.fns[f.name];
       return h('button.item', { onclick: () => { fnSel = f.name; drawSheet(); } },
         h('div.row', h('div.n.grow', f.pretty || f.name), s?.status === 'matched' ? h('span.tag.ok', '✓') : s?.status ? h('span.tag.run', ((s.best || 0) * 100).toFixed(0) + '%') : null),
-        h('div.small.muted', `0x${f.addr.toString(16)} · ${f.size} bytes${tags.has(f.name) ? ' · ' + libById(tags.get(f.name))?.name : ''}`));
+        h('div.small.muted', `0x${f.addr.toString(16)} · ${f.size} bytes${tags.has(f.name) ? ' · ' + (libById(tags.get(f.name))?.name || tags.get(f.name)) : ''}`));
     })),
   ];
 }
@@ -422,6 +431,7 @@ function fnDetail(t, name) {
       s.status === 'matched' ? h('span.tag.ok', 'matched') : s.status ? h('span.tag.run', `best ${((s.best || 0) * 100).toFixed(1)}%`) : h('span.tag', 'not started'),
       h('div.grow'),
       h('button.small.primary', { onclick: async () => { const r = await send(`Next target: \`${f.pretty || f.name}\` (mangled \`${f.name}\`, ${f.size} bytes at 0x${f.addr.toString(16)}). Decompile it to matching source.`); if (r.ok) closeSheet(); } }, 'Ask the AI to do this one')),
+    (() => { const sc = parseFunctionName(f.pretty)?.scope; return sc ? h('div.row', h('span.small.muted', 'Member of'), h('button.small.ghost', { onclick: () => { classCtx.state.hist = []; classCtx.state.sel = sc; fnSel = null; S.tab = 'classes'; drawSheet(); } }, sc + ' ›')) : null; })(),
     s.note ? h('div.section', h('h3', 'Note'), h('div.small', { style: { whiteSpace: 'pre-wrap' } }, s.note)) : null,
     s.source ? h('div.section', h('h3', 'Best source'), h('pre', s.source)) : null,
     h('div.section', h('h3', 'Disassembly'), h('pre', ins.slice(0, 600).map((i) => `${('+' + i.off.toString(16)).padStart(6)}  ${i.text}`).join('\n') + (ins.length > 600 ? '\n…' : ''))),
