@@ -3,7 +3,7 @@
 # Compiles each bundled C library at each optimisation level with the given clang, like Xcode would
 # (x86_64-apple-macosx10.9, no stack protector, frame pointers kept), into <outdir>/<lib>/<opt>/*.o
 set -uo pipefail
-CC=$1; S=$(cd "$2" && pwd); O=$3; shift 3
+CC=$(readlink -f "$1"); S=$(cd "$2" && pwd); O=$(mkdir -p "$3" && cd "$3" && pwd); shift 3
 OPTS=${*:-"-O0 -O1 -O2 -O3 -Os"}
 
 BI=$(ls -d "$(dirname "$(readlink -f "$CC")")"/../lib/clang/*/include 2>/dev/null | head -1)

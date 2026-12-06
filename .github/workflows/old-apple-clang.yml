@@ -37,24 +37,32 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
 
+      - name: Fetch compiler sources (on the host: the container's git is too old for partial clones)
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          TAG: ${{ matrix.tag }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/csrc" && cd "$RUNNER_TEMP/csrc"
+          case "$TAG" in
+            llvmorg-*)  # public LLVM release: approximates the Xcode 6/7.0 Apple clang, whose source is not public
+              git clone -q --depth 1 --branch "$TAG" --filter=blob:none --sparse https://github.com/llvm/llvm-project.git lp
+              git -C lp sparse-checkout set llvm clang >/dev/null
+              mv lp/llvm llvm; mv lp/clang llvm/tools/clang ;;
+            *)
+              git clone -q --depth 1 --branch "$TAG" https://github.com/apple/swift-llvm.git llvm
+              git clone -q --depth 1 --branch "$TAG" https://github.com/apple/swift-clang.git llvm/tools/clang ;;
+          esac
+
       - name: Build clang in an Ubuntu 16.04 container (GCC 5 matches this LLVM era)
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p "$GITHUB_WORKSPACE/out"
-          docker run --rm -v "$GITHUB_WORKSPACE/out:/out" -e TAG=${{ matrix.tag }} ubuntu:16.04 bash -euxc '
+          docker run --rm -v "$GITHUB_WORKSPACE/out:/out" -v "$RUNNER_TEMP/csrc/llvm:/llvm" -e TAG=${{ matrix.tag }} ubuntu:16.04 bash -euxc '
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
             apt-get install -y -qq build-essential cmake ninja-build python git ca-certificates >/dev/null
             cd /
-            case "$TAG" in
-              llvmorg-*)  # public LLVM release: approximates the Xcode 6/7.0 Apple clang, whose source is not public
-                git clone -q --depth 1 --branch "$TAG" --filter=blob:none --sparse https://github.com/llvm/llvm-project.git lp
-                git -C lp sparse-checkout set llvm clang >/dev/null
-                mv lp/llvm llvm; mv lp/clang llvm/tools/clang ;;
-              *)
-                git clone -q --depth 1 --branch "$TAG" https://github.com/apple/swift-llvm.git llvm
-                git clone -q --depth 1 --branch "$TAG" https://github.com/apple/swift-clang.git llvm/tools/clang ;;
-            esac
+            cd /
             mkdir build && cd build
             cmake -G Ninja ../llvm \
               -DCMAKE_BUILD_TYPE=Release -DLLVM_TARGETS_TO_BUILD=X86 -DLLVM_ENABLE_ASSERTIONS=OFF \
