@@ -33,6 +33,13 @@ get curl    curl/curl    refs/tags/curl-7_62_0
 get libjpeg winlibs/libjpeg refs/tags/libjpeg-8d
 get lws     turbulenz/libwebsockets refs/tags/v2.1-tblz-2
 cp "$HERE/jconfig-mac.h" libjpeg/jconfig.h
+# PCRE 8.36 / 8.37 (svn2github mirror commits) with the configured headers the binary was built with
+for pv in "8.36 1d25aec" "8.37 b704201"; do
+  set -- $pv
+  [ -d "pcre-$1" ] && continue
+  git clone -q https://github.com/svn2github/pcre.git "pcre-$1"; git -C "pcre-$1" checkout -q "$2"
+  cp "$HERE"/generated/pcre/* "pcre-$1/"
+done
 if [ ! -d macsdk ]; then
   git clone -q --depth 1 --filter=blob:none --sparse https://github.com/phracker/MacOSX-SDKs.git macsdk
   git -C macsdk sparse-checkout set MacOSX10.14.sdk/usr/include >/dev/null
