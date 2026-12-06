@@ -3,17 +3,40 @@ import { blobGet, blobSet, kvGet, kvSet } from './store.js';
 import { gunzip, untar, toAB } from '../../engine/src/tar.js';
 
 /* global GM */
-function gmFetch(url, onProgress) {
+/** One GM.xmlHttpRequest attempt. kind: arraybuffer | blob | text (text is read byte-for-byte). */
+function gmFetch(url, onProgress, kind = 'arraybuffer') {
   return new Promise((resolve, reject) => {
-    const api = typeof GM !== 'undefined' && GM.xmlHttpRequest ? GM.xmlHttpRequest : null;
-    if (!api) return reject(new Error('GM.xmlHttpRequest unavailable'));
-    api({
-      method: 'GET', url, responseType: 'arraybuffer',
+    const api = typeof GM !== 'undefined' && GM.xmlHttpRequest ? GM.xmlHttpRequest
+      : typeof GM_xmlhttpRequest !== 'undefined' ? GM_xmlhttpRequest : null; // eslint-disable-line camelcase
+    if (!api) return reject(new Error('no GM.xmlHttpRequest'));
+    const opts = {
+      method: 'GET', url, anonymous: true, timeout: 120000,
       onprogress: (e) => onProgress && e.total && onProgress(e.loaded / e.total),
-      onload: (r) => (r.status >= 200 && r.status < 300 ? resolve(new Uint8Array(r.response)) : reject(new Error(`HTTP ${r.status} for ${url}`))),
-      onerror: () => reject(new Error('Network error for ' + url)),
-    });
+      onload: async (r) => {
+        if (r.status < 200 || r.status >= 300) return reject(new Error(`HTTP ${r.status}`));
+        try {
+          if (kind === 'arraybuffer') return resolve(new Uint8Array(r.response));
+          if (kind === 'blob') return resolve(new Uint8Array(await r.response.arrayBuffer()));
+          const t = r.responseText || ''; const u = new Uint8Array(t.length);
+          for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i) & 255;
+          resolve(u);
+        } catch (e) { reject(new Error('bad response: ' + e.message)); }
+      },
+      onerror: (e) => reject(new Error('network error' + (e && e.error ? ' (' + e.error + ')' : ''))),
+      ontimeout: () => reject(new Error('timed out')),
+    };
+    if (kind === 'text') opts.overrideMimeType = 'text/plain; charset=x-user-defined';
+    else opts.responseType = kind;
+    try { api(opts); } catch (e) { reject(new Error('GM request threw: ' + e.message)); }
   });
+}
+
+/** Other hosts that serve the same GitHub archive, tried when the first one is unreachable. */
+function mirrors(url) {
+  const m = /^https:\/\/codeload\.github\.com\/([^/]+)\/([^/]+)\/tar\.gz\/(?:refs\/(?:heads|tags)\/)?(.+)$/.exec(url);
+  if (!m) return [url];
+  const [, o, r, ref] = m;
+  return [url, `https://api.github.com/repos/${o}/${r}/tarball/${ref}`, `https://github.com/${o}/${r}/archive/${/^[0-9a-f]{40}$/.test(ref) ? '' : 'refs/' + (/^v?\d/.test(ref) || /^curl-|^OpenSSL/.test(ref) ? 'tags' : 'heads') + '/'}${ref}.tar.gz`];
 }
 
 async function plainFetch(url, onProgress) {
@@ -36,11 +59,17 @@ async function plainFetch(url, onProgress) {
   return out;
 }
 
-/** fetch() first (works when Arena's page rules allow it), then the userscript manager's request. */
+/** Every route in turn (fetch, then the userscript manager three ways, over each mirror); the error lists them all. */
 export async function download(url, onProgress) {
-  try { return await plainFetch(url, onProgress); } catch (e1) {
-    try { return await gmFetch(url, onProgress); } catch (e2) { throw new Error(`${e1.message}; ${e2.message}`); }
+  const errs = [];
+  for (const u of mirrors(url)) {
+    const host = new URL(u).host;
+    try { return await plainFetch(u, onProgress); } catch (e) { errs.push(`${host} fetch: ${e.message}`); }
+    for (const kind of ['arraybuffer', 'blob', 'text']) {
+      try { return await gmFetch(u, onProgress, kind); } catch (e) { errs.push(`${host} ${kind}: ${e.message}`); if (/^HTTP 4/.test(e.message)) break; }
+    }
   }
+  throw new Error('Could not download ' + url + '\n  ' + errs.join('\n  '));
 }
 
 async function sha256(u8) {

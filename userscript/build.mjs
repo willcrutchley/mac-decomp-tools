@@ -23,6 +23,9 @@ const banner = `// ==UserScript==
 // @connect      willcrutchley.github.io
 // @connect      codeload.github.com
 // @connect      github.com
+// @connect      api.github.com
+// @connect      raw.githubusercontent.com
+// @connect      *
 // ==/UserScript==
 // Bundles iced-x86 (MIT), @bjorn3/browser_wasi_shim (MIT/Apache-2.0). Arena integration adapted from LearnHarness for Arena.
 `;
