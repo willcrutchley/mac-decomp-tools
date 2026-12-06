@@ -1,6 +1,8 @@
 // Execute dc commands against the engine and the project. Each returns {output, summary, data}.
 import { kvGet, kvSet } from './store.js';
 import { PAGER } from './protocol.js';
+import { LIBS, libById, classifyAll } from './libs.js';
+import { fetchLibSource, libSourceGet } from './assets.js';
 
 const hex = (n) => '0x' + n.toString(16);
 const pct = (r) => (r * 100).toFixed(1) + '%';
@@ -11,11 +13,19 @@ export function makeTools(ctx) {
     if (!ctx.engine?.target) throw new Error('No binary loaded on the device yet (Setup → Load binary).');
     return ctx.engine.target;
   };
+  // Which library each function belongs to (computed once per loaded binary).
+  const libTags = () => {
+    const t = T();
+    return (t.libTags ||= classifyAll(t.functions));
+  };
+  const libOf = (f) => libTags().get(f.name) || null;
+  const isGame = (f) => !libOf(f);
+  const gameTotal = () => T().functions.filter(isGame).length;
   const statusOf = (f) => {
     const s = ctx.project.fns[f.name];
     return s?.status === 'matched' ? 'MATCHED' : s?.status === 'attempted' ? `attempted ${pct(s.best || 0)}` : '';
   };
-  const line = (f) => `${hex(f.addr)}  ${String(f.size).padStart(5)} B  ${f.pretty || f.name}${statusOf(f) ? '  [' + statusOf(f) + ']' : ''}`;
+  const line = (f) => `${hex(f.addr)}  ${String(f.size).padStart(5)} B  ${f.pretty || f.name}${libOf(f) ? '  {' + libOf(f) + '}' : ''}${statusOf(f) ? '  [' + statusOf(f) + ']' : ''}`;
 
   async function ensureXrefs() {
     const t = T();
@@ -46,13 +56,14 @@ export function makeTools(ctx) {
 
   const tools = {
     async info() {
-      const t = T(), i = t.info(), p = ctx.project.progress(t.functions.length);
+      const t = T(), i = t.info(), p = ctx.project.progress(gameTotal());
       return {
         output: [
           `${i.id} (${i.kind}), min macOS ${i.minos}, SDK ${i.sdk}`,
           `code: ${(i.textSize / 1048576).toFixed(1)} MB, ${i.functions} functions, ${i.imports} imports`,
           `links: ${i.dylibs.map((d) => d.split('/').pop()).join(', ')}`,
           `compiler: Apple clang 10.0.0, -O3 objective-c++ c++14 (see brief)`,
+          `game code: ${p.total.toLocaleString('en')} functions (the rest is third-party library code; run \`libs\`)`,
           `progress: ${p.matched} matched, ${p.attempted} attempted`,
           `headers: ${Object.keys(ctx.project.headers).join(', ') || 'none'}`,
         ].join('\n'),
@@ -62,8 +73,15 @@ export function makeTools(ctx) {
 
     async find({ args }) {
       if (!args) throw new Error('find needs a pattern.');
-      const hits = T().find(args, 60);
-      return { output: hits.length ? hits.map(line).join('\n') + (hits.length === 60 ? '\n… (first 60; narrow the pattern)' : '') : 'No matches.', summary: `${hits.length} hits` };
+      // find [all] [lib:<id>] <pattern>   (library code is hidden unless asked for)
+      let all = false, only = null;
+      const pattern = args.split(/\s+/).filter((w) => { if (w === 'all') { all = true; return false; } const m = /^lib:(\w+)$/.exec(w); if (m) { only = m[1]; return false; } return true; }).join(' ');
+      if (!pattern) throw new Error('find needs a pattern after the options.');
+      let hits = T().find(pattern, only || all ? 4000 : 800);
+      if (only) hits = hits.filter((f) => libOf(f) === only);
+      else if (!all) hits = hits.filter(isGame);
+      const shown = hits.slice(0, 60);
+      return { output: shown.length ? shown.map(line).join('\n') + (hits.length > 60 ? `\n… (first 60 of ${hits.length}; narrow the pattern)` : '') + (!only && !all ? '\n(library code hidden; use `find all <pattern>` or `find lib:<id> <pattern>`)' : '') : 'No matches' + (!only && !all ? ' in game code (try `find all <pattern>`)' : '') + '.', summary: `${hits.length} hits` };
     },
 
     async more() {
@@ -77,6 +95,7 @@ export function makeTools(ctx) {
       const ins = t.disasm(f);
       const st = ctx.project.fns[f.name];
       const head = [`${f.pretty || f.name}`, `mangled ${f.name}  at ${hex(f.addr)}  ${f.size} bytes  ${ins.length} instructions${st?.status ? '  [' + statusOf(f) + ']' : ''}`];
+      { const lid = libOf(f); if (lid) { const L = libById(lid); head.push(`LIBRARY CODE: ${L.name} ${L.version}. Do not hand-decompile it${L.archive ? `: its upstream source is public (run \`libfetch ${lid}\` then \`libcheck ${lid} <file>\`)` : '; its source is not public'}. Run \`lib ${lid}\` for details.`); } }
       if (f.aliases?.length) head.push('aliases: ' + f.aliases.join(', '));
       if (st?.note) head.push('note: ' + st.note);
       const body = ins.map((i) => `${('+' + i.off.toString(16)).padStart(6)}  ${i.text}`);
@@ -175,11 +194,72 @@ export function makeTools(ctx) {
       return { output: `Noted on ${f.pretty || f.name}.`, summary: 'saved' };
     },
 
+    async libs() {
+      const t = T(), tags = libTags(), cnt = {}, bytes = {};
+      for (const f of t.functions) { const id = tags.get(f.name) || 'game'; cnt[id] = (cnt[id] || 0) + 1; bytes[id] = (bytes[id] || 0) + f.size; }
+      const rows = LIBS.map((l) => `${l.id.padEnd(8)} ${String(cnt[l.id] || 0).padStart(6)} fns ${(((bytes[l.id] || 0) / 1024) | 0).toString().padStart(6)} KB  ${l.name} ${l.version}  [${l.kind}${l.archive ? ', source fetchable' : ''}]`);
+      const src = await Promise.all(LIBS.filter((l) => l.archive).map(async (l) => ((await libSourceGet(l.id)) ? l.id : null)));
+      return { output: `game code: ${cnt.game || 0} fns, ${(((bytes.game || 0) / 1024) | 0)} KB\n${rows.join('\n')}\n\nsource already on this device: ${src.filter(Boolean).join(', ') || 'none'}\nRun \`lib <id>\` for the version evidence, flags and match rate.`, summary: `${LIBS.length} libraries` };
+    },
+
+    async lib({ args }) {
+      const id = (args || '').trim().toLowerCase();
+      const l = libById(id);
+      if (!l) throw new Error(`Unknown library "${args}". Known: ${LIBS.map((x) => x.id).join(', ')}.`);
+      const t = T(), tags = libTags();
+      const fns = t.functions.filter((f) => tags.get(f.name) === id);
+      const have = l.archive ? !!(await libSourceGet(id)) : false;
+      return { output: [
+        `${l.name}  ${l.version}  [${l.kind}]`,
+        `source: ${l.source}`,
+        l.archive ? `fetch with: libfetch ${id}   (${have ? 'already on this device' : 'not downloaded yet'})` : 'no public source to fetch',
+        `how it was built: ${l.flags}${l.lang ? `  (language ${l.lang}, ${l.opt})` : ''}`,
+        `match against this binary: ${l.match}`,
+        l.notes ? `notes: ${l.notes}` : '',
+        `in the binary: ${fns.length} functions, ${fns.reduce((n, f) => n + f.size, 0)} bytes`,
+        l.deps ? `needs headers from: ${l.deps.join(', ')}` : '',
+        fns.length ? `largest:\n${fns.sort((a, b) => b.size - a.size).slice(0, 8).map((f) => '  ' + line(f)).join('\n')}` : '',
+      ].filter(Boolean).join('\n'), summary: `${fns.length} functions` };
+    },
+
+    async libfetch({ args }) {
+      const id = (args || '').trim().toLowerCase(), l = libById(id);
+      if (!l) throw new Error(`Unknown library "${args}".`);
+      const n = await fetchLibSource(l, ctx.onProgress);
+      return { output: `Downloaded ${l.name} source: ${n} files stored on this device. Compile one with \`libcheck ${id} <path>\`.`, summary: `${n} files` };
+    },
+
+    async libcheck({ args }) {
+      const [id, file, ...rest] = (args || '').trim().split(/\s+/);
+      const l = libById((id || '').toLowerCase());
+      if (!l || !file) throw new Error('usage: libcheck <library> <file> [opt=-O0] [lang=c]  (a file path from `libfetch`)');
+      const own = await libSourceGet(l.id);
+      if (!own) throw new Error(`No ${l.name} source on this device yet. Run \`libfetch ${l.id}\` first.`);
+      const headers = {};
+      for (const [p, text] of Object.entries(own)) headers[`lib/${l.id}/${p}`] = text;
+      for (const [to, from] of Object.entries(l.aliases || {})) if (own[from] && !own[to]) headers[`lib/${l.id}/${to}`] = own[from];
+      for (const d of l.deps || []) { let ds = await libSourceGet(d); if (!ds && libById(d)?.archive) { await fetchLibSource(libById(d), ctx.onProgress); ds = await libSourceGet(d); } if (ds) for (const [p, text] of Object.entries(ds)) headers[`lib/${d}/${p}`] = text; }
+      const opt = (rest.find((x) => x.startsWith('opt=')) || '').slice(4) || l.opt || '-O3';
+      const lang = (rest.find((x) => x.startsWith('lang=')) || '').slice(5) || l.lang || (/\.c$/.test(file) ? 'c' : 'objective-c++');
+      const dirs = new Set(['']); for (const id2 of [l.id, ...(l.deps || [])]) for (const sub of ['', '/include', '/lib', '/src', '/crypto/include', '/lib/vtls']) dirs.add(`/proj/include/lib/${id2}${sub}`);
+      const extra = [opt, ...[...dirs].filter(Boolean).flatMap((d) => ['-I', d]), '-D', 'HAVE_CONFIG_H=0'];
+      const path = `lib/${l.id}/${file.replace(/^\/+/, '')}`;
+      if (!headers[path]) throw new Error(`${file} is not in the stored ${l.name} source. Some paths: ${Object.keys(own).filter((p) => /\.c$/.test(p)).slice(0, 12).join(', ')}`);
+      ctx.onProgress?.('Compiling ' + file + '…', 0.2);
+      const r = await ctx.engine.check(`#include "${path}"\n`, [], { headers, lang, extra: extra.filter((x) => x !== '-D' && x !== 'HAVE_CONFIG_H=0'), report: { context: 1, maxLines: 40 } });
+      ctx.onProgress?.('', 1);
+      if (!r.ok) return { output: `Compile failed:\n${r.errors.slice(0, 5000)}`, summary: 'compile error' };
+      const done = r.results.filter((x) => !x.missing && x.targetCount >= 3);
+      const exact = done.filter((x) => x.exact).length;
+      const worst = done.filter((x) => !x.exact).sort((a, b) => a.ratio - b.ratio).slice(0, 5);
+      return { output: `${file} at ${opt} (${lang}): ${exact} of ${done.length} functions byte-identical (${r.results.filter((x) => x.missing).length} named functions not found in your object).\n` + worst.map((x) => `≈ ${x.fn.pretty || x.fn.name}: ${pct(x.ratio)}\n${x.text}`).join('\n\n'), summary: `${exact}/${done.length} exact` };
+    },
+
     async status() {
-      const t = T(), p = ctx.project.progress(t.functions.length);
+      const t = T(), p = ctx.project.progress(gameTotal());
       const recent = Object.entries(ctx.project.fns).filter(([, v]) => v.status).sort((a, b) => (b[1].updated || 0) - (a[1].updated || 0)).slice(0, 15);
       return {
-        output: `${p.matched} matched, ${p.attempted} attempted, of ${p.total} functions.\n\nRecent:\n${recent.map(([n, v]) => `  ${v.status === 'matched' ? '✓' : pct(v.best || 0).padStart(6)}  ${t.pretty(n)}`).join('\n') || '  (none)'}`,
+        output: `${p.matched} matched, ${p.attempted} attempted, of ${p.total.toLocaleString('en')} game-code functions (library code excluded).\n\nRecent:\n${recent.map(([n, v]) => `  ${v.status === 'matched' ? '✓' : pct(v.best || 0).padStart(6)}  ${t.pretty(n)}`).join('\n') || '  (none)'}`,
         summary: `${p.matched} matched`,
       };
     },

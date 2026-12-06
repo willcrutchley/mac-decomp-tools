@@ -3,6 +3,10 @@
 export const TOOLS = {
   info: { args: '', about: 'binary facts, compiler, project progress' },
   find: { args: '<regex|name|0xaddr>', about: 'search functions (demangled names); shows address, size and status' },
+  libs: { args: '', about: 'third-party libraries in the binary with versions, function counts and whether their source is on the device' },
+  lib: { args: '<id>', about: 'version evidence, upstream source, build flags and match rate for one library' },
+  libfetch: { args: '<id>', about: 'download that library\'s pinned upstream source onto the device' },
+  libcheck: { args: '<id> <file> [opt=-O0]', about: 'compile one library source file with the original compiler and compare to the binary' },
   more: { args: '', about: 'the next part of an earlier output that was too long for one message (nothing is lost, it is just paged)' },
   disasm: { args: '<function>', about: 'symbolised disassembly of one function (calls, strings and constants named)' },
   xrefs: { args: '<function>', about: 'callers and callees (first use indexes the binary; takes a while once)' },
@@ -89,6 +93,9 @@ ${toolList}
 
 Functions can be named by demangled signature, mangled name, a unique substring, or address (0x…).
 After your blocks, stop and wait: results arrive in a message tagged ⟦DC · results⟧. Never invent tool output. Arena's editor may add markdown escaping (\\ before * _ [ ] and &lt;) to those messages — read through it, and never copy it into your source.
+
+## Third-party code (do not decompile by hand)
+The binary statically contains: Dear ImGui (Turbulenz fork), OpenSSL 1.1.1b, libcurl 7.62.0, libpng 1.6.18, zlib 1.2.7, LZ4 1.7.5, LMDB (Dec 2015), IJG libjpeg 8, libwebsockets 2.1.0, jsoncpp 1.8.4, MPack, rg_etc1, PCRE and Audiokinetic Wwise (closed source), plus libc++ template instantiations. Only the game's own code is worth reconstructing: \`status\` and \`find\` already count and show only game code. \`libs\` lists the libraries; \`lib <id>\` gives version evidence, how each was built and the match rate; \`libfetch <id>\` downloads the exact upstream source onto the device and \`libcheck <id> <file>\` compiles it with the original compiler and diffs it against the binary. If a function is tagged {library} in \`find\`/\`disasm\`, read the upstream source instead of reverse engineering it.
 
 ## How to work
 1. **Read before writing.** \`disasm\` the function; \`xrefs\`/\`strings\` for context. Infer types from how memory is used (offsets, sizes, calls).

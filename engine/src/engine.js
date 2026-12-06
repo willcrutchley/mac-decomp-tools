@@ -4,13 +4,33 @@ import { ObjectFile } from './object.js';
 import { initX86 } from './x86.js';
 import { runWasi, buildTree, overlay, readFile } from './wasi.js';
 import { report } from './diff.js';
+import { COMPAT_HEADERS } from './compat.js';
 
 /**
  * The original game's build: Apple clang 10.0.0 (Xcode 10.0/10.1), -O3, Objective-C++ / C++14,
  * flags from turbulenz_build platform_macosx.mk. This is the exact -cc1 line the clang driver
  * produces for those flags.
  */
+const C_DROP = new Set(['-stdlib=libc++', '-std=c++14', '-fcxx-exceptions', '-fexceptions', '-fobjc-exceptions', '-fvisibility-inlines-hidden',
+  '-fencode-extended-block-signature', '-fobjc-runtime=macosx-10.9.0', '-Wdeprecated-objc-isa-usage', '-Werror=deprecated-objc-isa-usage', '-fasm-blocks', '-fpascal-strings', '-faligned-alloc-unavailable']);
+
 export function cc1Args({ input = '/work/unit.cpp', output = '/work/unit.o', lang = 'objective-c++', extra = [] } = {}) {
+  const all = cc1Base({ input, output, lang, extra });
+  if (extra.includes('-O0')) all.splice(all.indexOf('-o'), 0, '-mrelax-all'); // what the Apple clang driver passes at -O0
+  if (lang !== 'c') return all;
+  // Plain C (third-party libraries): drop the C++/Objective-C switches and the libc++ include path.
+  const out = [];
+  for (let i = 0; i < all.length; i++) {
+    if (C_DROP.has(all[i])) continue;
+    if (all[i] === '-stack-protector') { i++; continue; } // the third-party libraries were built without a stack protector
+    if (all[i] === '-isystem' && all[i + 1] === '/sys/libcxx/include/c++/v1') { i++; continue; }
+    out.push(all[i]);
+  }
+  out.splice(out.indexOf('-o'), 0, '-std=gnu99');
+  return out;
+}
+
+function cc1Base({ input, output, lang, extra }) {
   return [
     'clang', '-cc1', '-triple', 'x86_64-apple-macosx10.9.0',
     '-Wdeprecated-objc-isa-usage', '-Werror=deprecated-objc-isa-usage',
@@ -76,6 +96,7 @@ export class Engine {
   async compile(source, { headers = {}, lang = 'objective-c++', extra = [] } = {}) {
     if (!this.clang) throw new Error('The compiler is not loaded yet (Setup → Download engine).');
     const files = { '/work/unit.cpp': source };
+    for (const [n, t] of Object.entries(COMPAT_HEADERS)) files['/sys/sdk/usr/include/' + n] = t; // headers the sysroot lacks
     for (const [n, t] of Object.entries(headers)) files['/proj/include/' + n.replace(/^\/+/, '')] = t;
     const root = overlay(this.sysTree, files);
     const r = await runWasi(this.clang, cc1Args({ lang, extra }), { root });

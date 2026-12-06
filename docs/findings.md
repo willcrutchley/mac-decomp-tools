@@ -25,13 +25,31 @@ The 26 remaining differences are not the compiler:
 - 9 call `ImGui::MemFree` where our build inlines it (ImVector destructors, ImDrawList, ImGuiState). The shipped ImGui was built with a slightly different allocator setup or translation-unit split.
 - 4 load a float constant differently (SliderBehavior, DragBehavior, RoundScalar, CalcWordWrapPositionA) or similar, which points to a small source difference from the published branch.
 
-## Bundled libraries
-- ImGui 1.48 WIP: turbulenz/imgui, branch `boundless_imgui` (same commit in monumentalco/imgui)
-- OpenSSL 1.1.1b: turbulenz/openssl, branch `OpenSSL_1_1_1b-tblz`
-- jsoncpp (amalgamated): turbulenz/jsoncpp, version unconfirmed (1.6.0-tblz / 1.8.4-tz1 / 1.9.3-tz1)
-- libwebsockets: turbulenz/libwebsockets, tags v2.1-tblz-1 / -2, unconfirmed
-- libcurl 7.62.0, libpng 1.6.18, LZ4, libjpeg, zlib: public upstream releases
-- Wwise (AK::): closed source, cannot be matched
+## Bundled libraries (audited from the binary)
+
+| Library | Version | Evidence | Source | Match with Apple clang 10.0.0 |
+|---|---|---|---|---|
+| Dear ImGui | 1.48, Turbulenz fork | symbols, source build | turbulenz/imgui `boundless_imgui` | 475 / 498 identical |
+| OpenSSL | 1.1.1b | `OpenSSL 1.1.1b  26 Feb 2019`, build path `openssl-1.1.1b-macosx-x86_64` | turbulenz/openssl `OpenSSL_1_1_1b-tblz` | not compiled (needs Configure) |
+| libcurl | 7.62.0 | `libcurl/7.62.0` | curl tag `curl-7_62_0` | not compiled (needs curl_config.h) |
+| libpng | 1.6.18 | `libpng version 1.6.18 - July 23, 2015` | glennrp/libpng `v1.6.18` | 116 / 427 at -O2 |
+| zlib | 1.2.7 | `deflate 1.2.7 Copyright 1995-2012` | madler/zlib `v1.2.7` | 17 / 64 at -O2 |
+| LZ4 | 1.7.5 | `LZ4_versionNumber` = 0x29d1, `LZ4_versionString` = "1.7.5" | lz4/lz4 `v1.7.5` | 118 / 153 at **-O0** (built unoptimised) |
+| LMDB | 0.9.70, 19 Dec 2015 | `LMDB 0.9.70: (December 19, 2015)`; not a release tag | LMDB/lmdb commit `860527f6` | 12 / 13 at -O3 |
+| IJG libjpeg | 8 | `jpeg_CreateCompress` checks version 0x50 (80), struct size 0x248, arithmetic coder present | ijg.org `jpegsrc.v8*` | not compiled |
+| libwebsockets | 2.1.0 (Turbulenz) | `lws_get_library_version` = "2.1.0 turbulenz@imac-dev.local-" | turbulenz/libwebsockets `v2.1-tblz-2` (`-3` differs only in the Windows file) | not compiled |
+| jsoncpp | 1.8.4-tz1 | of the three Turbulenz candidates only 1.8.4 defines no function missing from the binary (394/394; 1.6.0: 369/382, 1.9.3: 370/404) | turbulenz/jsoncpp `1.8.4-tz1` | 18 / 459 identical, build options differ |
+| MPack | v0.8–v1.0 (unconfirmed), compiled as C++ | `mpack_*` symbols | ludocode/mpack | 12 / 95 (v1.0) |
+| rg_etc1 | unconfirmed | `rg_etc1::` symbols | richgel999/rg-etc1 (not public in the form used) | — |
+| PCRE / pcrecpp | unconfirmed | `pcrecpp.cc` static initialiser, `_pcre_*` | pcre.org | — |
+| Audiokinetic Wwise | bank version 128 (2017.x) | `ProcessBankHeader` accepts bank version 0x80 | **closed source** | cannot be matched |
+| libc++ | Apple Xcode 10 (LLVM 6) | `NSt3__1` mangling | llvmorg-6.0.1 headers | follows from game code |
+
+Findings about build settings:
+
+* Third-party C libraries were built **outside** the game build (`external_turbulenz/build/...`), without a stack protector, with frame pointers kept, and with differing optimisation levels (LZ4 at -O0, LMDB at -O3, libpng/zlib closest at -O2). At -O0 the Apple driver passes `-mrelax-all` (long jumps); the engine does the same.
+* The game's own code and ImGui, jsoncpp and MPack use the game flags (`tools/compile-flags.txt`).
+* `__GLOBAL__sub_I_<file>.cpp` symbols give the exact source file name of ~820 translation units of the game, which is the best map of the original source tree.
 
 ## WebAssembly build (verified)
 `.github/workflows/wasm-clang.yml` builds Apple clang 10.0.0 for wasm32-wasi (50 MB `clang.wasm`).

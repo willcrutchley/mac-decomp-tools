@@ -111,3 +111,45 @@ export async function loadEngineAssets(progress = () => {}) {
   progress('ready', 1);
   return { iced, cxxfilt, clang, sysFiles };
 }
+
+// ---------- library sources ----------
+
+const SRC_FILE = /\.(c|h|cc|cpp|cxx|hpp|inc|inl|def|in|prebuilt)$/i;
+const SKIP_DIR = /(^|\/)(test|tests|docs?|examples?|contrib|fuzz|apps|demos?|msvc|projects|win32|android|build|autotools|cmake|scripts\/(?!pnglibconf))(\/|$)/i;
+const MAX_FILE = 1.5 * 1048576;
+
+/** Keep only the text source files of a downloaded tarball, with the top directory stripped. */
+export function pickSources(files) {
+  const out = {};
+  const dec = new TextDecoder();
+  for (const [path, bytes] of Object.entries(files)) {
+    const rel = path.replace(/^\/+/, '').split('/').slice(1).join('/');
+    if (!rel || !SRC_FILE.test(rel) || bytes.length > MAX_FILE) continue;
+    if (SKIP_DIR.test(rel) && !/^(lib|src|include|crypto|ssl)\//.test(rel)) continue;
+    out[rel] = dec.decode(bytes);
+  }
+  return out;
+}
+
+export async function fetchLibSource(lib, progress = () => {}) {
+  if (!lib.archive) throw new Error(`${lib.name}: no public source archive is listed (see \`lib ${lib.id}\`).`);
+  progress('downloading ' + lib.id, 0.05);
+  const gz = await download(lib.archive, (f) => progress('downloading ' + lib.id, 0.05 + f * 0.6));
+  progress('unpacking ' + lib.id, 0.7);
+  const src = pickSources(untar(await gunzip(gz)));
+  const n = Object.keys(src).length;
+  if (!n) throw new Error('The archive had no source files.');
+  await kvSet('libsrc:' + lib.id, src);
+  progress('', 1);
+  return n;
+}
+
+/** Files picked from the Files app (a zip is not supported on iOS here; pick .c/.h files). */
+export async function installLibFiles(id, fileList) {
+  const src = (await kvGet('libsrc:' + id)) || {};
+  for (const f of fileList) src[f.webkitRelativePath || f.name] = await f.text();
+  await kvSet('libsrc:' + id, src);
+  return Object.keys(src).length;
+}
+
+export const libSourceGet = (id) => kvGet('libsrc:' + id);

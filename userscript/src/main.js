@@ -6,6 +6,8 @@ import { makeTools } from './tools.js';
 import { loadProject, saveProject, loadSettings, saveSettings, blobGet, blobSet, kvGet, kvSet, Project } from './store.js';
 import { installEngine, installEngineFromFiles, engineInstalled, loadEngineAssets } from './assets.js';
 import { Engine } from '../../engine/src/engine.js';
+import { LIBS, libById, classifyAll } from './libs.js';
+import { fetchLibSource, libSourceGet } from './assets.js';
 import { toU8 } from '../../engine/src/tar.js';
 
 const VERSION = '__VERSION__';
@@ -290,7 +292,7 @@ function setupTab() {
   const engineLine = st === 'ready' ? h('span.tag.ok', 'ready') : st === 'loading' ? h('span.tag.run', 'loading') : st === 'installing' ? h('span.tag.run', 'installing') : st === 'error' ? h('span.tag.bad', 'error') : h('span.tag.warn', 'not installed');
   const t = S.engine?.target;
   const prog = S.progress ? h('div', { style: { margin: '8px 0' } }, h('div.small.muted', S.progress.label || S.engineMsg), h('div.bar', h('i', { style: { width: Math.round((S.progress.f || 0) * 100) + '%' } }))) : null;
-  const p = t ? S.project.progress(t.functions.length) : null;
+  const p = t ? S.project.progress(gameTotal(t)) : null;
   const focus = h('input', { type: 'text', placeholder: 'Optional first target, e.g. turbulenz::boundless::GetBackerTierRank' });
   return [
     h('div.section', h('h3', 'Engine'),
@@ -312,13 +314,14 @@ function setupTab() {
       t ? h('div.small', `${S.project.binary?.name || 'binary'} · ${t.functions.length.toLocaleString()} functions · SDK ${t.m.sdk}`) : h('div.small.muted', S.project.binary ? `${S.project.binary.name} saved; loads with the engine.` : 'Not loaded. Pick the game’s dylib (x86-64).'),
       p ? h('div', { style: { margin: '8px 0' } }, h('div.small', `${p.matched} matched · ${p.attempted} attempted`), h('div.bar', h('i', { style: { width: Math.max(0.5, (100 * p.matched) / p.total) + '%' } }))) : null,
       h('div.row', { style: { marginTop: '6px' } }, h('button', { onclick: () => filePick('', false, (f) => f[0] && loadBinaryFile(f[0]).catch((e) => toast('Couldn’t read that binary: ' + e.message))) }, t ? 'Replace binary' : 'Load binary'))),
+    libsSection(t),
     h('div.section', h('h3', 'Session'),
       h('div.small.muted', 'Sends the brief (role, compiler, tools) to the model in this Arena chat. Use a model that writes code well; agent mode works best.'),
       h('div', { style: { margin: '8px 0' } }, focus),
       h('button.primary', { onclick: async () => {
         if (!t) return toast('Load the engine and binary first.');
         S.project.autoSteps = 0; S.paused = false;
-        const r = await send(brief({ projectId: S.project.id, info: t.info(), progress: S.project.progress(t.functions.length), headers: Object.keys(S.project.headers), focus: focus.value.trim() }));
+        const r = await send(brief({ projectId: S.project.id, info: t.info(), progress: S.project.progress(gameTotal(t)), headers: Object.keys(S.project.headers), focus: focus.value.trim() }));
         if (r.ok) closeSheet();
       } }, 'Start in this chat')),
     h('div.section', h('h3', 'Settings'),
@@ -354,6 +357,33 @@ function exportProject() {
   document.body.append(a); a.click(); a.remove();
 }
 
+const libTagsOf = (t) => (t.libTags ||= classifyAll(t.functions));
+const gameTotal = (t) => t.functions.length - [...libTagsOf(t).values()].length;
+const libHave = {}; // libId -> true once its source is on the device (filled lazily)
+let hideLibs = true;
+
+async function fetchLib(id) {
+  const lib = libById(id);
+  try {
+    S.progress = { label: 'Downloading ' + lib.name + '…', f: 0.05 }; drawSheet();
+    const n = await fetchLibSource(lib, (label, f) => { S.progress = f >= 1 ? null : { label: label || lib.name, f }; drawSheet(); });
+    libHave[id] = true; S.progress = null; toast(`${lib.name}: ${n} source files stored on this device.`, null, 7000);
+  } catch (e) { S.progress = null; toast(`${lib.name}: ${e.message}`, null, 12000); }
+  drawSheet();
+}
+
+function libsSection(t) {
+  if (!t) return null;
+  const tags = libTagsOf(t), cnt = {};
+  for (const id of tags.values()) cnt[id] = (cnt[id] || 0) + 1;
+  for (const l of LIBS) if (l.archive && libHave[l.id] === undefined) { libHave[l.id] = false; libSourceGet(l.id).then((v) => { if (v) { libHave[l.id] = true; drawSheet(); } }); }
+  return h('div.section', h('h3', 'Libraries (not worth decompiling)'),
+    h('div.small.muted', { style: { marginBottom: '6px' } }, `${gameTotal(t).toLocaleString('en')} game functions; the other ${tags.size.toLocaleString('en')} are third-party code. The AI is told to use the upstream source for these.`),
+    LIBS.map((l) => h('div.row', { style: { margin: '4px 0' } },
+      h('div.grow', h('div', `${l.name} · ${l.version}`), h('div.small.muted', `${(cnt[l.id] || 0).toLocaleString('en')} functions · ${l.kind === 'closed' ? 'closed source' : l.kind === 'runtime' ? 'compiler runtime' : l.match}`)),
+      l.archive ? (libHave[l.id] ? h('span.tag.ok', 'source saved') : h('button.small', { onclick: () => fetchLib(l.id) }, 'Get source')) : null)));
+}
+
 let fnQuery = '', fnSel = null;
 function fnsTab() {
   const t = S.engine?.target;
@@ -361,19 +391,21 @@ function fnsTab() {
   if (fnSel) return fnDetail(t, fnSel);
   const input = h('input', { type: 'search', value: fnQuery, placeholder: 'Search names (regex) or 0xaddress', oninput: (e) => { fnQuery = e.target.value; clearTimeout(input.t); input.t = setTimeout(() => { drawSheet(); setTimeout(() => { const i = S.sheet?.root.querySelector('input[type=search]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 0); }, 250); } });
   let list;
-  if (fnQuery.trim()) list = t.find(fnQuery.trim(), 150);
+  const tags = libTagsOf(t);
+  if (fnQuery.trim()) { list = t.find(fnQuery.trim(), 600); if (hideLibs) list = list.filter((f) => !tags.has(f.name)); list = list.slice(0, 150); }
   else {
     const touched = Object.entries(S.project.fns).filter(([, v]) => v.status).sort((a, b) => (b[1].updated || 0) - (a[1].updated || 0)).map(([n]) => t.fnByName.get(n)).filter(Boolean);
     list = touched.length ? touched.slice(0, 150) : t.functions.filter((f) => /turbulenz::boundless/.test(f.pretty || '') && f.size < 120).slice(0, 60);
   }
   return [
     input,
+    h('div.row', { style: { margin: '6px 0' } }, h('label.small', h('input', { type: 'checkbox', checked: hideLibs, onchange: (e) => { hideLibs = e.target.checked; drawSheet(); } }), ' Hide library code')),
     h('div.small.muted', { style: { margin: '8px 0' } }, fnQuery.trim() ? `${list.length} shown` : Object.keys(S.project.fns).length ? 'Recently worked on' : 'Some small game functions to start with'),
     h('div.list', list.map((f) => {
       const s = S.project.fns[f.name];
       return h('button.item', { onclick: () => { fnSel = f.name; drawSheet(); } },
         h('div.row', h('div.n.grow', f.pretty || f.name), s?.status === 'matched' ? h('span.tag.ok', '✓') : s?.status ? h('span.tag.run', ((s.best || 0) * 100).toFixed(0) + '%') : null),
-        h('div.small.muted', `0x${f.addr.toString(16)} · ${f.size} bytes`));
+        h('div.small.muted', `0x${f.addr.toString(16)} · ${f.size} bytes${tags.has(f.name) ? ' · ' + libById(tags.get(f.name))?.name : ''}`));
     })),
   ];
 }

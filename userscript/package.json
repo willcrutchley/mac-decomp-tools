@@ -3,6 +3,11 @@
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-or-later",
-  "scripts": { "build": "node build.mjs" },
-  "devDependencies": { "esbuild": "^0.25.0" }
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "fake-indexeddb": "^6.2.9"
+  }
 }

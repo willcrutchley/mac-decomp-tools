@@ -16,6 +16,8 @@ cp -r "$WORK/llvm6/libcxx/include" "$SYS/libcxx/include/c++/v1"
 rm -f "$SYS/libcxx/include/c++/v1/CMakeLists.txt"
 cp -r "$WORK/msdk/src/." "$SYS/sdk/"
 cp "$WORK/msdk/README.markdown" "$SYS/sdk/README-macos-minimal-sdk.md"
+# headers the minimal SDK lacks but libc++ (<istream>, <thread>, <locale>) includes
+cp "$(dirname "$0")"/../sdk-compat/*.h "$SYS/sdk/usr/include/"
 mkdir -p "$OUT"
 gzip -9 -c "$PKG/bin/clang.wasm" > "$OUT/clang.wasm.gz"
 gzip -9 -c "$PKG/bin/cxxfilt.wasm" > "$OUT/cxxfilt.wasm.gz"

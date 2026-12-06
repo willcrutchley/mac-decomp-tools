@@ -1,0 +1,93 @@
+// Library knowledge for boundless.dylib: what is vendored, which version, where the source is, and
+// which functions in the binary belong to it. Pure data + one classifier (no DOM, runs in Node too).
+
+// kind: 'source' = upstream source is public (compile it); 'closed' = no public source; 'runtime' = compiler/STL template code.
+// match: what we measured compiling the pinned source with Apple clang 10.0.0 against this binary.
+export const LIBS = [
+  { id: 'imgui', name: 'Dear ImGui (Turbulenz fork)', version: '1.48-tz', kind: 'source',
+    source: 'https://github.com/turbulenz/imgui  (branch boundless_imgui)', archive: 'https://codeload.github.com/turbulenz/imgui/tar.gz/refs/heads/boundless_imgui', lang: 'objective-c++', opt: '-O3', flags: '-O3 (game flags)',
+    match: '475 of 498 functions byte-identical (95%)', notes: 'Built with the game flags. Public debug UI (DUI) code in the game calls it.' },
+  { id: 'openssl', name: 'OpenSSL', version: '1.1.1b (26 Feb 2019)', kind: 'source',
+    source: 'https://github.com/turbulenz/openssl  (branch OpenSSL_1_1_1b-tblz); upstream https://github.com/openssl/openssl tag OpenSSL_1_1_1b', archive: 'https://codeload.github.com/turbulenz/openssl/tar.gz/refs/heads/OpenSSL_1_1_1b-tblz', lang: 'c', opt: '-O2',
+    flags: 'unknown (built outside the game, separate build dir external_turbulenz/build/openssl/openssl-1.1.1b-macosx-x86_64)', match: 'not compiled (needs its own Configure step)',
+    notes: 'Includes hand-written asm (aesni, sha*, ecp_nistz256, bn) which cannot be matched from C.' },
+  { id: 'curl', name: 'libcurl', version: '7.62.0', kind: 'source',
+    source: 'https://github.com/curl/curl tag curl-7_62_0', archive: 'https://codeload.github.com/curl/curl/tar.gz/refs/tags/curl-7_62_0', lang: 'c', opt: '-O2', flags: 'unknown; uses OpenSSL backend (vtls/openssl.c)', match: 'not compiled (needs curl_config.h for the original build)', notes: '' },
+  { id: 'libpng', name: 'libpng', version: '1.6.18 (23 Jul 2015)', kind: 'source',
+    source: 'https://github.com/glennrp/libpng tag v1.6.18', archive: 'https://codeload.github.com/glennrp/libpng/tar.gz/refs/tags/v1.6.18', lang: 'c', opt: '-O2', deps: ['zlib'], aliases: { 'pnglibconf.h': 'scripts/pnglibconf.h.prebuilt' }, flags: '-O2 (closest; plain C, frame pointers kept)', match: '116 of 427 functions byte-identical at -O2; rest differ in build options', notes: '' },
+  { id: 'zlib', name: 'zlib', version: '1.2.7 (2012)', kind: 'source',
+    source: 'https://github.com/madler/zlib tag v1.2.7', archive: 'https://codeload.github.com/madler/zlib/tar.gz/refs/tags/v1.2.7', lang: 'c', opt: '-O2', flags: '-O2 (closest)', match: '17 of 64 functions byte-identical at -O2; adler32/crc32 differ', notes: 'The strings "1.2.8" and "1.2.11" in the binary belong to other libraries.' },
+  { id: 'lz4', name: 'LZ4', version: '1.7.5', kind: 'source',
+    source: 'https://github.com/lz4/lz4 tag v1.7.5', archive: 'https://codeload.github.com/lz4/lz4/tar.gz/refs/tags/v1.7.5', lang: 'c', opt: '-O0', flags: '-O0 (built without optimisation: every function spills to the stack)', match: '118 of 153 functions byte-identical at -O0', notes: 'xxhash is embedded as LZ4_XXH_*.' },
+  { id: 'lmdb', name: 'LMDB', version: '0.9.70 (19 Dec 2015, pre-1.0 master)', kind: 'source',
+    source: 'https://github.com/LMDB/lmdb commit 860527f6 (libraries/liblmdb)', archive: 'https://codeload.github.com/LMDB/lmdb/tar.gz/860527f66e461bd34c53e48e8525e11f6652a8b7', lang: 'c', opt: '-O3', flags: '-O3', match: '12 of 13 comparable functions byte-identical at -O3', notes: 'Not a release tag: it is the OpenLDAP master that was labelled 0.9.70 while preparing 1.0.' },
+  { id: 'libjpeg', name: 'IJG libjpeg', version: '8 (JPEG_LIB_VERSION 80)', kind: 'source',
+    source: 'https://www.ijg.org/files/ (jpegsrc.v8*.tar.gz; exact letter 8a–8d unconfirmed)', flags: 'unknown', match: 'not compiled', notes: 'Has the arithmetic coder, so it is IJG 8, not libjpeg-turbo. jpeg_compress_struct is 0x248 bytes.' },
+  { id: 'lws', name: 'libwebsockets', version: '2.1.0 (Turbulenz build)', kind: 'source',
+    source: 'https://github.com/turbulenz/libwebsockets tag v2.1-tblz-2 (v2.1-tblz-3 is identical on macOS: it only changes the Windows file)', archive: 'https://codeload.github.com/turbulenz/libwebsockets/tar.gz/refs/tags/v2.1-tblz-2', lang: 'c', opt: '-O2', flags: 'unknown', match: 'not compiled', notes: 'lws_get_library_version returns "2.1.0 turbulenz@imac-dev.local-".' },
+  { id: 'jsoncpp', name: 'jsoncpp (amalgamated)', version: '1.8.4-tz1 (Turbulenz fork)', kind: 'source',
+    source: 'https://github.com/turbulenz/jsoncpp branch/tag 1.8.4-tz1 (run amalgamate.py for dist/jsoncpp.cpp)', archive: 'https://codeload.github.com/turbulenz/jsoncpp/tar.gz/refs/tags/1.8.4-tz1', lang: 'objective-c++', opt: '-O3', flags: 'game flags (compiled as dist/jsoncpp.cpp)', match: 'every function 1.8.4 defines exists in the binary (394 of 394; 1.6.0 and 1.9.3 do not); 18 of 459 byte-identical, so build options differ', notes: 'Built into the game as jsoncpp.cpp.' },
+  { id: 'mpack', name: 'MPack (MessagePack)', version: 'v0.8 – v1.0 (unconfirmed)', kind: 'source',
+    source: 'https://github.com/ludocode/mpack', archive: 'https://codeload.github.com/ludocode/mpack/tar.gz/refs/tags/v0.8.2', lang: 'objective-c++', opt: '-O3', flags: 'game flags, compiled as C++', match: 'v1.0 at -O3 matches 12 of 95; tag unconfirmed', notes: 'Used for archetype data ("Boundless-mpack").' },
+  { id: 'etc1', name: 'rg_etc1 (ETC1 encoder)', version: 'unconfirmed', kind: 'source',
+    source: 'https://github.com/richgel999/rg-etc1', flags: 'game flags', match: 'not compiled', notes: 'Used by ConvertToETC1.' },
+  { id: 'pcre', name: 'PCRE / pcrecpp', version: 'unconfirmed', kind: 'source',
+    source: 'https://www.pcre.org/', flags: 'unknown', match: 'not compiled', notes: 'pcrecpp.cc static initialiser is present.' },
+  { id: 'hsluv', name: 'HSLuv colour conversion', version: 'unconfirmed', kind: 'source',
+    source: 'https://github.com/hsluv/hsluv-c', flags: 'game flags', match: 'not compiled', notes: 'hsluv2rgb, rgb2hsluv and the hpluv variants.' },
+  { id: 'wwise', name: 'Audiokinetic Wwise (AK::)', version: 'bank version 128 (Wwise 2017.x; point release unconfirmed)', kind: 'closed',
+    source: 'Closed source (Audiokinetic SDK licence). Headers come with the free Wwise Launcher SDK download; no .cpp source is public.', flags: '—',
+    match: 'cannot be matched', notes: 'Includes the Vorbis decoder plug-in and effect plug-ins (Delay, RoomVerb, PeakLimiter, PitchShifter, ParametricEQ, Meter, StereoDelay).' },
+  { id: 'libcxx', name: 'libc++ (std::)', version: 'Apple libc++ from Xcode 10 (LLVM 6)', kind: 'runtime',
+    source: 'Headers: https://github.com/llvm/llvm-project tag llvmorg-6.0.1 (libcxx/include)', flags: 'follows the code that instantiates it', match: 'follows from correct game source', notes: 'Template instantiations (std::vector<...> etc). Not decompiled separately: they appear once the game code is right.' },
+];
+
+const RULES = [
+  ['imgui', (n, p) => /^__ZN?[KV]*\d*(5ImGui|\d*Im(Draw|Font|Gui|Color|Vec|Bit|Storage)\w*)/.test(n) || /^(ImGui::|Im(Draw|Font|Gui|Color|Vec)[A-Za-z]*::)/.test(p || '') ],
+  ['libcxx', (n, p) => /^__ZN?[KV]*(St3__1|NSt3__1|St3__1)/.test(n) || /^__ZNKSt3__1/.test(n) || /^__ZNSt3__1/.test(n) || /^(void |bool |unsigned |char const\* |int |long |size_t )?std::/.test(p || '')],
+  ['jsoncpp', (n, p) => /^__ZN?K?4Json/.test(n) || /^(\w[\w ]* )?Json::/.test(p || '') || n === '__GLOBAL__sub_I_jsoncpp.cpp'],
+  ['hsluv', (n) => /^_(hsluv2rgb|hpluv2rgb|rgb2hsluv|rgb2hpluv|hsluv_|hpluv_)/.test(n)],
+  ['etc1', (n) => /^__ZN7rg_etc1/.test(n) || /rg_etc1/.test(n)],
+  ['pcre', (n, p) => /^_pcre/.test(n) || /^__ZN?K?\d*(pcrecpp|pcre)/i.test(n) || /pcrecpp/.test(n) || /^_(php_)?pcre_/.test(n)],
+  ['wwise', (n, p) => /^__ZN?K?[VK]*(2AK|\d+CAk|\d+Ak|\d+CAk)/.test(n) || /^__ZN?K?\d+(CAk|Ak)[A-Z]/.test(n) || /^__GLOBAL__sub_I_(Ak|InitAk)/.test(n) || /(^|::)(CAk|Ak)[A-Z]/.test(p || '') || /^_?Ak/.test(n) || /^__ZN\d*WwiseObject/.test(n) || /AK::/.test(p || '') || /(?:CAk|AkBank)/.test(n)],
+  ['mpack', (n) => /^_mpack_/.test(n) || /^__ZL\d+mpack_/.test(n)],
+  ['lz4', (n) => /^_(LZ4|XXH|LZ4_XXH)/.test(n)],
+  ['lmdb', (n, p) => /^_mdb_?/.test(n) || /^_(mdb|mdb_)/.test(n)],
+  ['libpng', (n) => /^_png_/.test(n)],
+  ['libjpeg', (n) => /^_(jpeg_|jinit_|jcopy_|jdiv_round|jround_up|jzero_far|jdct|jsimd|jset_|jcopy|jtransform|jpeg|jmemmgr|jpool|jvirt|jfree|jmem|jcm|jdm|jc[a-z_]*|jd[a-z_]*)/.test(n) && !/^_jd_|^_jc_/.test(n) && /^_(j(peg|init|copy|div|round|zero|set|cosx|pool|mem|free)|jinit|jpeg)/.test(n)],
+  ['lws', (n) => /^_(_)?(lws|libwebsocket)/.test(n) || /^_(lws_|libwebsockets|_libwebsocket|lextable|lws)/.test(n) || /^_lws/.test(n)],
+  ['curl', (n) => /^_(Curl_|curl_|_curl|curlx_|Curl)/i.test(n) && !/^_curlx?_(?!x)/.test('') ],
+  ['zlib', (n) => /^_(deflate|inflate|adler32|crc32|compress|uncompress|zlib|zError|zcalloc|zcfree|gz(open|read|write|close|seek|tell|eof|error|clearerr|printf|puts|putc|getc|gets|flush|rewind|setparams|offset|dopen|buffer|direct|ungetc)|get_crc_table|_tr_|_length_code|_dist_code|z_)/.test(n) || /^__(tr_|length_code|dist_code|z_)/.test(n) || /^_?_tr_/.test(n)],
+  ['openssl', (n) => /^_(SSL|TLS|DTLS|X509|X509V3|EVP|BN|BIO|ASN1|CRYPTO|ERR|RSA|DSA|DH|EC|ECDSA|ECDH|ECPARAMETERS|ECPKPARAMETERS|ECDSA_SIG|OPENSSL|OBJ|PEM|PKCS\d+|PKCS7|PKCS12|CMS|CT|SCT|OCSP|SHA\d*|MD\d|AES|DES|RAND|RC\d|HMAC|CONF|NCONF|ENGINE|UI|DSO|OSSL|ossl|tls1|tls13|tls_|ssl3|ssl|dtls1|bn|ec|ecp|ed25519|ED25519|X25519|X448|aesni|gcm|poly1305|chacha|CHACHA|siphash|SIPHASH|rsa|dh|dsa|asn1|cmac|CMAC|bio|i2d|d2i|i2a|a2i|i2o|o2i|v2i|i2v|v3|X509|x509|pkcs\d+|pkey|PKEY|ec_|EC_|lh_|OPENSSL_LH|BUF|COMP|CRYPTO|DIST|GENERAL|AUTHORITY|BASIC|NETSCAPE|ISSUING|NAME_CONSTRAINTS|POLICY|PROXY|TLS_FEATURE|USERNOTICE|EXTENDED_KEY_USAGE|SXNET|NOTICEREF|OTHERNAME|EDIPARTYNAME|ACCESS_DESCRIPTION|CERTIFICATEPOLICIES|PBE|PBEPARAM|PBKDF2PARAM|PBE2PARAM|SCRYPT|SCRYPT_PARAMS|ADMISSIONS|CRL|NAMING|DIRECTORYSTRING|DISPLAYTEXT|ASIdOrRange|ASIdentifiers|IPAddress|sha\d+|SHA\d+|md\d+|MD\d+|poly|chacha20|x25519|ed448|ossl|cmac|private_|public_|aria|ARIA|camellia|Camellia|CAMELLIA|seed|SEED|bf|BF|cast|CAST|idea|IDEA|rc2|rc4|rc5|whirlpool|WHIRLPOOL|ripemd|RIPEMD|blake|mdc2|MDC2|des|des_|DES|ecdh|ecdsa|dso|DSO|ocsp|rand|RAND|rsa_|RSA|dsa_|dh_|sm|SM\d|xor|tls|TLS|SRP|srp|PKCS|X942|PROFESSION|NAMING|ISSUER|ESS|TS_|CMS_|BN_|OBJ_|i2t|MD|UI_|OPENSSL_|DEFINE|ACCESS|d2i|ENGINE_|ERR_|EVP_|FIPS)[A-Za-z0-9_]*/.test(n) && !/^_(Curl|curl|png|LZ4|mdb|lws|jpeg|mpack|inflate|deflate)/.test(n)],
+];
+
+/** Return a library id for a function, or null for game code. */
+export function classify(name, pretty) {
+  for (const [id, test] of RULES) { try { if (test(name, pretty)) return id; } catch {} }
+  return null;
+}
+
+/**
+ * Tag every function. Plain-C functions with no recognisable prefix (static helpers such as `_match`,
+ * `_compile_branch`) take the library of their neighbours in the binary, because each library is linked
+ * as one contiguous block.
+ * functions: [{name, pretty, addr}] -> Map(name -> libId)
+ */
+export function classifyAll(functions) {
+  const order = [...functions].sort((a, b) => a.addr - b.addr);
+  const tag = new Array(order.length).fill(null);
+  const isPlainC = (f) => !f.name.startsWith('__Z') && !f.name.startsWith('-[') && !f.name.startsWith('+[') && !f.name.startsWith('__GLOBAL__') && !f.name.startsWith('___cxx') && /^_[A-Za-z0-9_$.]+$/.test(f.name);
+  order.forEach((f, i) => { tag[i] = classify(f.name, f.pretty); });
+  // fill gaps of plain-C functions bracketed by the same library on both sides
+  for (let i = 0; i < order.length; i++) {
+    if (tag[i] || !isPlainC(order[i])) continue;
+    let a = i - 1; while (a >= 0 && !tag[a] && isPlainC(order[a])) a--;
+    let b = i + 1; while (b < order.length && !tag[b] && isPlainC(order[b])) b++;
+    if (a >= 0 && b < order.length && tag[a] && tag[a] === tag[b] && isPlainC(order[a]) && isPlainC(order[b])) tag[i] = tag[a];
+  }
+  const m = new Map();
+  order.forEach((f, i) => { if (tag[i]) m.set(f.name, tag[i]); });
+  return m;
+}
+
+export const libById = (id) => LIBS.find((l) => l.id === id);
