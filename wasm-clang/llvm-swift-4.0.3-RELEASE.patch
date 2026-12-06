@@ -11,6 +11,27 @@ index 911505e4..f2074de3 100644
    set(CMAKE_EXE_LINKER_FLAGS
        "${CMAKE_EXE_LINKER_FLAGS} -Wl,-allow-shlib-undefined")
  endif()
+diff --git a/include/llvm/Analysis/TargetLibraryInfo.def b/include/llvm/Analysis/TargetLibraryInfo.def
+index 5d5e5b12..8f305508 100644
+--- a/include/llvm/Analysis/TargetLibraryInfo.def
++++ b/include/llvm/Analysis/TargetLibraryInfo.def
+@@ -1,3 +1,16 @@
++// wasi-libc maps the LFS64 names to the plain ones with macros; here they are names in their own right.
++#ifdef __wasi__
++#undef fopen64
++#undef fseeko64
++#undef fstat64
++#undef fstatvfs64
++#undef ftello64
++#undef lstat64
++#undef open64
++#undef stat64
++#undef statvfs64
++#undef tmpfile64
++#endif
+ //===-- TargetLibraryInfo.def - Library information -------------*- C++ -*-===//
+ //
+ //                     The LLVM Compiler Infrastructure
 diff --git a/include/llvm/Analysis/TargetLibraryInfo.h b/include/llvm/Analysis/TargetLibraryInfo.h
 index 86758824..ceddac1d 100644
 --- a/include/llvm/Analysis/TargetLibraryInfo.h

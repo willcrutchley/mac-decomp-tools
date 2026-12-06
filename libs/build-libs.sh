@@ -47,4 +47,4 @@ for v in 4.0.1 5.0.2 6.0.1 own apple-400.9 apple-400.9.4; do
   lib "jsoncpp-game-libcxx$v" jsoncpp "-x objective-c++ -std=c++14 -stdlib=libc++ -nostdinc++ -isystem $S/libcxx-$v/include -I$S/jsoncpp/dist -DMACOSX=1 -fpascal-strings -fasm-blocks -fstrict-aliasing -fno-threadsafe-statics -msse3 -mssse3 -fvisibility-inlines-hidden -fvisibility=hidden" dist/jsoncpp.cpp
   OPTS=$OPTS_SAVE
 done
-ls "$O"/*/*/*.o | wc -l
+ls "$O"/*/*/*.o 2>/dev/null | wc -l

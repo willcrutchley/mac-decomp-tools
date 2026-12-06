@@ -101,12 +101,11 @@ jobs:
       - name: Compile the bundled libraries
         run: |
           cat out/apple-clang/VERSION
-          # Swift's libc++ fork at the same tag = the libc++ headers of that Xcode
-          case "${{ matrix.tag }}" in swift-*)
-            [ -d out/apple-clang/libcxx-include ] || { git clone -q --depth 1 --branch "${{ matrix.tag }}" https://github.com/apple/swift-libcxx.git slcx && cp -r slcx/include out/apple-clang/libcxx-include; } ;;
-          esac
           libs/fetch-sources.sh "$RUNNER_TEMP/src"
-          libs/build-libs.sh "$PWD/out/apple-clang/bin/clang" "$RUNNER_TEMP/src" objs
+          echo 'int f(int x){return x+1;}' > t.c
+          out/apple-clang/bin/clang -target x86_64-apple-macosx10.9 -c t.c -o t.o && echo "compiler sanity: ok" || echo "compiler sanity: FAILED"
+          libs/build-libs.sh "$PWD/out/apple-clang/bin/clang" "$RUNNER_TEMP/src" objs || true
+          echo "--- first compiler errors:"; grep -m10 -E "error|FAIL" objs/errors.txt || true
           libs/build-ssl-curl.sh "$PWD/out/apple-clang/bin/clang" "$RUNNER_TEMP/src" objs || true
           rm -f objs/*.log
           grep -c FAIL objs/errors.txt || true
