@@ -380,18 +380,15 @@ export function findTaskPrompt() {
   }
   return null;
 }
-/** Undo any hiding that no longer fits: the prompt is gone, or the element now holds the message box. */
-function restoreHidden() {
-  for (const el of document.querySelectorAll('[data-dc-hidden]')) {
-    const stale = !/Was this task successful\?/.test(el.textContent || '') || el.querySelector('textarea, input, [contenteditable]:not([contenteditable="false"])');
-    if (stale) { el.removeAttribute('data-dc-hidden'); el.style.removeProperty('display'); }
-  }
-}
-/** Hide the prompt (it stays in the page, so Arena's own state is untouched). */
+/** Arena swaps its message box for this prompt, so hiding it hides the box. Answer "Keep working" instead (never Yes/No). */
+let lastKeep = 0;
 export function hideTaskPrompt() {
-  restoreHidden();
+  // undo hiding done by earlier builds: only elements that are (or hold) the prompt
+  for (const el of document.querySelectorAll('[data-dc-hidden]')) {
+    if (/Was this task successful\?/.test(el.textContent || '') && el.querySelectorAll('button').length <= 5) { el.removeAttribute('data-dc-hidden'); el.style.removeProperty('display'); }
+  }
   const p = findTaskPrompt();
-  if (p && !p.box.hasAttribute('data-dc-hidden')) { p.box.setAttribute('data-dc-hidden', ''); p.box.style.setProperty('display', 'none', 'important'); }
+  if (p?.keep && Date.now() - lastKeep > 1500) { lastKeep = Date.now(); p.keep.click(); }
   return p;
 }
 /** If the prompt is holding the conversation, answer "Keep working" (never Yes/No). */
