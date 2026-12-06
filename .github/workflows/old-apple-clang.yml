@@ -74,6 +74,8 @@ jobs:
             # keep the libc++ headers, then drop the runtime projects (the drop has no test dirs for CMake)
             mkdir -p /keep && [ -d /llvm/projects/libcxx/include ] && cp -r /llvm/projects/libcxx/include /keep/libcxx-include || true
             rm -rf /llvm/projects/libcxx /llvm/projects/libcxxabi /llvm/projects/compiler-rt /llvm/projects/lldb /llvm/projects/test-suite /llvm/projects/dragonegg
+            # Apple's drops carry Mac-only tools whose CMake lists are out of date; we only need clang
+            rm -rf /llvm/tools/dsymutil; sed -i '/dsymutil/d' /llvm/tools/CMakeLists.txt || true
             cd /
             mkdir build && cd build
             cmake -G Ninja ../llvm \
@@ -81,7 +83,7 @@ jobs:
               -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_DOCS=OFF \
               -DLLVM_ENABLE_TERMINFO=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_LIBXML2=OFF \
               -DCLANG_ENABLE_ARCMT=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
-              -DCMAKE_CXX_FLAGS="-std=gnu++11 -fpermissive -w" -DCMAKE_C_FLAGS="-w" \
+              -DCMAKE_CXX_FLAGS="-std=gnu++11 -include memory -fpermissive -w" -DCMAKE_C_FLAGS="-w" \
               -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
             ninja clang
             mkdir -p /out/apple-clang/bin /out/apple-clang/lib
