@@ -174,11 +174,11 @@ async function pumpOutbox() {
       sendLog(`try ${ob.tries}: ` + (r.ok ? (r.sent ? 'sent' : 'written, ' + r.reason) : r.reason) + (A.lastWriteMethod ? ' via ' + A.lastWriteMethod : ''));
       if (r.ok && !S.settings.autoSend) { S.project.outbox = null; save(); toast('Results are ready in Arena’s message box. Review and tap Send.'); return; }
       if (r.ok && r.sent) {
-        for (let i = 0; i < 120; i++) {
+        for (let i = 0; i < 40; i++) {
           await A.sleep(250);
           if (A.resultBubbleCount(S.project.id) > ob.baseline || A.isBusy()) { sendLog('confirmed'); S.project.outbox = null; save(); return; }
         }
-        sendLog('sent, but no new message appeared in 30 s');
+        sendLog('sent, but no new message appeared in 10 s; retrying');
       }
     }
     if (ob.tries >= 8) {
@@ -187,7 +187,7 @@ async function pumpOutbox() {
       toast('Couldn’t deliver the tool results to Arena. See DC → Setup → Status.', { label: 'Try again', fn: () => enqueue(ob.text) }, 0);
       return;
     }
-    ob.next = Date.now() + Math.min(20000, 1500 * ob.tries);
+    ob.next = Date.now() + Math.min(8000, 1000 * ob.tries);
     save();
   } catch (e) {
     sendLog('error: ' + (e && e.message || e));

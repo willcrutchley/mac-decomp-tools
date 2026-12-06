@@ -246,6 +246,8 @@ export async function sendToArena(text, { autoSend = true, method = 'auto' } = {
   }
   if (!(await writeEditor(ed, text, method, { markdown: markdownComposer() }))) return { ok: false, sent: false, reason: 'write-failed' };
   if (!autoSend) return { ok: true, sent: false, reason: 'manual' };
+  await sleep(600); // let Arena's own state catch up with the editor before Send reads it
+  if (!editorHas(ed, text, markdownComposer()) && !(markdownComposer() && codeOnlyMatch(ed, text))) return { ok: false, sent: false, reason: 'text vanished before send' };
   let btn = null;
   for (let i = 0; i < 25 && !((btn = findSendButton(ed)) && !disabled(btn)); i++) await sleep(80);
   if (btn && !disabled(btn)) btn.click();
