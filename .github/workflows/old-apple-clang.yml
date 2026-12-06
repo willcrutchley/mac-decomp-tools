@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tag: [llvmorg-3.6.2, llvmorg-3.7.1, swift-2.2-SNAPSHOT-2015-12-01-a, swift-2.2.1-RELEASE, swift-3.1.1-RELEASE, swift-4.0.3-RELEASE, swift-4.1.2-RELEASE, swift-4.2-RELEASE, swift-5.0-RELEASE]
+        tag: [llvmorg-3.4.2, llvmorg-3.5.2, llvmorg-3.6.2, llvmorg-3.7.1, swift-2.2-SNAPSHOT-2015-12-01-a, swift-2.2.1-RELEASE, swift-3.1.1-RELEASE, swift-4.0.3-RELEASE, swift-4.1.2-RELEASE, swift-4.2-RELEASE, swift-5.0-RELEASE]
     steps:
       - uses: actions/checkout@v4
 
@@ -62,7 +62,9 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p "$GITHUB_WORKSPACE/out"
-          docker run --rm -v "$GITHUB_WORKSPACE/out:/out" -v "$RUNNER_TEMP/csrc/llvm:/llvm" -e TAG=${{ matrix.tag }} ubuntu:16.04 bash -euxc '
+          # LLVM 3.4/3.5 predate GCC 5; build them with Ubuntu 14.04's GCC 4.8
+          case "${{ matrix.tag }}" in llvmorg-3.4*|llvmorg-3.5*) IMAGE=ubuntu:14.04 ;; *) IMAGE=ubuntu:16.04 ;; esac
+          docker run --rm -v "$GITHUB_WORKSPACE/out:/out" -v "$RUNNER_TEMP/csrc/llvm:/llvm" -e TAG=${{ matrix.tag }} "$IMAGE" bash -euxc '
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
             apt-get install -y -qq build-essential cmake ninja-build python git ca-certificates >/dev/null
