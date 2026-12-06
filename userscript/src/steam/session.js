@@ -89,9 +89,10 @@ export const signIn = (username, password, onGuard) => run('Signing in… (appro
   const c = client(); c.logout(); S.steam = null;
   const cc = client();
   note(`signing in as ${username} (password: ${[...password].length} characters)`);
-  const a = await cc.login(username, password, { onGuard });
-  S.remembered = { account: a.account, refreshToken: a.refreshToken };
-  await kvSet('steam:auth', S.remembered);
+  const a = await cc.authenticate(username, password, { onGuard });
+  S.remembered = { account: a.account, refreshToken: a.refreshToken, platform: cc.platform };
+  await kvSet('steam:auth', S.remembered); // kept even if the next step fails, so no second Guard code is needed
+  await cc.logonToken(a.account, a.refreshToken);
   set({ signedIn: true, account: a.account });
   note('signed in as ' + a.account);
 });

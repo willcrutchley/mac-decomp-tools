@@ -60,7 +60,7 @@ const webApi = (req, res, body) => {
   let input = url.searchParams.get('input_protobuf_encoded');
   if (!input && body) { const m = /name="input_protobuf_encoded"\r\n\r\n([^\r]*)/.exec(body); input = m && m[1]; }
   const bytes = input ? Buffer.from(input, 'base64') : Buffer.alloc(0);
-  webSeen.origin = req.headers.origin;
+  webSeen.origin = req.headers.origin; webSeen.ua = req.headers['user-agent'];
   const out = (type, obj) => { res.writeHead(200, { 'x-eresult': '1', 'content-type': 'application/octet-stream' }); res.end(Buffer.from(enc(type, obj))); };
   if (iface === 'IAuthenticationService') {
     if (method === 'GetPasswordRSAPublicKey') return out('CAuthentication_GetPasswordRSAPublicKey_Response', { publickey_mod: modHex, publickey_exp: expHex, timestamp: '12345' });
@@ -191,7 +191,7 @@ net.request = async (url, { method = 'GET', headers, body } = {}) => { const r =
 SS.hooks.make = () => new SteamWeb({ net, log: () => {} });
 await SS.signIn('tester', 'p@ss wörd', async ({ type }) => '54321');
 ok(webSeen.pw === 'p@ss wörd' && webSeen.code === '54321' && SS.S.signedIn, 'web route: password RSA-encrypted, guard code sent, signed in');
-ok(webSeen.origin === 'https://steamcommunity.com', 'web route: Origin header set like the Steam website');
+ok(/okhttp/.test(webSeen.ua), 'web route: signs in as the Steam mobile app (so access tokens can be generated)');
 SS.setTarget({ appId: 324510, depotId: 324512, manifestId: '7000000000000000001' });
 await SS.fetchManifest({ force: true });
 ok(SS.S.manifest.files.length === 3, 'web route: manifest via request code and CDN, names decrypted with the pasted key');

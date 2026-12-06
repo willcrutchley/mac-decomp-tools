@@ -8,7 +8,12 @@ import { rsaEncrypt, b64, unhex } from './crypto.js';
 const WEBAPI = 'https://api.steampowered.com';
 const GUARD = { EmailCode: 2, DeviceCode: 3, DeviceConfirmation: 4, EmailConfirmation: 5 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const WEB_HEADERS = { origin: 'https://steamcommunity.com', referer: 'https://steamcommunity.com', accept: 'application/json, text/plain, */*' };
+// Steam only hands out API access tokens (GenerateAccessTokenForApp) for client and mobile-app logins, not browser ones,
+// so sign in the way the Steam mobile app does.
+const PLATFORMS = {
+  mobile: { type: 3, website: 'Mobile', headers: { 'user-agent': 'okhttp/4.9.2', cookie: 'mobileClient=android; mobileClientVersion=777777 3.10.3', accept: 'application/json, text/plain, */*' }, device: { device_friendly_name: 'Galaxy S25', platform_type: 3, os_type: -500, gaming_device_type: 528 } },
+  web: { type: 2, website: 'Community', headers: { origin: 'https://steamcommunity.com', referer: 'https://steamcommunity.com', accept: 'application/json, text/plain, */*' }, device: { device_friendly_name: 'Safari', platform_type: 2 } },
+};
 
 export function jwt(t) {
   const p = String(t).split('.');
@@ -20,7 +25,7 @@ function parseHeaders(s) { const o = {}; for (const l of String(s || '').split(/
 const EResultNames = { 1: 'OK', 2: 'Fail', 5: 'InvalidPassword', 15: 'AccessDenied', 16: 'Timeout', 18: 'InvalidState', 20: 'ServiceUnavailable', 24: 'Expired', 29: 'DuplicateRequest', 65: 'InvalidLoginAuthCode', 84: 'RateLimitExceeded', 88: 'TwoFactorCodeMismatch', 107: 'AccountLoginDeniedNeedTwoFactor' };
 
 export class SteamWeb extends Steam {
-  constructor(o) { super(o); this.refreshToken = null; this.accessToken = null; this.accessExp = 0; this.steamId = null; this.loggedOn = false; }
+  constructor(o) { super(o); this.platform = (o && o.platform) || 'mobile'; this.refreshToken = null; this.accessToken = null; this.accessExp = 0; this.steamId = null; this.loggedOn = false; }
 
   // One unified-service call. GET for the RSA key, POST (multipart) for the rest, like steam-session's WebApiTransport.
   async api(iface, method, reqType, req, respType, { token = null, get = false, version = 1 } = {}) {
@@ -29,10 +34,10 @@ export class SteamWeb extends Steam {
     if (token) q.push('access_token=' + encodeURIComponent(token));
     const body = reqType ? b64(enc(reqType, req)) : '';
     let opts;
-    if (get) { if (body) q.push('input_protobuf_encoded=' + encodeURIComponent(body)); opts = { method: 'GET', headers: { ...WEB_HEADERS } }; }
+    if (get) { if (body) q.push('input_protobuf_encoded=' + encodeURIComponent(body)); opts = { method: 'GET', headers: { ...PLATFORMS[this.platform].headers } }; if (this.platform === 'mobile') q.push('origin=SteamMobile'); }
     else {
       const bnd = '----dc' + Math.random().toString(16).slice(2);
-      opts = { method: 'POST', headers: { ...WEB_HEADERS, 'content-type': 'multipart/form-data; boundary=' + bnd }, body: body ? `--${bnd}\r\nContent-Disposition: form-data; name="input_protobuf_encoded"\r\n\r\n${body}\r\n--${bnd}--\r\n` : '' };
+      opts = { method: 'POST', headers: { ...PLATFORMS[this.platform].headers, 'content-type': 'multipart/form-data; boundary=' + bnd }, body: body ? `--${bnd}\r\nContent-Disposition: form-data; name="input_protobuf_encoded"\r\n\r\n${body}\r\n--${bnd}--\r\n` : '' };
     }
     if (q.length) url += '?' + q.join('&');
     const r = await this.net.request(url, opts);
@@ -48,11 +53,11 @@ export class SteamWeb extends Steam {
   async authenticate(username, password, { onGuard, guardData = '' } = {}) {
     const key = await this.api('Authentication', 'GetPasswordRSAPublicKey', 'CAuthentication_GetPasswordRSAPublicKey_Request', { account_name: username }, 'CAuthentication_GetPasswordRSAPublicKey_Response', { get: true });
     const encrypted = b64(rsaEncrypt(key.publickey_mod, key.publickey_exp, new TextEncoder().encode(password)));
-    const ua = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
+    const P = PLATFORMS[this.platform];
     const begin = await this.api('Authentication', 'BeginAuthSessionViaCredentials', 'CAuthentication_BeginAuthSessionViaCredentials_Request', {
       account_name: username, encrypted_password: encrypted, encryption_timestamp: key.timestamp, remember_login: true,
-      persistence: 1, website_id: 'Community', guard_data: guardData, device_friendly_name: ua,
-      device_details: { device_friendly_name: ua, platform_type: 2 },
+      persistence: 1, website_id: P.website, guard_data: guardData, device_friendly_name: P.device.device_friendly_name,
+      device_details: P.device,
     }, 'CAuthentication_BeginAuthSessionViaCredentials_Response');
     let clientId = begin.client_id;
     const types = (begin.allowed_confirmations || []).map((c) => c.confirmation_type);
