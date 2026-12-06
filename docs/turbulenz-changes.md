@@ -18,7 +18,7 @@ Dear ImGui's 32-bit draw index.
 | jsoncpp | `turbulenz/jsoncpp` `1.8.4-tz1` (a branch) | tag `1.8.4` | deprecation attributes removed | No code change |
 | MPack | none public | tag `v0.8.2` | two extra struct fields (seen only in the binary) | Yes: struct layout |
 | LMDB | none (upstream `mdb.master` 7edf504) | — | compiled as C++ (needs 44 casts) | Yes: C++ name mangling |
-| HSLuv (hsluv-c) | none | commit e8757fa (2018-12-17) | probably a local edit to `rgb2hsluv`/`rgb2hpluv`'s linear-RGB step | Yes (2 functions) |
+| HSLuv (hsluv-c) | none | commit e8757fa (2018-12-17) | local edit: `xyz2luv` skips its divisions when X or Y is exactly 0 | Yes (2 functions) |
 | PCRE 8.36/8.37 + pcrecpp | none | release 8.36 or 8.37 | not pinned down (configuration or local change) | Unknown |
 | zlib 1.2.7, libpng 1.6.18, libjpeg 8d, LZ4 1.7.5, curl 7.62.0, rg_etc1 1.04 | none | stock | none found | — |
 
@@ -105,14 +105,17 @@ Objective-C++**, not as C: its functions have C++ mangled names in the binary. C
 casts that C does not, and libfetch adds them. *Why (inferred):* the file was simply added to the
 game's own Xcode target, which compiles everything as Objective-C++.
 
-## HSLuv (hsluv-c, no fork)
+## HSLuv (hsluv-c, one local edit)
 
 The binary's copy is hsluv-c at commit **e8757fa (17 December 2018)**: the next commit
 ("max_safe_chroma_for_l: Optimize") no longer matches. It was compiled as C++ inside the game target
-(its static helpers have C++ mangled names). `hsluv2rgb`, `hpluv2rgb` and both chroma helpers match
-byte-for-byte with the game's compiler at `-O3`. `rgb2hsluv` and `rgb2hpluv` do not: their
-linear-RGB conversion is shaped differently, so Turbulenz probably edited `rgb2xyz`/`to_linear`.
-*Why (inferred):* precision or a clamp of out-of-range input.
+(its static helpers have C++ mangled names), at `-O3` with the game compiler.
+
+**What changed:** `xyz2luv` computes `var_u` and `var_v` only when X (respectively Y) is non-zero;
+otherwise they are 0. Upstream divides unconditionally. With the guards, all six functions match
+byte-for-byte (`rgb2hsluv` and `rgb2hpluv` inline `xyz2luv`, which is why only they differed before).
+*Why (inferred):* pure black gives X = Y = Z = 0, so upstream computes 0/0 = NaN; the guard keeps
+colours finite. libfetch applies the edit automatically.
 
 ## PCRE (no fork)
 

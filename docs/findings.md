@@ -66,7 +66,7 @@ Notes: WASI has no processes, so run `-cc1` directly (the driver can't spawn it)
 | libjpeg | IJG 8d | Apple clang 6.1 (Xcode 6.3, clang-602.0.53), -O2 | 307 / 308 |
 | libwebsockets | 2.1 (Turbulenz) | Apple clang 8.0 (Xcode 8.2, clang-800.0.42.1), -O3 | 218 / 223 |
 | rg_etc1 | v1.04 (commit 083da9b) | game compiler, -O3 | 23 / 23 |
-| HSLuv | hsluv-c e8757fa (2018-12-17) | game compiler, -O3, as C++ | 4 / 6 |
+| HSLuv | hsluv-c e8757fa (2018-12-17) | game compiler, -O3, as C++, with Turbulenz's zero guards | 6 / 6 |
 | PCRE | 8.36 or 8.37 (error table) | not pinned down | partial |
 
 Apple's compilers are built from apple-oss-distributions/clang with `ci/build-apple-clang.sh` (clang 18 + libc++,

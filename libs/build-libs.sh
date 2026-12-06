@@ -53,4 +53,10 @@ for v in 4.0.1 5.0.2 6.0.1 own apple-400.9 apple-400.9.4; do
   lib "jsoncpp-game-libcxx$v" jsoncpp "-x objective-c++ -std=c++14 -stdlib=libc++ -nostdinc++ -isystem $S/libcxx-$v/include -I$S/jsoncpp/dist -DMACOSX=1 -fpascal-strings -fasm-blocks -fstrict-aliasing -fno-threadsafe-statics -msse3 -mssse3 -fvisibility-inlines-hidden -fvisibility=hidden" dist/jsoncpp.cpp
   OPTS=$OPTS_SAVE
 done
+# pcrecpp (C++ wrapper): the C++98 dialect with the compiler's own libc++ headers, as an Xcode 6/7 build would
+if [ -d "$S/libcxx-own/include" ]; then
+  OPTS_SAVE=$OPTS; OPTS="-O2 -O3"
+  for v in 8.36 8.37; do [ -d "$S/pcre-$v" ] && lib "pcrecpp$v" "pcre-$v" "-x c++ -std=c++98 -stdlib=libc++ -nostdinc++ -isystem $S/libcxx-own/include -DHAVE_CONFIG_H -fvisibility=hidden -fvisibility-inlines-hidden" pcrecpp.cc; done
+  OPTS=$OPTS_SAVE
+fi
 ls "$O"/*/*/*.o 2>/dev/null | wc -l

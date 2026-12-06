@@ -77,6 +77,14 @@ export class Engine {
     return this;
   }
 
+  async _compilerModule(name) {
+    if (!name || name === 'default') return this.clang;
+    if (this._extraMods[name]) return this._extraMods[name];
+    const c = this.extraCompilers[name];
+    if (!c) throw new Error(`Unknown compiler "${name}" (have: ${this.compilers().join(', ')})`);
+    return (this._extraMods[name] = await c.load());
+  }
+
   compilers() { return ['default', ...Object.keys(this.extraCompilers)]; }
 
   setClang(mod) { this.clang = mod; }
@@ -101,13 +109,22 @@ export class Engine {
    * Compile one translation unit. headers: {"name.h": text} placed in /proj/include.
    * Returns {ok, obj (ObjectFile), errors (stderr), ms}.
    */
-  async compile(source, { headers = {}, lang = 'objective-c++', extra = [] } = {}) {
+  async compile(source, { headers = {}, lang = 'objective-c++', extra = [], compiler = 'default', dropArgs = [] } = {}) {
     if (!this.clang) throw new Error('The compiler is not loaded yet (Setup → Download engine).');
+    const mod = await this._compilerModule(compiler);
     const files = { '/work/unit.cpp': source };
     for (const [n, t] of Object.entries(COMPAT_HEADERS)) files['/sys/sdk/usr/include/' + n] = t; // headers the sysroot lacks
     for (const [n, t] of Object.entries(headers)) files['/proj/include/' + n.replace(/^\/+/, '')] = t;
     const root = overlay(this.sysTree, files);
-    const r = await runWasi(this.clang, cc1Args({ lang, extra }), { root });
+    // Older compilers reject cc1 flags that newer ones know: drop each one they name and retry.
+    const drop = (this._dropArgs[compiler] ||= new Set());
+    let r;
+    for (let tries = 0; ; tries++) {
+      r = await runWasi(mod, cc1Args({ lang, extra }).filter((a) => !drop.has(a) && !dropArgs.includes(a)), { root });
+      const m = /unknown argument: '([^']+)'/.exec(r.stderr || '');
+      if (r.code === 0 || !m || drop.has(m[1]) || tries > 8) break;
+      drop.add(m[1]);
+    }
     const obj = readFile(r.root, '/work/unit.o');
     const errors = (r.stderr || '').replace(/\/work\/unit\.cpp/g, 'unit.cpp').replace(/\/proj\/include\//g, '').trim();
     if (r.code !== 0 || !obj) return { ok: false, errors: errors || `compiler exited with ${r.code}`, ms: r.ms };
