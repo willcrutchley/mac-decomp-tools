@@ -19,7 +19,7 @@ function gmOnce(api, url, kind) {
           if (kind === 'arraybuffer') data = new Uint8Array(r.response || 0);
           else if (kind === 'blob') data = new Uint8Array(await r.response.arrayBuffer());
           else { const t = r.responseText || ''; data = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) data[i] = t.charCodeAt(i) & 255; }
-          resolve({ status: r.status, data });
+          resolve({ status: r.status, data, headers: r.responseHeaders || '' });
         } catch (e) { reject(new Error('bad response: ' + e.message)); }
       },
       onerror: (e) => { let d = ''; try { d = JSON.stringify(e, Object.getOwnPropertyNames(Object(e))).slice(0, 160); } catch {} reject(new Error('network error' + (e && e.error ? ' (' + e.error + ')' : '') + (d && d !== '{}' ? ' ' + d : ''))); },
@@ -223,6 +223,18 @@ function wsProbe(url, ms = 7000) {
     ws.onclose = (e) => fin({ ok: false, why: 'closed, code ' + e.code + (e.reason ? ' ' + e.reason : '') });
   });
 }
+function iframeWs(url, ms = 9000) {
+  return new Promise((resolve) => {
+    const f = document.createElement('iframe');
+    f.setAttribute('sandbox', 'allow-scripts'); f.style.display = 'none';
+    const done = (r) => { window.removeEventListener('message', on); clearTimeout(t); f.remove(); resolve(r); };
+    const on = (e) => { if (e.source === f.contentWindow && e.data && e.data.dcws) done(e.data.dcws); };
+    const t = setTimeout(() => done({ ok: false, why: 'timed out' }), ms);
+    window.addEventListener('message', on);
+    f.srcdoc = '<script>try{var w=new WebSocket(' + JSON.stringify(url) + ');w.onopen=function(){parent.postMessage({dcws:{ok:true}},"*")};w.onclose=function(e){parent.postMessage({dcws:{ok:false,why:"closed, code "+e.code}},"*")}}catch(e){parent.postMessage({dcws:{ok:false,why:String(e)}},"*")}<\/script>';
+    document.body.append(f);
+  });
+}
 export async function testConnection() {
   const steps = [];
   const add = (ok, msg) => { steps.push({ ok, msg }); S.diag = steps.slice(); S.onChange(); };
@@ -240,16 +252,17 @@ export async function testConnection() {
   const api = gmApi();
   if (!api) add(false, 'No GM.xmlHttpRequest in this script (the manager did not grant it)');
   else {
-    for (const u of ['https://api.github.com/zen', 'https://store.steampowered.com/', 'https://api.steampowered.com/ISteamWebAPIUtil/GetServerInfo/v1/', 'https://cmp1-sea1.steamserver.net/', 'https://steamcdn-a.akamaihd.net/', 'https://api.steampowered.com/ISteamDirectory/GetCMListForConnect/v1/?cellid=0&cmtype=websockets']) {
+    for (const u of ['https://api.github.com/zen', 'https://store.steampowered.com/', 'https://api.steampowered.com/ISteamWebAPIUtil/GetServerInfo/v1/', 'https://cmp1-sea1.steamserver.net/cmsocket/', 'https://steamcdn-a.akamaihd.net/', 'https://api.steampowered.com/ISteamDirectory/GetCMListForConnect/v1/?cellid=0&cmtype=websockets']) {
       let res = null; const errs = [];
       for (const kind of ['arraybuffer', 'text']) { try { res = await gmOnce(api, u, kind); break; } catch (e) { errs.push(kind + ': ' + e.message); } }
-      add(!!res && res.status < 500, res ? `Manager request to ${new URL(u).host}: HTTP ${res.status}` : `Manager request to ${new URL(u).host} failed (${errs.join('; ')})`);
+      add(!!res && res.status < 500, res ? `Manager request to ${new URL(u).host}${/cmsocket/.test(u) ? '/cmsocket/' : ''}: HTTP ${res.status}${/cmsocket/.test(u) ? ' ' + String(res.headers).replace(/\s+/g, ' ').slice(0, 200) : ''}` : `Manager request to ${new URL(u).host} failed (${errs.join('; ')})`);
     }
   }
   // 2b. can the page itself reach Steam hosts (opaque no-cors responses prove the connection worked)
   for (const u of ['https://store.steampowered.com/', 'https://api.steampowered.com/', 'https://cmp1-sea1.steamserver.net/', 'https://steamcdn-a.akamaihd.net/']) {
     try { await fetch(u, { mode: 'no-cors', cache: 'no-store' }); add(true, 'Page reaches ' + new URL(u).host); } catch (e) { add(false, 'Page cannot reach ' + new URL(u).host + ': ' + e.message); }
   }
+  if (api && steps.some((x) => !x.ok && /Manager request to (store|api)\.steampowered/.test(x.msg)) && steps.some((x) => x.ok && /Manager request to api\.github/.test(x.msg))) add(false, 'The manager reaches GitHub but not Steam: likely Safari’s per-site permission for the Userscripts extension. Settings → Safari → Extensions → Userscripts → set other websites to Allow, then rerun.');
   // 3. websockets in general vs Steam
   const echo = await wsProbe('wss://ws.postman-echo.com/raw');
   add(echo.ok, echo.ok ? 'WebSocket to an unrelated server works (page allows WebSockets)' : 'WebSocket to an unrelated server also fails: ' + echo.why);
@@ -261,6 +274,11 @@ export async function testConnection() {
     const r = await wsProbe('wss://' + ep + '/cmsocket/');
     add(r.ok, `WebSocket to ${ep}: ${r.ok ? 'opened' : r.why}`);
     if (r.ok) { opened = ep; break; }
+  }
+  if (!opened) {
+    const r = await iframeWs('wss://' + eps[0] + '/cmsocket/');
+    add(r.ok, 'WebSocket to Steam from a sandboxed frame (no origin): ' + (r.ok ? 'opened' : r.why));
+    if (r.ok) add(true, 'Steam accepts connections without an origin; the script can use that route.');
   }
   document.removeEventListener('securitypolicyviolation', onViol);
   if (viol.length) add(false, 'The page’s security policy blocked: ' + [...new Set(viol)].join('; '));
