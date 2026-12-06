@@ -13,13 +13,13 @@ cat > "$W" <<EOW
 #!/bin/bash
 args=(); skip=0
 for a in "\$@"; do if [ \$skip = 1 ]; then skip=0; continue; fi; if [ "\$a" = "-arch" ]; then skip=1; continue; fi; args+=("\$a"); done
-exec "$CC" -target x86_64-apple-macosx10.9 -isysroot "$SDK" -nostdinc -isystem "$BI" -isystem "$SDK/usr/include" -I"$S/zlib" \$EXTRA "\${args[@]}"
+exec "$CC" -target x86_64-apple-macosx10.9 -isysroot "$SDK" -nostdinc -isystem "$BI" -isystem "$SDK/usr/include" \$( [ -z "\$NOZLIB" ] && echo -I"$S/zlib" ) \$EXTRA "\${args[@]}"
 EOW
 chmod +x "$W"
 
 # --- OpenSSL
 B="$O/build-openssl"; rm -rf "$B"; cp -r "$S/openssl" "$B"
-( cd "$B" && perl Configure darwin64-x86_64-cc zlib --prefix=/tmp/ossl-prefix -mmacosx-version-min=10.9 >/dev/null 2>&1
+( cd "$B" && perl Configure darwin64-x86_64-cc zlib --prefix=/Users/turbulenz/Development/bmaltby/external_turbulenz/build/openssl/openssl-1.1.1b-macosx-x86_64/output -mmacosx-version-min=10.9 >/dev/null 2>&1
   make -k -j"$(nproc)" build_libs CC="$W" >"$O/openssl.log" 2>&1 || make -k -j"$(nproc)" build_libs CC="$W" >>"$O/openssl.log" 2>&1 || true )
 mkdir -p "$O/openssl/-O3"
 ( cd "$B" && find crypto ssl -name '*.o' | while read -r f; do cp "$f" "$O/openssl/-O3/$(echo "$f" | tr / _)"; done )
@@ -36,13 +36,13 @@ set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 set(CMAKE_OSX_SYSROOT "")
 set(CMAKE_OSX_ARCHITECTURES "")
 EOT
-  ( cd "$B" && cmake "$S/curl" -DCMAKE_TOOLCHAIN_FILE=tc.cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=Release \
+  ( export NOZLIB=1; cd "$B" && cmake "$S/curl" -DCMAKE_TOOLCHAIN_FILE=tc.cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_C_FLAGS_RELEASE="$opt -DNDEBUG" -DBUILD_SHARED_LIBS=OFF -DCMAKE_USE_OPENSSL=ON \
       -DOPENSSL_INCLUDE_DIR="$OSSL_INC" -DOPENSSL_CRYPTO_LIBRARY=/dev/null -DOPENSSL_SSL_LIBRARY=/dev/null \
-      -DBUILD_CURL_EXE=OFF -DBUILD_TESTING=OFF -DCURL_ZLIB=ON -DZLIB_INCLUDE_DIR="$S/zlib" -DZLIB_LIBRARY=/dev/null \
+      -DBUILD_CURL_EXE=OFF -DBUILD_TESTING=OFF -DCURL_ZLIB=ON -DZLIB_INCLUDE_DIR="$SDK/usr/include" -DZLIB_LIBRARY=/dev/null \
       -DHAVE_POSIX_STRERROR_R=1 -DHAVE_POSIX_STRERROR_R__TRYRUN_OUTPUT= -DHAVE_GLIBC_STRERROR_R=0 -DHAVE_GLIBC_STRERROR_R__TRYRUN_OUTPUT= \
       -DHAVE_POLL_FINE_EXITCODE=1 -DHAVE_POLL_FINE_EXITCODE__TRYRUN_OUTPUT= >"$O/curl-cmake.log" 2>&1
-    make -k -j"$(nproc)" libcurl >"$O/curl$opt.log" 2>&1 || true )
+    NOZLIB=1 make -k -j"$(nproc)" libcurl >"$O/curl$opt.log" 2>&1 || true )
   mkdir -p "$O/curl/$opt"; find "$B" -name '*.o' -exec cp {} "$O/curl/$opt/" \;
   rm -rf "$B"
 done

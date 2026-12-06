@@ -19,10 +19,11 @@ export class Target {
     for (const s of m.symbols) {
       if (s.type & N_STAB) continue;
       if ((s.type & N_TYPE) !== N_SECT || !s.name) continue;
-      defined.push({ name: s.name, addr: s.value, sect: s.sect, ext: !!(s.type & N_EXT) });
+      defined.push({ name: s.name, addr: s.value, sect: s.sect, ext: !!(s.type & N_EXT), weak: !!(s.desc & 0x80) });
     }
     defined.sort((a, b) => a.addr - b.addr || (b.ext - a.ext));
     this.defined = defined;
+    this.weakNames = new Set(defined.filter((d) => d.weak).map((d) => d.name));
     this.byName = new Map();
     for (const d of defined) if (!this.byName.has(d.name)) this.byName.set(d.name, d);
 

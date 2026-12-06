@@ -58,6 +58,12 @@ export function report(target, mine, { context = 2, maxLines = 160 } = {}) {
     const n = used.get(key) || 0; used.set(key, n + 1);
     if (cands.length) B[k] = cands[Math.min(n, cands.length - 1)];
   }
+  // Same length and same bytes where neither side has a relocation-dependent operand: data embedded
+  // in code (hand-written assembly) or encodings the text form can't tell apart. Treat as equal.
+  if (A.length === B.length) {
+    const same = (x, y) => x && y && x.length === y.length && x.every((v, i) => v === y[i]);
+    for (let k = 0; k < A.length; k++) if (A[k] !== B[k] && !mine[k].ref && !target[k].ref && same(target[k].raw, mine[k].raw)) B[k] = A[k];
+  }
   const { ratio, equal, ops } = score(A, B);
   const exact = A.length === B.length && equal === A.length;
   const lines = [];

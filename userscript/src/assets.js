@@ -114,7 +114,7 @@ export async function loadEngineAssets(progress = () => {}) {
 
 // ---------- library sources ----------
 
-const SRC_FILE = /\.(c|h|cc|cpp|cxx|hpp|inc|inl|def|in|prebuilt)$/i;
+const SRC_FILE = /\.(c|h|cc|cpp|cxx|hpp|inc|inl|def|in|prebuilt|sample)$/i;
 const SKIP_DIR = /(^|\/)(test|tests|docs?|examples?|contrib|fuzz|apps|demos?|msvc|projects|win32|android|build|autotools|cmake|scripts\/(?!pnglibconf))(\/|$)/i;
 const MAX_FILE = 1.5 * 1048576;
 
@@ -137,6 +137,12 @@ export async function fetchLibSource(lib, progress = () => {}) {
   const gz = await download(lib.archive, (f) => progress('downloading ' + lib.id, 0.05 + f * 0.6));
   progress('unpacking ' + lib.id, 0.7);
   const src = pickSources(untar(await gunzip(gz)));
+  // files the original build generated or copied, and the changes its maintainers made
+  for (const [to, from] of Object.entries(lib.copies || {})) if (src[from] != null) src[to] = src[from];
+  for (const p of lib.patches || []) {
+    if (src[p.file] == null || !src[p.file].includes(p.find)) throw new Error(`${lib.name}: patch for ${p.file} no longer applies`);
+    src[p.file] = src[p.file].replace(p.find, p.replace);
+  }
   const n = Object.keys(src).length;
   if (!n) throw new Error('The archive had no source files.');
   await kvSet('libsrc:' + lib.id, src);

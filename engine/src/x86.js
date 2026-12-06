@@ -40,21 +40,23 @@ export function disasm(bytes, addr, { resolve = () => null, fnStart = addr, fnEn
     const fc = ins.flowControl;
     if (BRANCH.has(fc) && ins.op0Kind !== iced.OpKind.Register && ins.op0Kind !== iced.OpKind.Memory) {
       const t = Number(ins.nearBranchTarget);
+      // iced prints small targets in decimal ("call 9")
+      const sub = (str, x) => (str.includes(hex(t)) ? str.replace(hex(t), x) : str.replace(new RegExp('(^|[ ,])' + t + '$'), (m, p) => p + x));
       // A relocation (object files) names the real target even when the placeholder points inside.
       const rr = resolve({ kind: 'branch', target: t, off, len, insn: ins, relocOnly: true });
       if (rr) {
         ref = rr;
-        text = text.replace(hex(t), rr.text);
-        norm = norm.replace(hex(t), rr.norm);
+        text = sub(text, rr.text);
+        norm = sub(norm, rr.norm);
       } else if (t >= fnStart && t < fnEnd) {
         const lbl = 'L+' + hex(t - fnStart);
-        text = text.replace(hex(t), lbl);
-        norm = norm.replace(hex(t), '\u0000' + (t - addr) + '\u0000'); // fixed up below to an instruction index
+        text = sub(text, lbl);
+        norm = sub(norm, '\u0000' + (t - addr) + '\u0000'); // fixed up below to an instruction index
       } else {
         const r = resolve({ kind: 'branch', target: t, off, len, insn: ins });
         ref = r;
-        text = text.replace(hex(t), r ? r.text : hex(t));
-        norm = norm.replace(hex(t), r ? r.norm : '?');
+        text = sub(text, r ? r.text : hex(t));
+        norm = sub(norm, r ? r.norm : '?');
       }
     } else if (ins.memoryBase === iced.Register.RIP) {
       const t = Number(ins.ipRelMemoryAddress);
@@ -68,7 +70,7 @@ export function disasm(bytes, addr, { resolve = () => null, fnStart = addr, fnEn
       }
       if (r && r.rewrite) norm = r.rewrite(norm, ins);
     }
-    out.push({ addr: ip, off, len, text, norm, ref, mnemonic: text.split(' ')[0] });
+    out.push({ addr: ip, off, len, text, norm, ref, mnemonic: text.split(' ')[0], raw: bytes.subarray(off, off + len) });
     ins.free();
   }
   // Local branch targets compare by instruction index, not byte offset, so one differently-encoded

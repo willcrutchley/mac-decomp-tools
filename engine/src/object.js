@@ -80,6 +80,14 @@ export class ObjectFile {
       }
       return null;
     };
+    // Name an object symbol (+addend) the way the linked image names that address, so aliases,
+    // nearer local labels and constant-pool rules come out identical on both sides.
+    const viaTarget = (name, add, memSize) => {
+      if (!target) return null;
+      const d = target.byName.get(name);
+      if (!d || target.importNames.has(name)) return null;
+      return target.resolveAddr(d.addr + add, memSize);
+    };
     const resolve = ({ kind, target: t, off, len, relocOnly, memSize }) => {
       const r = relocFor(off, len);
       if (relocOnly && !(r && r.extern)) return null;
@@ -95,9 +103,10 @@ export class ObjectFile {
         }
         if (r.type === RELOC.GOT_LOAD || r.type === RELOC.GOT) {
           if (target && target._localSlotsPending) target._resolveLocalSlots();
-          const definedInImage = target ? (target.byName.has(name) && !target.importNames.has(name) && !target.gotNames?.has(name)) : false;
+          const definedInImage = target ? (target.byName.has(name) && !target.importNames.has(name) && !target.weakNames?.has(name)) : false;
           if (r.type === RELOC.GOT_LOAD && definedInImage) {
-            return { text: name, norm: name, rewrite: (norm) => norm.replace(/^mov (\w+), (?:qword ptr )?\[rip\+/, 'lea $1, [rip+') };
+            const v = viaTarget(name, 0, 0); const cn = v?.norm || name;
+            return { text: v?.text || name, norm: cn, rewrite: (norm) => norm.replace(/^mov (\w+), (?:qword ptr )?\[rip\+/, 'lea $1, [rip+') };
           }
           return { text: `GOT(${name})`, norm: `GOT(${name})` };
         }
@@ -105,14 +114,15 @@ export class ObjectFile {
         // Branch into the middle of another function (hand-written asm): the addend is in the field.
         if (kind === 'branch' && r.type === RELOC.BRANCH) {
           const add = this.m.dv.getInt32(sect.offset + r.address, true) + ((fnOff + off + len) - (r.address + 4));
-          if (add > 0) { const n = `${name}+0x${add.toString(16)}`; return { text: n, norm: n }; }
+          if (add > 0) { const v = viaTarget(name, add, 0); if (v) return v; const n = `${name}+0x${add.toString(16)}`; return { text: n, norm: n }; }
         }
         // Data references with an addend (sym+4, array[i] with constant i): the addend sits in the field.
         if (kind === 'mem' && (r.type === RELOC.SIGNED || r.type === RELOC.SIGNED_1 || r.type === RELOC.SIGNED_2 || r.type === RELOC.SIGNED_4)) {
           // the field holds the addend minus the bytes that follow it (SIGNED_1/2/4: an imm8/16/32)
           const add = this.m.dv.getInt32(sect.offset + r.address, true) + (r.type === RELOC.SIGNED_1 ? 1 : r.type === RELOC.SIGNED_2 ? 2 : r.type === RELOC.SIGNED_4 ? 4 : (fnOff + off + len) - (r.address + 4));
-          if (add > 0) { const n = `${name}+0x${add.toString(16)}`; return { text: n, norm: n }; }
+          if (add > 0) { const v = viaTarget(name, add, memSize); if (v) return v; const n = `${name}+0x${add.toString(16)}`; return { text: n, norm: n }; }
         }
+        { const v = viaTarget(name, 0, kind === 'mem' ? memSize : 0); if (v) return v; }
         return { text: name, norm: name };
       }
       // Non-extern: the operand already points at a section address inside this object.
@@ -122,6 +132,7 @@ export class ObjectFile {
       const lit = literalName(ps, this.m.u8, t, memSize);
       if (lit) return lit;
       const sym = this.localSymbolAt(t);
+      if (sym && !/^(l_|L_|LCPI|___unnamed_|l\.|L)/.test(sym.name)) { const v = viaTarget(sym.name, sym.off, kind === 'mem' ? memSize : 0); if (v) return v; }
       if (ps && ps.segname === '__TEXT' && /^(__literal(4|8|16)|__const)$/.test(ps.sectname) && (!sym || sym.off || /^LCPI/.test(sym.name))) {
         return { text: sym ? sym.name + (sym.off ? '+0x' + sym.off.toString(16) : '') : ps.sectname, norm: 'constpool' };
       }

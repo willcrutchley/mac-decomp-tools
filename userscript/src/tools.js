@@ -257,7 +257,7 @@ export function makeTools(ctx) {
     async libcheck({ args }) {
       const [id, file, ...rest] = (args || '').trim().split(/\s+/);
       const l = libById((id || '').toLowerCase());
-      if (!l || !file) throw new Error('usage: libcheck <library> <file> [opt=-O0] [lang=c]  (a file path from `libfetch`)');
+      if (!l || !file) throw new Error('usage: libcheck <library> <file|all> [opt=-O0] [lang=c]  (a file path from `libfetch`; `all` compiles the library as one unit where supported)');
       const own = await libSourceGet(l.id);
       if (!own) throw new Error(`No ${l.name} source on this device yet. Run \`libfetch ${l.id}\` first.`);
       const headers = {};
@@ -268,10 +268,12 @@ export function makeTools(ctx) {
       const lang = (rest.find((x) => x.startsWith('lang=')) || '').slice(5) || l.lang || (/\.c$/.test(file) ? 'c' : 'objective-c++');
       const dirs = new Set(['']); for (const id2 of [l.id, ...(l.deps || [])]) for (const sub of ['', '/include', '/lib', '/src', '/crypto/include', '/lib/vtls']) dirs.add(`/proj/include/lib/${id2}${sub}`);
       const extra = [opt, ...[...dirs].filter(Boolean).flatMap((d) => ['-I', d]), '-D', 'HAVE_CONFIG_H=0'];
+      const unity = file === 'all' && l.unity;
       const path = `lib/${l.id}/${file.replace(/^\/+/, '')}`;
-      if (!headers[path]) throw new Error(`${file} is not in the stored ${l.name} source. Some paths: ${Object.keys(own).filter((p) => /\.c$/.test(p)).slice(0, 12).join(', ')}`);
+      if (!unity && !headers[path]) throw new Error(`${file} is not in the stored ${l.name} source. Some paths: ${Object.keys(own).filter((p) => /\.c$/.test(p)).slice(0, 12).join(', ')}`);
       ctx.onProgress?.('Compiling ' + file + '…', 0.2);
-      const r = await ctx.engine.check(`#include "${path}"\n`, [], { headers, lang, extra: extra.filter((x) => x !== '-D' && x !== 'HAVE_CONFIG_H=0'), report: { context: 1, maxLines: 40 } });
+      const src = unity ? l.unity.split(/\s+/).map((f) => `#include "lib/${l.id}/${f}"`).join('\n') + '\n' : `#include "${path}"\n`;
+      const r = await ctx.engine.check(src, [], { headers, lang, extra: extra.filter((x) => x !== '-D' && x !== 'HAVE_CONFIG_H=0'), report: { context: 1, maxLines: 40 } });
       ctx.onProgress?.('', 1);
       if (!r.ok) return { output: `Compile failed:\n${r.errors.slice(0, 5000)}`, summary: 'compile error' };
       const done = r.results.filter((x) => !x.missing && x.targetCount >= 3);
