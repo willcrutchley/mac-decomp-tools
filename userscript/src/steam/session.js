@@ -22,7 +22,7 @@ function gmOnce(api, url, kind) {
           resolve({ status: r.status, data });
         } catch (e) { reject(new Error('bad response: ' + e.message)); }
       },
-      onerror: (e) => reject(new Error('network error' + (e && e.error ? ' (' + e.error + ')' : ''))),
+      onerror: (e) => { let d = ''; try { d = JSON.stringify(e, Object.getOwnPropertyNames(Object(e))).slice(0, 160); } catch {} reject(new Error('network error' + (e && e.error ? ' (' + e.error + ')' : '') + (d && d !== '{}' ? ' ' + d : ''))); },
       ontimeout: () => reject(new Error('timed out')),
     };
     if (kind === 'text') opts.overrideMimeType = 'text/plain; charset=x-user-defined'; else opts.responseType = kind;
@@ -246,6 +246,10 @@ export async function testConnection() {
       add(!!res && res.status < 500, res ? `Manager request to ${new URL(u).host}: HTTP ${res.status}` : `Manager request to ${new URL(u).host} failed (${errs.join('; ')})`);
     }
   }
+  // 2b. can the page itself reach Steam hosts (opaque no-cors responses prove the connection worked)
+  for (const u of ['https://store.steampowered.com/', 'https://api.steampowered.com/', 'https://cmp1-sea1.steamserver.net/', 'https://steamcdn-a.akamaihd.net/']) {
+    try { await fetch(u, { mode: 'no-cors', cache: 'no-store' }); add(true, 'Page reaches ' + new URL(u).host); } catch (e) { add(false, 'Page cannot reach ' + new URL(u).host + ': ' + e.message); }
+  }
   // 3. websockets in general vs Steam
   const echo = await wsProbe('wss://ws.postman-echo.com/raw');
   add(echo.ok, echo.ok ? 'WebSocket to an unrelated server works (page allows WebSockets)' : 'WebSocket to an unrelated server also fails: ' + echo.why);
@@ -253,7 +257,7 @@ export async function testConnection() {
   let eps = await c.cmList(0);
   add(true, `Server list: ${eps.length} servers from ${c.listSource}`);
   let opened = null;
-  for (const ep of eps.slice(0, 4)) {
+  for (const ep of [...eps.slice(0, 2), 'cmp1-sea1.steamserver.net:27018', 'cmp1-sea1.steamserver.net:27021']) {
     const r = await wsProbe('wss://' + ep + '/cmsocket/');
     add(r.ok, `WebSocket to ${ep}: ${r.ok ? 'opened' : r.why}`);
     if (r.ok) { opened = ep; break; }
