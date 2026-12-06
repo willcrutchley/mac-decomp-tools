@@ -68,8 +68,16 @@ export class Engine {
     this.clang = assets.clang || null;
     this.cxxfilt = assets.cxxfilt || null;
     this.sysTree = assets.sysFiles ? buildTree(assets.sysFiles) : new Map();
+    this.sysPaths = new Set(Object.keys(assets.sysFiles || {}));
+    // Other Apple clang versions (the prebuilt libraries were built with older Xcodes):
+    // {name: {label, load: async () => WebAssembly.Module}}; compiled on first use.
+    this.extraCompilers = assets.extraCompilers || {};
+    this._extraMods = {};
+    this._dropArgs = {}; // per compiler: cc1 flags it does not know
     return this;
   }
+
+  compilers() { return ['default', ...Object.keys(this.extraCompilers)]; }
 
   setClang(mod) { this.clang = mod; }
   setSysFiles(files) { this.sysTree = buildTree(files); }
