@@ -74,8 +74,8 @@ jobs:
             # keep the libc++ headers, then drop the runtime projects (the drop has no test dirs for CMake)
             mkdir -p /keep && [ -d /llvm/projects/libcxx/include ] && cp -r /llvm/projects/libcxx/include /keep/libcxx-include || true
             rm -rf /llvm/projects/libcxx /llvm/projects/libcxxabi /llvm/projects/compiler-rt /llvm/projects/lldb /llvm/projects/test-suite /llvm/projects/dragonegg
-            # the drops carry Mac-only tools with stale CMake lists; only clang is needed
-            rm -rf /llvm/tools/dsymutil; sed -i /dsymutil/d /llvm/tools/CMakeLists.txt || true; sed -i -E s/[[:space:]]dsymutil// /llvm/tools/LLVMBuild.txt || true
+            # the drops carry Mac-only dsymutil sources missing from its CMake list: mark them optional
+            for d in /llvm/tools/dsymutil /llvm/tools/*dsymutil*; do [ -f $d/CMakeLists.txt ] && sed -i "1i file(GLOB LLVM_OPTIONAL_SOURCES RELATIVE \${CMAKE_CURRENT_SOURCE_DIR} *.c *.cpp)" $d/CMakeLists.txt; done; true
             # Apple builds these drops with clang (they test __has_feature), so use the distro clang for them
             CCX=""; case "$TAG" in aclang-*) P=$(apt-cache search --names-only ^clang-3.[0-9]$ | sort | tail -1 | cut -d" " -f1); apt-get install -y -qq $P >/dev/null; V=${P#clang-}; CCX="-DCMAKE_C_COMPILER=clang-$V -DCMAKE_CXX_COMPILER=clang++-$V"; echo using $P ;; esac
             cd /
