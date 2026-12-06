@@ -13,11 +13,14 @@ get lz4     lz4/lz4      refs/tags/v1.7.5
 get lmdb    LMDB/lmdb    860527f66e461bd34c53e48e8525e11f6652a8b7
 get jsoncpp turbulenz/jsoncpp refs/heads/1.8.4-tz1
 [ -f jsoncpp/dist/jsoncpp.cpp ] || (cd jsoncpp && python3 amalgamate.py >/dev/null)
-if [ ! -d libcxx ]; then
-  git clone -q --depth 1 --branch llvmorg-6.0.1 --filter=blob:none --sparse https://github.com/llvm/llvm-project.git lp
+# libc++ headers of the LLVM releases the Xcodes of 2016-2019 shipped (jsoncpp instantiates std:: code)
+for v in 4.0.1 5.0.2 6.0.1; do
+  [ -d "libcxx-$v" ] && continue
+  git clone -q --depth 1 --branch "llvmorg-$v" --filter=blob:none --sparse https://github.com/llvm/llvm-project.git lp
   git -C lp sparse-checkout set libcxx/include >/dev/null
-  mv lp/libcxx libcxx; rm -rf lp
-fi
+  mv lp/libcxx "libcxx-$v"; rm -rf lp
+done
+[ -e libcxx ] || ln -s libcxx-6.0.1 libcxx
 get openssl turbulenz/openssl refs/heads/OpenSSL_1_1_1b-tblz
 get curl    curl/curl    refs/tags/curl-7_62_0
 get libjpeg winlibs/libjpeg refs/tags/libjpeg-8d

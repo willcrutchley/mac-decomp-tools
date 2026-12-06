@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tag: [swift-2.2-SNAPSHOT-2015-12-01-a, swift-2.2.1-RELEASE, swift-3.1.1-RELEASE, swift-4.0.3-RELEASE, swift-4.1.2-RELEASE, swift-4.2-RELEASE, swift-5.0-RELEASE]
+        tag: [llvmorg-3.6.2, llvmorg-3.7.1, swift-2.2-SNAPSHOT-2015-12-01-a, swift-2.2.1-RELEASE, swift-3.1.1-RELEASE, swift-4.0.3-RELEASE, swift-4.1.2-RELEASE, swift-4.2-RELEASE, swift-5.0-RELEASE]
     steps:
       - uses: actions/checkout@v4
 
@@ -46,8 +46,15 @@ jobs:
             apt-get update -qq
             apt-get install -y -qq build-essential cmake ninja-build python git ca-certificates >/dev/null
             cd /
-            git clone -q --depth 1 --branch "$TAG" https://github.com/apple/swift-llvm.git llvm
-            git clone -q --depth 1 --branch "$TAG" https://github.com/apple/swift-clang.git llvm/tools/clang
+            case "$TAG" in
+              llvmorg-*)  # public LLVM release: approximates the Xcode 6/7.0 Apple clang, whose source is not public
+                git clone -q --depth 1 --branch "$TAG" --filter=blob:none --sparse https://github.com/llvm/llvm-project.git lp
+                git -C lp sparse-checkout set llvm clang >/dev/null
+                mv lp/llvm llvm; mv lp/clang llvm/tools/clang ;;
+              *)
+                git clone -q --depth 1 --branch "$TAG" https://github.com/apple/swift-llvm.git llvm
+                git clone -q --depth 1 --branch "$TAG" https://github.com/apple/swift-clang.git llvm/tools/clang ;;
+            esac
             mkdir build && cd build
             cmake -G Ninja ../llvm \
               -DCMAKE_BUILD_TYPE=Release -DLLVM_TARGETS_TO_BUILD=X86 -DLLVM_ENABLE_ASSERTIONS=OFF \

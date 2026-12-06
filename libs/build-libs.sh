@@ -20,9 +20,9 @@ lib() { # name dir extra-flags files...   -> $O/<name>/<opt>[-nosp]/*.o
       local extra=""; [ "$opt" = "-O0" ] && extra="-mrelax-all"
       [ "$sp" = "-nosp" ] && extra="$extra -fno-stack-protector"
       for f in "$@"; do
-        "$CC" -target x86_64-apple-macosx10.9 -isysroot "$S/msdk/src" -nostdinc $x -isystem "$BI" -isystem "$S/msdk/src/usr/include" -isystem "$C" \
-          $opt $extra -g0 -I"$S/$d" -c "$S/$d/$f" -o "$O/$n/$opt$sp/$(basename "$f").o" 2>>"$O/errors.txt" \
-          || echo "FAIL $n $opt$sp $f" >>"$O/errors.txt"
+        ( cd "$S/$d" && "$CC" -target x86_64-apple-macosx10.9 -isysroot "$S/msdk/src" -nostdinc $x -isystem "$BI" -isystem "$S/msdk/src/usr/include" -isystem "$C" \
+          $opt $extra -g0 -I"$S/$d" -c "$f" -o "$O/$n/$opt$sp/$(basename "$f").o" 2>>"$O/errors.txt" \
+          || echo "FAIL $n $opt$sp $f" >>"$O/errors.txt" )
       done
     done
   done
@@ -32,5 +32,10 @@ lib libpng libpng "-I$S/zlib" png.c pngerror.c pngget.c pngmem.c pngpread.c pngr
 lib lz4 lz4/lib "" lz4.c lz4hc.c lz4frame.c xxhash.c
 lib lmdb lmdb/libraries/liblmdb "" mdb.c midl.c
 lib libjpeg libjpeg "" jaricom.c jcapimin.c jcapistd.c jcarith.c jccoefct.c jccolor.c jcdctmgr.c jchuff.c jcinit.c jcmainct.c jcmarker.c jcmaster.c jcomapi.c jcparam.c jcprepct.c jcsample.c jctrans.c jdapimin.c jdapistd.c jdarith.c jdatadst.c jdatasrc.c jdcoefct.c jdcolor.c jddctmgr.c jdhuff.c jdinput.c jdmainct.c jdmarker.c jdmaster.c jdmerge.c jdpostct.c jdsample.c jdtrans.c jerror.c jfdctflt.c jfdctfst.c jfdctint.c jidctflt.c jidctfst.c jidctint.c jquant1.c jquant2.c jutils.c jmemmgr.c jmemnobs.c
-lib jsoncpp jsoncpp/dist "-x c++ -std=c++11 -stdlib=libc++ -nostdinc++ -isystem $S/libcxx/include -fvisibility=hidden -fvisibility-inlines-hidden" jsoncpp.cpp
+# jsoncpp: built unoptimised; try each libc++ header version (file name as the original build saw it)
+for v in 4.0.1 5.0.2 6.0.1; do
+  OPTS_SAVE=$OPTS; OPTS="-O0"
+  lib "jsoncpp-libcxx$v" jsoncpp "-x c++ -std=c++11 -stdlib=libc++ -nostdinc++ -isystem $S/libcxx-$v/include -I$S/jsoncpp/dist" dist/jsoncpp.cpp
+  OPTS=$OPTS_SAVE
+done
 ls "$O"/*/*/*.o | wc -l

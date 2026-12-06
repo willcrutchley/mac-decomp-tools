@@ -239,7 +239,7 @@ export function makeTools(ctx) {
         l.archive ? `fetch with: libfetch ${id}   (${have ? 'already on this device' : 'not downloaded yet'})` : 'no public source to fetch',
         `how it was built: ${l.flags}${l.lang ? `  (language ${l.lang}, ${l.opt})` : ''}`,
         `match against this binary: ${l.match}`,
-        (() => { const m = libManifest()[id]; return m ? `reproduced byte-for-byte from upstream source (measured offline): ${m.exact.length} of ${m.members.length} functions; builds tried: ${m.builds.join('; ')}` : ''; })(),
+        (() => { const m = libManifest()[id]; return m ? `reproduced byte-for-byte from upstream source (measured offline): ${m.exact.length} of ${m.members.length} functions; build: ${m.build}; tried: ${(m.tried || []).join('; ')}` : ''; })(),
         l.notes ? `notes: ${l.notes}` : '',
         `in the binary: ${fns.length} functions, ${fns.reduce((n, f) => n + f.size, 0)} bytes`,
         l.deps ? `needs headers from: ${l.deps.join(', ')}` : '',
