@@ -273,7 +273,7 @@ export function makeTools(ctx) {
       if (!unity && !headers[path]) throw new Error(`${file} is not in the stored ${l.name} source. Some paths: ${Object.keys(own).filter((p) => /\.c$/.test(p)).slice(0, 12).join(', ')}`);
       ctx.onProgress?.('Compiling ' + file + '…', 0.2);
       const src = unity ? l.unity.split(/\s+/).map((f) => `#include "lib/${l.id}/${f}"`).join('\n') + '\n' : `#include "${path}"\n`;
-      const r = await ctx.engine.check(src, [], { headers, lang, extra: extra.filter((x) => x !== '-D' && x !== 'HAVE_CONFIG_H=0'), report: { context: 1, maxLines: 40 } });
+      const r = await ctx.engine.check(src, [], { headers, lang, extra: [...extra.filter((x) => x !== '-D' && x !== 'HAVE_CONFIG_H=0'), ...(l.cflags || [])], report: { context: 1, maxLines: 40 } });
       ctx.onProgress?.('', 1);
       if (!r.ok) return { output: `Compile failed:\n${r.errors.slice(0, 5000)}`, summary: 'compile error' };
       const done = r.results.filter((x) => !x.missing && x.targetCount >= 3);

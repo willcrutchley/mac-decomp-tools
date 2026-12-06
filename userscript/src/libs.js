@@ -1,5 +1,6 @@
 import { gunzipSync } from '../../engine/src/tar.js';
 import { LIB_MANIFEST_GZ } from './libmanifest.gen.js';
+import LMDB_CXX_PATCH from './lmdb-cxx-patch.json' with { type: 'json' };
 
 let manifest = null;
 /** {lib: {build, builds, members:[names], exact:[names]}} measured offline against this binary. */
@@ -38,8 +39,11 @@ export const LIBS = [
     source: 'https://github.com/madler/zlib tag v1.2.7', archive: 'https://codeload.github.com/madler/zlib/tar.gz/refs/tags/v1.2.7', lang: 'c', opt: '-O2', flags: '-O3, Apple clang 7.3 (Xcode 7.3), stack protector on', match: '62 of 65 reproduced byte-for-byte', notes: 'The strings "1.2.8" and "1.2.11" in the binary belong to other libraries.' },
   { id: 'lz4', name: 'LZ4', version: '1.7.5', kind: 'source',
     source: 'https://github.com/lz4/lz4 tag v1.7.5', archive: 'https://codeload.github.com/lz4/lz4/tar.gz/refs/tags/v1.7.5', lang: 'c', opt: '-O0', flags: '-O0 (unoptimised), Apple clang 7.3 (Xcode 7.3)', match: '147 of 153 reproduced byte-for-byte', notes: 'xxhash is embedded as LZ4_XXH_*.' },
-  { id: 'lmdb', name: 'LMDB', version: '0.9.70 (19 Dec 2015, pre-1.0 master)', kind: 'source',
-    source: 'https://github.com/LMDB/lmdb commit 860527f6 (libraries/liblmdb)', archive: 'https://codeload.github.com/LMDB/lmdb/tar.gz/860527f66e461bd34c53e48e8525e11f6652a8b7', lang: 'c', opt: '-O3', flags: 'compiled as C++ in the game build (its static functions are C++-mangled), so the upstream C file needs casts to compile as C++', match: '24 of 44 reproduced compiling as C with Apple clang 10 -O3', notes: 'Not a release tag: it is the OpenLDAP master that was labelled 0.9.70 while preparing 1.0.' },
+  { id: 'lmdb', name: 'LMDB', version: 'mdb.master commit 7edf504 (17 Jan 2019; reports itself as 0.9.70 of 19 Dec 2015)', kind: 'source',
+    source: 'https://github.com/LMDB/lmdb commit 7edf504 (libraries/liblmdb), with 44 casts so it compiles as C++ (applied automatically by libfetch)', archive: 'https://codeload.github.com/LMDB/lmdb/tar.gz/7edf504106c61639a89b9a4e5987242598196932', lang: 'objective-c++', opt: '-O3',
+    flags: 'game build: Apple clang 10.0.0, game flags, compiled as C++ (its static functions are C++-mangled)', match: '76 of 79 functions byte-identical', notes: 'The version string never changed on the mdb.master branch; the code (MDB_PROBLEM, error paths, IDL sizes) pins it to Jan 2018 – Jan 2019, and 7edf504 is the latest commit of that plateau. Use: libcheck lmdb libraries/liblmdb/mdb.c',
+    cflags: ['-Wno-reserved-user-defined-literal'],
+    patches: LMDB_CXX_PATCH },
   { id: 'libjpeg', name: 'IJG libjpeg', version: '8d (15-Jan-2012)', kind: 'source',
     source: 'https://github.com/winlibs/libjpeg tag libjpeg-8d (IJG release 8d)', flags: '-O2, Xcode 7-era Apple clang; jconfig.h as configure writes it on macOS', match: '93 of 326 reproduced; older compiler suspected', notes: 'Has the arithmetic coder, so it is IJG 8, not libjpeg-turbo. jpeg_compress_struct is 0x248 bytes.' },
   { id: 'lws', name: 'libwebsockets', version: '2.1.0 (Turbulenz build)', kind: 'source',
