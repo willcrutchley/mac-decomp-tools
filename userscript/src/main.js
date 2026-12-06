@@ -5,7 +5,7 @@ import { isDcBlock, parseBlock, brief, resultsMessage, foldSummary, marker } fro
 import { makeTools } from './tools.js';
 import { loadProject, saveProject, loadSettings, saveSettings, blobGet, blobSet, blobDel, kvGet, kvSet, Project, kbBackend } from './store.js';
 import { KB } from './kb/store.js';
-import { knowledgeTab } from './kbtab.js';
+import { knowledgeTab, kbShow } from './kbtab.js';
 import { getAsset } from './steam/assettools.js';
 const KBASE = new KB(kbBackend);
 // The Kaitai compiler: downloaded on first use (jsDelivr, ~6 MB) and kept on the device.
@@ -31,7 +31,7 @@ const S = {
   engineMsg: '', progress: null,
   running: false, cards: new Map(), folds: new Map(),
   seenAtLoad: new Map(), // chat path -> Set of block keys present when the chat was first scanned
-  paused: false, sheet: null, tab: 'setup',
+  paused: false, sheet: null, tab: 'home', sub: {},
 };
 
 const fnv = (s) => { let x = 2166136261; for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 16777619); } return (x >>> 0).toString(36); };
@@ -471,17 +471,83 @@ function openSheet(tab) {
 function closeSheet() { S.sheet?.host.remove(); S.sheet = null; }
 function drawAll() { drawLauncher(); drawSheet(); redrawCards(); }
 
+// The workspace: full screen over Arena, five sections in a bottom bar (Home, Code, Types, Network, More),
+// each with its own sub-pages. Old tab names still work (e.g. S.tab = 'fns' from a function link).
+const LEGACY = { fns: ['code', 'fns'], classes: ['types', 'classes'], headers: ['more', 'headers'], assets: ['more', 'assets'], setup: ['more', 'settings'], kb: ['more', 'kb'] };
+const SUBS = {
+  code: [['files', 'Files'], ['fns', 'Functions'], ['runtime', 'Commands']],
+  types: [['documented', 'Documented'], ['classes', 'Classes'], ['ecs', 'ECS']],
+  net: [['messages', 'Messages'], ['flows', 'Flows'], ['endpoints', 'Endpoints']],
+};
+const MORE = [
+  ['search', 'Search everything', 'every documented entry'], ['kb', 'Knowledge', 'coverage, all entries, the agent’s changes, export'],
+  ['formats', 'Formats', 'Kaitai specs and their parses'], ['frame', 'Render', 'the frame: passes in order'],
+  ['assets', 'Assets', 'Steam builds, binaries, files'], ['commands', 'Console commands', 'debug console catalogue'],
+  ['headers', 'Headers', 'project headers used by check'], ['settings', 'Settings', 'engine, binaries, compilers, loop, status'],
+];
 function drawSheet() {
   if (!S.sheet) return;
-  const tabs = [['setup', 'Setup'], ['kb', 'Knowledge'], ['assets', 'Assets'], ['fns', 'Functions'], ['classes', 'Classes'], ['headers', 'Headers']];
-  if (S.tab === 'kb') kbImportOnce();
-  const body = S.tab === 'kb' ? knowledgeTab(kbCtx) : S.tab === 'assets' ? assetsTab(assetsCtx) : S.tab === 'fns' ? fnsTab() : S.tab === 'classes' ? classesTab(S, classCtx) : S.tab === 'headers' ? headersTab() : setupTab();
-  S.sheet.box.replaceChildren(h('div.sheet',
-    h('header', h('div.tabs', tabs.map(([id, label]) => h('button' + (S.tab === id ? '.on' : ''), { onclick: () => { S.tab = id; drawSheet(); } }, label))), h('button.small.ghost', { onclick: closeSheet }, 'Close')),
+  if (LEGACY[S.tab]) { const [t, sub] = LEGACY[S.tab]; S.tab = t; S.sub[t] = sub; }
+  const go = (tab, sub) => { S.tab = tab; if (sub !== undefined) S.sub[tab] = sub; drawSheet(); };
+  kbImportOnce();
+  let title = '', body, subnav = null;
+  const tab = S.tab;
+  if (SUBS[tab]) {
+    const cur = S.sub[tab] || SUBS[tab][0][0];
+    subnav = h('div.seg', SUBS[tab].map(([id, label]) => h('button' + (cur === id ? '.on' : ''), { onclick: () => go(tab, id) }, label)));
+    title = { code: 'Code', types: 'Types', net: 'Network' }[tab];
+    body = tab === 'code' ? (cur === 'fns' ? fnsTab() : cur === 'runtime' ? kbShow(kbCtx, 'code/commands', { view: 'list', kind: 'command' }) : kbShow(kbCtx, 'code/files', { view: 'list', kind: 'file' }))
+      : tab === 'types' ? (cur === 'classes' ? classesTab(S, classCtx) : cur === 'ecs' ? kbShow(kbCtx, 'types/ecs', { view: 'ecs' }) : kbShow(kbCtx, 'types/doc', { view: 'list', kind: 'type' }))
+      : (cur === 'flows' ? kbShow(kbCtx, 'net/flows', { view: 'list', kind: 'flow' }) : cur === 'endpoints' ? kbShow(kbCtx, 'net/endpoints', { view: 'list', kind: 'endpoint' }) : kbShow(kbCtx, 'net/messages', { view: 'messages' }));
+  } else if (tab === 'more') {
+    const sub = S.sub.more;
+    if (!sub) { title = 'More'; body = moreHub(go); }
+    else {
+      title = (MORE.find((m) => m[0] === sub) || [, 'More'])[1];
+      const back = h('button.small.ghost', { style: { marginBottom: '6px' }, onclick: () => go('more', null) }, '‹ More');
+      const inner = sub === 'kb' ? kbShow(kbCtx, 'more/kb', {}) : sub === 'search' ? kbShow(kbCtx, 'more/search', { view: 'list', q: '' }) : sub === 'formats' ? kbShow(kbCtx, 'more/formats', { view: 'list', kind: 'format' })
+        : sub === 'frame' ? kbShow(kbCtx, 'more/frame', { view: 'frame' }) : sub === 'commands' ? kbShow(kbCtx, 'more/commands', { view: 'list', kind: 'command' }) : sub === 'assets' ? assetsTab(assetsCtx) : sub === 'headers' ? headersTab() : setupTab();
+      body = [back, ...[].concat(inner)];
+    }
+  } else { title = 'Home'; body = homeTab(go); }
+  const nav = [['home', 'Home', '⌂'], ['code', 'Code', '{ }'], ['types', 'Types', '▤'], ['net', 'Network', '⇄'], ['more', 'More', '⋯']];
+  S.sheet.box.replaceChildren(h('div.ws',
+    h('header', h('div.grow', { style: { fontWeight: 700, fontSize: '17px' } }, title), h('span.small.muted', S.engine?.target ? (S.engine.target.imageName && S.engine.target.imageName !== 'main' ? S.engine.target.imageName : S.project.binary?.name || '') : ''), h('button.small.ghost', { onclick: closeSheet }, 'Close')),
+    subnav,
     h('div.body', body),
+    h('nav.bnav', nav.map(([id, label, icon]) => h('button' + (tab === id ? '.on' : ''), { onclick: () => { if (id === 'more' && tab === 'more') S.sub.more = null; go(id); } }, h('span.ic', icon), h('span', label)))),
   ));
 }
 
+function moreHub(go) {
+  return [h('div.list', MORE.map(([id, label, about]) => h('button.item', { onclick: () => go('more', id) }, h('div.row', h('div.grow', h('div', { style: { fontWeight: 600 } }, label), h('div.small.muted', about)), h('span.muted', '›')))))];
+}
+
+// Home: the loop, what is documented, what is next, what the agent found.
+let homeTodo = null, homeTodoAt = 0;
+function homeTab(go) {
+  const t = S.engine?.target;
+  if (!t) return [h('div.card', h('b', S.engineState === 'ready' ? 'Load the game binary' : 'Set up the engine'), h('div.small.muted', { style: { margin: '4px 0 8px' } }, 'The compiler, disassembler and the game’s dylib are needed before the agent can work.'), h('button.primary', { onclick: () => go('more', 'settings') }, 'Open settings'))];
+  const kb = KBASE, st = kb.ready ? kb.stats() : { total: 0, kinds: {}, confidence: {} };
+  const p = S.project.progress(gameTotal(t));
+  const last = (S.project.log || []).slice(-1)[0];
+  const state = S.paused ? 'Paused' : S.running ? 'Running' : 'Idle';
+  if (kb.ready && (!homeTodo || Date.now() - homeTodoAt > 120e3)) { homeTodoAt = Date.now(); tools().todo({ args: '' }).then((r) => { homeTodo = r.output.split('\n').slice(1, 4).map((l) => l.replace(/^\s*\d+\.\s*/, '')); drawSheet(); }).catch(() => {}); }
+  const task = h('input', { type: 'text', placeholder: 'Give the agent a task' });
+  const area = (label, kind, total) => { const n = st.kinds[kind] || 0; const done = kb.ready ? kb.list(kind).filter((e) => e.confidence === 'verified').length : 0; return h('div', { style: { margin: '6px 0' } }, h('div.row', h('span.small.grow', label), h('span.small.muted', `${done} verified / ${n}${total ? ' of ' + total : ''}`)), h('div.bar', h('i', { style: { width: Math.max(0.5, (100 * done) / Math.max(1, total || n)) + '%' } }))); };
+  return [
+    h('div.card', h('div.row', h('span.tag.' + (S.paused ? 'warn' : S.running ? 'run' : ''), state), h('span.small.muted.grow', `round ${S.project.autoSteps || 0}`), h('button.small', { onclick: () => { S.paused = !S.paused; drawAll(); } }, S.paused ? 'Resume' : 'Pause')),
+      last ? h('div.small.cmd', { style: { margin: '6px 0' } }, last.summary || last.text || '') : null,
+      h('div.row', { style: { marginTop: '6px' } }, h('div.grow', task), h('button.primary', { onclick: async () => { const v = task.value.trim(); if (!v) return; const r = await send(v); if (r?.ok) { task.value = ''; toast('Sent to the agent.'); } } }, 'Send'))),
+    h('div.section', h('h3', 'Documented'),
+      area('ECS components', 'component'), area('Systems', 'system'), area('Network messages', 'message'), area('Types', 'type'), area('Data formats', 'format'), area('Render passes', 'pass'),
+      h('div', { style: { margin: '6px 0' } }, h('div.row', h('span.small.grow', 'Functions matched'), h('span.small.muted', `${p.matched} / ${p.total}`)), h('div.bar', h('i', { style: { width: Math.max(0.5, (100 * p.matched) / Math.max(1, p.total)) + '%' } }))),
+      !st.kinds.component ? h('button.small.primary', { style: { marginTop: '6px' }, onclick: () => kbCtx.buildCatalogues() }, 'Build catalogues from the binary') : null),
+    h('div.section', h('h3', 'Next up'), homeTodo ? homeTodo.map((x) => h('div.small', { style: { margin: '4px 0' } }, '• ' + x)) : h('div.small.muted', 'Working it out…')),
+    h('div.section', h('div.row', h('h3.grow', { style: { margin: 0 } }, 'Recent findings'), h('button.small.ghost', { onclick: () => go('more', 'kb') }, 'All activity')),
+      kb.ready ? kb.history({ by: 'agent', limit: 5 }).map((l) => h('div.small', { style: { margin: '4px 0' } }, h('span.tag.' + ({ verified: 'ok', partial: 'warn', unverified: 'bad' }[l.after?.confidence] || ''), l.after?.confidence || 'removed'), ' ', l.id)) : null),
+  ];
+}
 
 let steamTimer = null;
 function steamRedraw() { if (S.sheet && S.tab === 'assets' && !steamTimer) { steamTimer = setTimeout(() => { steamTimer = null; drawSheet(); }, 250); } }
@@ -493,7 +559,7 @@ const assetsCtx = {
 };
 
 // Knowledge tab: on first open with the engine ready, import what the harness already knows (source files, Objective-C classes, headers, notes).
-const kbCtx = { kb: KBASE, kaitai: KAITAI, getAsset: (p) => getAsset(p), buildCatalogues: () => tools().catalogue({ args: '', sections: {} }).then((r) => toast(r.summary)).catch((e) => toast(e.message)), toast, redraw: () => { if (S.sheet && S.tab === 'kb') drawSheet(); } };
+const kbCtx = { kb: KBASE, kaitai: KAITAI, getAsset: (p) => getAsset(p), buildCatalogues: () => tools().catalogue({ args: '', sections: {} }).then((r) => toast(r.summary)).catch((e) => toast(e.message)), toast, redraw: () => { if (S.sheet) drawSheet(); } };
 let kbImporting = false;
 function kbImportOnce() {
   if (kbImporting || !S.engine?.target) return;

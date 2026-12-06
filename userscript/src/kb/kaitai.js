@@ -2,7 +2,7 @@
 // specs compiled to JavaScript in debug mode, and parses turned into a flat list of fields with byte ranges
 // for the parse tree and the hex overlay.
 import * as YAML from 'js-yaml';
-import KaitaiStream from 'kaitai-struct/KaitaiStream';
+import KaitaiStream from 'kaitai-struct/KaitaiStream.js';
 import { unzlibSync } from 'fflate';
 
 // `process: zlib` in a spec: inflate with fflate instead of Node's zlib (the runtime's own path needs require()).

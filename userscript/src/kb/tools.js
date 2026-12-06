@@ -172,6 +172,7 @@ export function makeKbTools(env) {
         const ev = [...r.evidence, ...kept, ...own];
         const warnings = [...openQuestions(kind, data), ...r.warnings];
         const { entity, created } = await kb.put({ kind, name, title, data, evidence: ev, warnings }, { by: 'agent', note: body.note || (before?.by === 'import' ? 'corrected a catalogue entry' : '') });
+        if (kind === 'header' && typeof data.text === 'string') { ctx.project.headers[data.path || name] = data.text; ctx.save?.(); } // the header check compiles
         const changed = before ? Object.keys(given).filter((k) => JSON.stringify(before.data[k]) !== JSON.stringify(data[k])) : [];
         return { output: `${created ? 'Created' : 'Updated'} ${entity.id} (${entity.confidence})${changed.length ? ': changed ' + changed.join(', ') : ''}.${warnings.length ? '\nStill open: ' + warnings.join('; ') : ''}${!ev.length ? '\nNo evidence: cite functions (fields that take a function) or add "evidence": ["…"] so it is not left unverified.' : ''}`, summary: `${created ? 'created' : 'updated'} ${entity.confidence}` };
       }
@@ -213,6 +214,7 @@ export function makeKbTools(env) {
         const e = kb.resolve(m[2], 'type'); if (!e) throw new Error(`No documented type "${m[2]}".`);
         const path = e.data.header || `types/${e.name.replace(/::/g, '/')}.h`;
         ctx.project.headers[path] = typeHeader(e.data, e.name); ctx.save?.();
+        await kb.put({ kind: 'header', name: path, data: { path, text: ctx.project.headers[path], types: [e.name] }, evidence: [{ type: 'compile', ref: path, note: 'generated from type ' + e.name }] }, { by: 'agent', merge: true });
         return { output: `Wrote ${path} (${ctx.project.headers[path].split('\n').length} lines); include it with #include "${path}".`, summary: 'header written' };
       }
       if (!a) {

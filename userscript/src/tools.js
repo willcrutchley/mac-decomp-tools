@@ -329,6 +329,7 @@ export function makeTools(ctx) {
         const was = ctx.project.headers[name];
         ctx.project.headers[name] = sections.content + '\n';
         ctx.save();
+        if (ctx.kb) await ctx.kb.put({ kind: 'header', name, data: { path: name, text: ctx.project.headers[name] }, evidence: [{ type: 'compile', ref: name, note: 'used by check' }] }, { by: 'agent', merge: true }).catch(() => {}); // the store mirrors the project headers
         return { output: `${was == null ? 'Created' : 'Replaced'} ${name} (${sections.content.split('\n').length} lines). #include "${name}" to use it.`, summary: was == null ? 'created' : 'replaced' };
       }
       const h = ctx.project.headers[name];

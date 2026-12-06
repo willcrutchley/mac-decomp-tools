@@ -12,6 +12,13 @@ const TAG = { verified: 'ok', partial: 'warn', unverified: 'bad' };
 const conf = (c) => h('span.tag.' + (TAG[c] || ''), c);
 const when = (t) => { const d = Date.now() - t; return d < 60e3 ? 'just now' : d < 3600e3 ? Math.round(d / 60e3) + ' min ago' : d < 86400e3 ? Math.round(d / 3600e3) + ' h ago' : new Date(t).toLocaleDateString('en-GB'); };
 
+/** Show the Knowledge views as part of another screen: `key` names the place, `preset` its starting view. */
+let shownKey = null;
+export function kbShow(ctx, key, preset = {}) {
+  if (key !== shownKey) { shownKey = key; Object.assign(ui, { view: 'home', kind: null, q: '', sel: null, back: [], ...preset }); }
+  return knowledgeTab(ctx);
+}
+
 export function knowledgeTab(ctx) {
   const { kb, redraw, toast } = ctx;
   if (!kb) return [h('div.small.muted', 'The knowledge store is not available.')];

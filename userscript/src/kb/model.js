@@ -17,6 +17,12 @@ export const KINDS = {
   pass: { label: 'Render pass', about: 'order in the frame, inputs, outputs, technique', fields: '{order, inputs:[target], outputs:[target], technique, functions:[fn]}', refs: { functions: 'fn' } },
   thread: { label: 'Thread', about: 'a thread or worker pool and what runs on it', fields: '{create:fn, runs:[fn|system]}', refs: { create: 'fn' } },
   command: { label: 'Console command', about: 'a debug console command', fields: '{help, args, handler:fn, file, users:[fn]}', refs: { handler: 'fn', users: 'fn', file: 'file' } },
+  layout: { label: 'GUI layout', about: 'a GUI layout (assets/gui/layouts/*.json) and the screen class that loads it', fields: '{asset, screen:type, loader:fn, elements:[{id, kind, binding}], notes}', refs: { screen: 'type', loader: 'fn' } },
+  string: { label: 'Localised string', about: 'a GUI_ string id, its text and the code that shows it', fields: '{text, users:[fn], context}', refs: { users: 'fn' } },
+  sound: { label: 'Audio event', about: 'a Wwise event, its bank and the code that posts it', fields: '{bank, rtpcs:[name], posters:[fn]}', refs: { posters: 'fn' } },
+  schema: { label: 'Data schema', about: 'a JSON Schema over msgpack/JSON game data (archetypes, settings) and the code that reads it', fields: '{asset, schema, readers:[fn], references:[schema]}', refs: { readers: 'fn', references: 'schema' } },
+  technique: { label: 'Render technique', about: 'a .tzfx.json effect: parameters, passes and the code that uses it', fields: '{asset, parameters:[{name, type}], passes:[pass], users:[fn]}', refs: { passes: 'pass', users: 'fn' } },
+  setting: { label: 'Setting', about: 'a jsonsettings value: name, type, default, where it is read', fields: '{group, type, default, readers:[fn]}', refs: { readers: 'fn' } },
   library: { label: 'Library', about: 'third-party code linked into a binary', fields: '{version, source, functions}', refs: {} },
   page: { label: 'Page', about: 'prose that links entities with [[kind:name]]', fields: '{text}', refs: {} },
 };

@@ -67,6 +67,19 @@ await run('kb', 'set system AttributeSystem', { json: '{"remove": ["uses"], "ord
 await run('kb', 'get system:AttributeSystem', {}, /\*\*order\*\*: 12/);
 await run('kb', 'mv command:bind bindings', {}, /Renamed command:bind to command:bindings/);
 await run('kb', 'rm command:bindings', {}, /Removed command:bindings/);
+// every kind can be created and then patched field by field
+const { KINDS } = await import('../src/kb/model.js');
+for (const k of Object.keys(KINDS)) {
+  if (k === 'type' || k === 'page') continue;
+  const r1 = await tools.kb({ args: `set ${k} dc_patch_${k}`, sections: { json: '{"notes": "first", "evidence": ["test"]}' } });
+  const r2 = await tools.kb({ args: `set ${k} dc_patch_${k}`, sections: { json: '{"extra": 1}' } });
+  const e = kb.getKind(k, `dc_patch_${k}`);
+  if (!/Created/.test(r1.output) || !/changed extra/.test(r2.output) || e.data.notes !== 'first' || e.data.extra !== 1) { fails++; console.log('!!! patch failed for kind', k, r1.output, r2.output); }
+}
+await run('kb', 'set header dc_patch.h', { json: '{"path": "dc_patch.h", "text": "#define DC 1\\n"}' }, /Created header:dc_patch.h/);
+if (project.headers['dc_patch.h'] !== '#define DC 1\n') { fails++; console.log('!!! header not synced to the project'); }
+await run('type', 'set GameWindow', { json: '{"notes": "the launcher window controller"}' }, /Updated type GameWindow/);
+await run('kb', 'set file engine_unity.cpp', { json: '{"layer": "engine", "notes": "unity build of native/src/engine"}' }, /Updated file:engine_unity.cpp/);
 const KSY = 'meta: {id: hdr, endian: le}\nseq:\n  - {id: magic, contents: [0x56, 0x5a]}\n  - {id: count, type: u2}\n  - {id: items, type: item, repeat: expr, repeat-expr: count}\ntypes:\n  item:\n    seq:\n      - {id: len, type: u1}\n      - {id: name, type: str, size: len, encoding: ascii}\n';
 await run('ksy', 'set hdr', { ksy: 'meta: {id: hdr}\nseq:\n  - {id: a, type: nosuchtype}\n' }, /Not saved: Kaitai/);
 await run('ksy', 'set hdr', { ksy: KSY }, /Created format hdr/);

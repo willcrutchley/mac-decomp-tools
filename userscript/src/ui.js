@@ -47,6 +47,15 @@ pre{margin:0;white-space:pre;overflow:auto;-webkit-overflow-scrolling:touch;back
 .launcher{position:fixed;right:14px;bottom:calc(96px + env(safe-area-inset-bottom));z-index:2147483000;width:48px;height:48px;border-radius:24px;display:grid;place-items:center;font:700 13px/1 var(--mono);background:var(--accent);color:#fff;border:none;box-shadow:0 6px 20px rgba(0,0,0,.25)}
 .launcher .dot{position:absolute;top:6px;right:6px;width:9px;height:9px;border-radius:5px;background:var(--warn)}
 .sheet{position:fixed;left:0;right:0;bottom:0;z-index:2147483001;max-height:88vh;height:88vh;background:var(--bg);border-radius:18px 18px 0 0;box-shadow:0 -10px 40px rgba(0,0,0,.3);display:flex;flex-direction:column;padding-bottom:env(safe-area-inset-bottom)}
+.ws{position:fixed;inset:0;z-index:2147483001;background:var(--bg);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}
+.ws header{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.ws .seg{display:flex;gap:4px;padding:8px 12px 0;overflow-x:auto}
+.ws .seg button{border:none;background:var(--soft);border-radius:8px;padding:6px 12px;font-size:13px;color:var(--muted);font-weight:600}
+.ws .seg button.on{background:var(--accent);color:#fff}
+.bnav{display:flex;border-top:1px solid var(--line);padding:4px 4px calc(4px + env(safe-area-inset-bottom));background:var(--bg)}
+.bnav button{flex:1;display:flex;flex-direction:column;align-items:center;gap:1px;border:none;background:none;padding:4px 0;font-size:10.5px;color:var(--muted)}
+.bnav button .ic{font-size:16px;line-height:1.2}
+.bnav button.on{color:var(--accent)}
 .sheet header{display:flex;align-items:center;gap:6px;padding:10px 12px;border-bottom:1px solid var(--line)}
 .tabs{display:flex;gap:4px;flex:1;overflow-x:auto}
 .tabs button{border:none;background:none;padding:6px 10px;border-radius:8px;color:var(--muted);font-weight:600}
