@@ -33,4 +33,18 @@ public:
 }
 #endif''')
 wrap('lib/Support/ThreadPool.cpp', '')
+# wasi-libc defines the LFS64 names (fopen64, stat64...) as macros for the plain ones; in
+# TargetLibraryInfo they are enumerators of their own, so the macros make duplicate enumerators.
+import glob
+UNDEF = '#ifdef __wasi__ /* WASI-LFS64 */\n' + ''.join(f'#undef {x}\n' for x in
+  'fopen64 fseeko64 fstat64 fstatvfs64 ftello64 lstat64 open64 stat64 statvfs64 tmpfile64'.split()) + '#endif\n'
+for f in glob.glob(os.path.join(SRC, 'include/llvm/**/TargetLibraryInfo.*'), recursive=True):
+    t = open(f, encoding='utf-8', errors='surrogateescape').read()
+    if 'WASI-LFS64' in t: continue
+    if f.endswith('.def'):
+        t = UNDEF + t
+    else:  # after the includes, before the enum
+        k = t.find('namespace llvm')
+        t = t[:k] + UNDEF + t[k:]
+    open(f, 'w', encoding='utf-8', errors='surrogateescape').write(t); n += 1
 print(f'port-old-llvm: {n} edits')

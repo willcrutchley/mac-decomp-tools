@@ -4,7 +4,7 @@ import { h, makeHost, diffPre, toast, setTheme } from './ui.js';
 import { isDcBlock, parseBlock, brief, resultsMessage, foldSummary, marker } from './protocol.js';
 import { makeTools } from './tools.js';
 import { loadProject, saveProject, loadSettings, saveSettings, blobGet, blobSet, kvGet, kvSet, Project } from './store.js';
-import { installEngine, installEngineFromFiles, engineInstalled, loadEngineAssets } from './assets.js';
+import { installEngine, installEngineFromFiles, engineInstalled, loadEngineAssets, extraCompilerAssets } from './assets.js';
 import { Engine } from '../../engine/src/engine.js';
 import { LIBS, libById, classifyAll, libManifest } from './libs.js';
 import { fetchLibSource, libSourceGet } from './assets.js';
@@ -43,7 +43,7 @@ function startEngine() {
     try {
       const assets = await loadEngineAssets((label, f) => { S.engineMsg = `Loading ${label}…`; S.progress = { label: S.engineMsg, f }; drawSheet(); });
       stage = 'starting compiler/disassembler';
-      const eng = await new Engine().init(assets);
+      const eng = await new Engine().init({ ...assets, extraCompilers: extraCompilerAssets((label, f) => { S.progress = f >= 1 ? null : { label, f }; drawSheet(); }) });
       const bin = await blobGet('binary');
       if (bin) {
         S.engineMsg = 'Reading the binary…'; drawSheet();

@@ -1,7 +1,7 @@
 // Execute dc commands against the engine and the project. Each returns {output, summary, data}.
 import { kvGet, kvSet } from './store.js';
 import { PAGER } from './protocol.js';
-import { LIBS, libById, classifyAll, classify, CATEGORY, libManifest, libReproduced, LIB_INCLUDE, libHeaderIndex } from './libs.js';
+import { LIBS, libById, classifyAll, classify, CATEGORY, libManifest, libReproduced, LIB_INCLUDE, libHeaderIndex, COMPILERS } from './libs.js';
 import { buildClasses, splitTop, parseFunctionName, stripTemplateArgs } from '../../engine/src/classes.js';
 import { fetchLibSource, libSourceGet, libSourceState } from './assets.js';
 
@@ -334,6 +334,7 @@ export function makeTools(ctx) {
         `source: ${l.source}`,
         l.archive ? `fetch with: libfetch ${id}   (${state === 'ok' ? 'on this device, verified against the expected hashes' : state === 'stale' ? 'stored copy is an older version; it is downloaded again on next use' : 'not downloaded yet'})` : 'no public source to fetch',
         `how it was built: ${l.flags}${l.lang ? `  (language ${l.lang}, ${l.opt})` : ''}`,
+        `libcheck compiles it with: ${l.compiler ? COMPILERS[l.compiler].label + ' (downloaded on first use)' : 'the game compiler (Apple clang 10)'}${l.visibility === 'default' ? ', default symbol visibility' : ''}`,
         `match against this binary: ${l.match}`,
         (() => { const m = libManifest()[id]; return m ? `reproduced byte-for-byte from upstream source (measured offline): ${m.exact.length} of ${m.members.length} functions; build: ${m.build}; tried: ${(m.tried || []).join('; ')}` : ''; })(),
         l.changes ? `what Turbulenz changed: ${l.changes}` : (l.archive ? 'what Turbulenz changed: nothing found (stock upstream source)' : ''),
@@ -354,7 +355,7 @@ export function makeTools(ctx) {
     async libcheck({ args }) {
       const [id, file, ...rest] = (args || '').trim().split(/\s+/);
       const l = libById((id || '').toLowerCase());
-      if (!l || !file) throw new Error('usage: libcheck <library> <file|all> [opt=-O0] [lang=c]  (a file path from `libfetch`; `all` compiles the library as one unit where supported)');
+      if (!l || !file) throw new Error('usage: libcheck <library> <file|all> [opt=-O0] [lang=c] [compiler=xcode63|xcode7|xcode73|xcode82|xcode92|default]  (a file path from `libfetch`; `all` compiles the library as one unit where supported)');
       let own = await libSourceGet(l.id);
       if (!own && (await libSourceState(l.id)) === 'stale') { ctx.onProgress?.(`${l.name}: stored source is not the expected version, downloading it again…`, 0.05); await fetchLibSource(l, ctx.onProgress); own = await libSourceGet(l.id); }
       if (!own) throw new Error(`No ${l.name} source on this device yet. Run \`libfetch ${l.id}\` first.`);
@@ -362,22 +363,34 @@ export function makeTools(ctx) {
       for (const [p, text] of Object.entries(own)) headers[`lib/${l.id}/${p}`] = text;
       for (const [to, from] of Object.entries(l.aliases || {})) if (own[from] && !own[to]) headers[`lib/${l.id}/${to}`] = own[from];
       for (const d of l.deps || []) { let ds = await libSourceGet(d); if (!ds && libById(d)?.archive) { await fetchLibSource(libById(d), ctx.onProgress); ds = await libSourceGet(d); } if (ds) for (const [p, text] of Object.entries(ds)) headers[`lib/${d}/${p}`] = text; }
-      const opt = (rest.find((x) => x.startsWith('opt=')) || '').slice(4) || l.opt || '-O3';
-      const lang = (rest.find((x) => x.startsWith('lang=')) || '').slice(5) || l.lang || (/\.c$/.test(file) ? 'c' : 'objective-c++');
+      const isCxx = /\.(cc|cpp|cxx)$/.test(file);
+      const prof = isCxx && l.cxx ? { ...l, ...l.cxx, cflags: [...(l.cflags || []), ...(l.cxx.cflags || [])] } : l;
+      const opt = (rest.find((x) => x.startsWith('opt=')) || '').slice(4) || prof.opt || '-O3';
+      const lang = (rest.find((x) => x.startsWith('lang=')) || '').slice(5) || prof.lang || (/\.c$/.test(file) ? 'c' : 'objective-c++');
+      const wantComp = (rest.find((x) => x.startsWith('compiler=')) || '').slice(9) || prof.compiler || 'default';
       const dirs = new Set(['']); for (const id2 of [l.id, ...(l.deps || [])]) for (const sub of ['', '/include', '/lib', '/src', '/crypto/include', '/lib/vtls']) dirs.add(`/proj/include/lib/${id2}${sub}`);
-      const extra = [opt, ...[...dirs].filter(Boolean).flatMap((d) => ['-I', d]), '-D', 'HAVE_CONFIG_H=0'];
+      const extra = [opt, ...[...dirs].filter(Boolean).flatMap((d) => ['-I', d])];
       const unity = file === 'all' && l.unity;
       const path = `lib/${l.id}/${file.replace(/^\/+/, '')}`;
       if (!unity && !headers[path]) throw new Error(`${file} is not in the stored ${l.name} source. Some paths: ${Object.keys(own).filter((p) => /\.c$/.test(p)).slice(0, 12).join(', ')}`);
-      ctx.onProgress?.('Compiling ' + file + '…', 0.2);
       const src = unity ? l.unity.split(/\s+/).map((f) => `#include "lib/${l.id}/${f}"`).join('\n') + '\n' : `#include "${path}"\n`;
-      const r = await ctx.engine.check(src, [], { headers, lang, extra: [...extra.filter((x) => x !== '-D' && x !== 'HAVE_CONFIG_H=0'), ...(l.cflags || [])], report: { context: 1, maxLines: 40 } });
+      const opts = { headers, lang, extra: [...extra, ...(prof.cflags || [])], visibility: prof.visibility, stackProtector: prof.stackProtector, report: { context: 1, maxLines: 40 } };
+      let used = wantComp, note = '';
+      ctx.onProgress?.('Compiling ' + file + '…', 0.2);
+      let r;
+      try { r = await ctx.engine.check(src, [], { ...opts, compiler: wantComp }); }
+      catch (e) {
+        if (wantComp === 'default') throw e;
+        note = `(${COMPILERS[wantComp]?.label || wantComp} is not available: ${String(e.message).split('\n')[0]}. Used the game's compiler instead, so expect fewer exact matches.)\n`;
+        used = 'default';
+        r = await ctx.engine.check(src, [], { ...opts, compiler: 'default' });
+      }
       ctx.onProgress?.('', 1);
       if (!r.ok) return { output: `Compile failed:\n${r.errors.slice(0, 5000)}`, summary: 'compile error' };
       const done = r.results.filter((x) => !x.missing && x.targetCount >= 3);
       const exact = done.filter((x) => x.exact).length;
       const worst = done.filter((x) => !x.exact).sort((a, b) => a.ratio - b.ratio).slice(0, 5);
-      return { output: `${file} at ${opt} (${lang}): ${exact} of ${done.length} functions byte-identical (${r.results.filter((x) => x.missing).length} named functions not found in your object).\n` + worst.map((x) => `≈ ${x.fn.pretty || x.fn.name}: ${pct(x.ratio)}\n${x.text}`).join('\n\n'), summary: `${exact}/${done.length} exact` };
+      return { output: note + `${file} with ${used === 'default' ? 'the game compiler (Apple clang 10)' : COMPILERS[used]?.label || used} at ${opt} (${lang}): ${exact} of ${done.length} functions byte-identical (${r.results.filter((x) => x.missing).length} named functions not found in your object).\n` + worst.map((x) => `≈ ${x.fn.pretty || x.fn.name}: ${pct(x.ratio)}\n${x.text}`).join('\n\n'), summary: `${exact}/${done.length} exact` };
     },
 
     async classes({ args }) {

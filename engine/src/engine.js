@@ -59,6 +59,23 @@ function cc1Base({ input, output, lang, extra }) {
   ];
 }
 
+/**
+ * Adjust the game's cc1 line for a library built outside the game target.
+ * visibility: 'default' drops -fvisibility hidden (and the inline variant); stackProtector: true/false
+ * forces it on/off; sysPrefix: where another compiler's own builtin and libc++ headers live.
+ */
+export function editArgs(args, { visibility, stackProtector, sysPrefix } = {}) {
+  let a = args.slice();
+  if (visibility === 'default') {
+    const i = a.indexOf('-fvisibility'); if (i >= 0 && a[i + 1] === 'hidden') a.splice(i, 2);
+    a = a.filter((x) => x !== '-fvisibility-inlines-hidden');
+  }
+  if (stackProtector === false) { const i = a.indexOf('-stack-protector'); if (i >= 0) a.splice(i, 2); }
+  if (stackProtector === true && !a.includes('-stack-protector')) a.splice(a.indexOf('-o'), 0, '-stack-protector', '1');
+  if (sysPrefix) a = a.map((x) => (x === '/sys/clang' ? sysPrefix + '/clang' : x === '/sys/clang/include' ? sysPrefix + '/clang/include' : x === '/sys/libcxx/include/c++/v1' ? sysPrefix + '/libcxx/include' : x));
+  return a;
+}
+
 export class Engine {
   /**
    * assets: {iced: Uint8Array, clang: WebAssembly.Module, cxxfilt: WebAssembly.Module, sysFiles: {path: Uint8Array}}
@@ -67,10 +84,13 @@ export class Engine {
     await initX86(assets.iced);
     this.clang = assets.clang || null;
     this.cxxfilt = assets.cxxfilt || null;
+    this.sysFilesRaw = assets.sysFiles || {};
     this.sysTree = assets.sysFiles ? buildTree(assets.sysFiles) : new Map();
+    this._sysTrees = {};
     this.sysPaths = new Set(Object.keys(assets.sysFiles || {}));
     // Other Apple clang versions (the prebuilt libraries were built with older Xcodes):
-    // {name: {label, load: async () => WebAssembly.Module}}; compiled on first use.
+    // {name: {label, load: async () => WebAssembly.Module, loadSys?: async () => {relPath: bytes}}};
+    // loaded on first use. loadSys gives the compiler's own headers: clang/include/..., libcxx/include/...
     this.extraCompilers = assets.extraCompilers || {};
     this._extraMods = {};
     this._dropArgs = {}; // per compiler: cc1 flags it does not know
@@ -83,6 +103,19 @@ export class Engine {
     const c = this.extraCompilers[name];
     if (!c) throw new Error(`Unknown compiler "${name}" (have: ${this.compilers().join(', ')})`);
     return (this._extraMods[name] = await c.load());
+  }
+
+  /** The header tree a compiler sees, and where its own headers are (null: the game compiler's). */
+  async _compilerSys(name) {
+    const c = name && name !== 'default' ? this.extraCompilers[name] : null;
+    if (!c?.loadSys) return { tree: this.sysTree, prefix: null };
+    if (!this._sysTrees[name]) {
+      const own = await c.loadSys(), prefix = '/sys/x-' + name.replace(/[^\w.-]/g, '_');
+      const files = { ...this.sysFilesRaw };
+      for (const [p, b] of Object.entries(own)) files[prefix + '/' + p.replace(/^\/+/, '')] = b;
+      this._sysTrees[name] = { tree: buildTree(files), prefix };
+    }
+    return this._sysTrees[name];
   }
 
   compilers() { return ['default', ...Object.keys(this.extraCompilers)]; }
@@ -109,18 +142,20 @@ export class Engine {
    * Compile one translation unit. headers: {"name.h": text} placed in /proj/include.
    * Returns {ok, obj (ObjectFile), errors (stderr), ms}.
    */
-  async compile(source, { headers = {}, lang = 'objective-c++', extra = [], compiler = 'default', dropArgs = [] } = {}) {
+  async compile(source, { headers = {}, lang = 'objective-c++', extra = [], compiler = 'default', dropArgs = [], visibility, stackProtector } = {}) {
     if (!this.clang) throw new Error('The compiler is not loaded yet (Setup → Download engine).');
     const mod = await this._compilerModule(compiler);
+    const sys = await this._compilerSys(compiler);
     const files = { '/work/unit.cpp': source };
     for (const [n, t] of Object.entries(COMPAT_HEADERS)) files['/sys/sdk/usr/include/' + n] = t; // headers the sysroot lacks
     for (const [n, t] of Object.entries(headers)) files['/proj/include/' + n.replace(/^\/+/, '')] = t;
-    const root = overlay(this.sysTree, files);
+    const root = overlay(sys.tree, files);
+    const args = editArgs(cc1Args({ lang, extra }), { visibility, stackProtector, sysPrefix: sys.prefix });
     // Older compilers reject cc1 flags that newer ones know: drop each one they name and retry.
     const drop = (this._dropArgs[compiler] ||= new Set());
     let r;
     for (let tries = 0; ; tries++) {
-      r = await runWasi(mod, cc1Args({ lang, extra }).filter((a) => !drop.has(a) && !dropArgs.includes(a)), { root });
+      r = await runWasi(mod, args.filter((a) => !drop.has(a) && !dropArgs.includes(a)), { root });
       const m = /unknown argument: '([^']+)'/.exec(r.stderr || '');
       if (r.code === 0 || !m || drop.has(m[1]) || tries > 8) break;
       drop.add(m[1]);

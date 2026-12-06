@@ -1,7 +1,7 @@
 // Download the engine (compiler, demangler, disassembler, headers) once and keep it in IndexedDB.
 import { blobGet, blobSet, kvGet, kvSet } from './store.js';
 import { gunzip, untar, toAB } from '../../engine/src/tar.js';
-import { libFiles, libById } from './libs.js';
+import { libFiles, libById, COMPILERS, COMPILER_BASE } from './libs.js';
 
 /* global GM */
 /** One GM.xmlHttpRequest attempt. kind: arraybuffer | blob | text (text is read byte-for-byte). */
@@ -281,4 +281,47 @@ export async function libSourceGet(id) {
 export async function libSourceState(id) {
   if (!(await kvGet('libsrc:' + id))) return 'none';
   return (await libSourceGet(id)) ? 'ok' : 'stale';
+}
+
+
+// ---- the older Apple compilers the bundled libraries were built with (downloaded on first use) ----
+/** One release asset, kept in IndexedDB, checked against the SHA-256 this build of the script expects. */
+async function compilerFile(name, want, progress) {
+  const key = 'compiler:' + name;
+  let gz = await blobGet(key);
+  if (gz && want && (await sha256(gz)) !== want) gz = null; // an older copy: download the expected one
+  if (!gz) {
+    progress?.(`Downloading ${name}…`, 0.05);
+    gz = await download(COMPILER_BASE + name, (f) => progress?.(`Downloading ${name}…`, 0.05 + f * 0.85));
+    if (want) {
+      const got = await sha256(gz);
+      if (got !== want) throw new Error(`${name}: downloaded file has SHA-256 ${got.slice(0, 12)}…, expected ${want.slice(0, 12)}…; not used`);
+    }
+    await blobSet(key, gz);
+  }
+  return gz;
+}
+
+/** {id: {label, load, loadSys?}} for Engine.init's extraCompilers. */
+export function extraCompilerAssets(progress) {
+  const out = {};
+  for (const [id, c] of Object.entries(COMPILERS)) {
+    out[id] = {
+      label: c.label,
+      load: async () => {
+        const gz = await compilerFile(`clang-${c.tag}.wasm.gz`, c.sha256, progress);
+        progress?.(`Starting ${c.label}…`, 0.95);
+        const mod = await WebAssembly.compile(toAB(await gunzip(gz)));
+        progress?.('', 1);
+        return mod;
+      },
+      loadSys: c.headers ? async () => {
+        const gz = await compilerFile(`clang-${c.tag}-headers.tar.gz`, c.headersSha256, progress);
+        const files = {};
+        for (const [p, b] of Object.entries(untar(await gunzip(gz)))) files[p.replace(/^(\.\/)+/, '').replace(/^\/+/, '')] = b;
+        return files;
+      } : undefined,
+    };
+  }
+  return out;
 }
