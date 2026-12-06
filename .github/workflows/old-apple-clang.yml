@@ -37,7 +37,7 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
 
-      - name: Fetch compiler sources (on the host: the container's git is too old for partial clones)
+      - name: Fetch compiler sources on the host (the container's git is too old for partial clones)
         if: steps.cache.outputs.cache-hit != 'true'
         env:
           TAG: ${{ matrix.tag }}
