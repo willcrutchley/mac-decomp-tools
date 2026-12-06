@@ -94,6 +94,11 @@ export class ObjectFile {
       if (r && r.extern) {
         const sym = this.m.symbols[r.symbolnum];
         const name = sym?.name || '?';
+        // Local string labels (L_.str12) referenced through a symbol (older clangs): compare the text.
+        if (sym && (sym.type & N_TYPE) === N_SECT) {
+          const str = this.stringAt(sym.value + (r.type === RELOC.SIGNED ? this.m.dv.getInt32(sect.offset + r.address, true) + ((fnOff + off + len) - (r.address + 4)) : 0));
+          if (str != null) return { text: quote(str), norm: 'str:' + str };
+        }
         // Constant-pool labels (LCPI…) referenced by symbol: compare by value, like the linked image.
         if (kind === 'mem' && sym && (sym.type & N_TYPE) === N_SECT) {
           const ps = this.m.sections[sym.sect - 1];

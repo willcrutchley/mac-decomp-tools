@@ -32,10 +32,16 @@ lib libpng libpng "-I$S/zlib" png.c pngerror.c pngget.c pngmem.c pngpread.c pngr
 lib lz4 lz4/lib "" lz4.c lz4hc.c lz4frame.c xxhash.c
 lib lmdb lmdb/libraries/liblmdb "" mdb.c midl.c
 lib libjpeg libjpeg "" jaricom.c jcapimin.c jcapistd.c jcarith.c jccoefct.c jccolor.c jcdctmgr.c jchuff.c jcinit.c jcmainct.c jcmarker.c jcmaster.c jcomapi.c jcparam.c jcprepct.c jcsample.c jctrans.c jdapimin.c jdapistd.c jdarith.c jdatadst.c jdatasrc.c jdcoefct.c jdcolor.c jddctmgr.c jdhuff.c jdinput.c jdmainct.c jdmarker.c jdmaster.c jdmerge.c jdpostct.c jdsample.c jdtrans.c jerror.c jfdctflt.c jfdctfst.c jfdctint.c jidctflt.c jidctfst.c jidctint.c jquant1.c jquant2.c jutils.c jmemmgr.c jmemnobs.c
+# libjpeg with a 32-bit INT32 (the binary does int arithmetic then sign-extends in the DCTs)
+OPTS_SAVE=$OPTS; OPTS="-O2 -O3 -Os"
+lib libjpeg-int32 libjpeg "-DXMD_H -DINT32=int" jaricom.c jcapimin.c jcapistd.c jcarith.c jccoefct.c jccolor.c jcdctmgr.c jchuff.c jcinit.c jcmainct.c jcmarker.c jcmaster.c jcomapi.c jcparam.c jcprepct.c jcsample.c jctrans.c jdapimin.c jdapistd.c jdarith.c jdatadst.c jdatasrc.c jdcoefct.c jdcolor.c jddctmgr.c jdhuff.c jdinput.c jdmainct.c jdmarker.c jdmaster.c jdmerge.c jdpostct.c jdsample.c jdtrans.c jerror.c jfdctflt.c jfdctfst.c jfdctint.c jidctflt.c jidctfst.c jidctint.c jquant1.c jquant2.c jutils.c jmemmgr.c jmemnobs.c
+OPTS=$OPTS_SAVE
 # jsoncpp: built unoptimised; try each libc++ header version (file name as the original build saw it)
 for v in 4.0.1 5.0.2 6.0.1; do
   OPTS_SAVE=$OPTS; OPTS="-O0"
   lib "jsoncpp-libcxx$v" jsoncpp "-x c++ -std=c++11 -stdlib=libc++ -nostdinc++ -isystem $S/libcxx-$v/include -I$S/jsoncpp/dist" dist/jsoncpp.cpp
+  # as part of the game build: Objective-C++, C++14 and the game's flags
+  lib "jsoncpp-game-libcxx$v" jsoncpp "-x objective-c++ -std=c++14 -stdlib=libc++ -nostdinc++ -isystem $S/libcxx-$v/include -I$S/jsoncpp/dist -DMACOSX=1 -fpascal-strings -fasm-blocks -fstrict-aliasing -fno-threadsafe-statics -msse3 -mssse3 -fvisibility-inlines-hidden -fvisibility=hidden" dist/jsoncpp.cpp
   OPTS=$OPTS_SAVE
 done
 ls "$O"/*/*/*.o | wc -l
