@@ -11,6 +11,30 @@ index 911505e4..f2074de3 100644
    set(CMAKE_EXE_LINKER_FLAGS
        "${CMAKE_EXE_LINKER_FLAGS} -Wl,-allow-shlib-undefined")
  endif()
+diff --git a/include/llvm/Analysis/TargetLibraryInfo.h b/include/llvm/Analysis/TargetLibraryInfo.h
+index 86758824..ceddac1d 100644
+--- a/include/llvm/Analysis/TargetLibraryInfo.h
++++ b/include/llvm/Analysis/TargetLibraryInfo.h
+@@ -10,6 +10,19 @@
+ #ifndef LLVM_ANALYSIS_TARGETLIBRARYINFO_H
+ #define LLVM_ANALYSIS_TARGETLIBRARYINFO_H
+ 
++#ifdef __wasi__
++// wasi-libc maps the LFS64 names to the plain ones with macros; they are enumerators here.
++#undef fopen64
++#undef fseeko64
++#undef fstat64
++#undef fstatvfs64
++#undef ftello64
++#undef lstat64
++#undef open64
++#undef stat64
++#undef statvfs64
++#undef tmpfile64
++#endif
+ #include "llvm/ADT/DenseMap.h"
+ #include "llvm/ADT/Optional.h"
+ #include "llvm/ADT/Triple.h"
 diff --git a/include/llvm/Support/ThreadPool.h b/include/llvm/Support/ThreadPool.h
 index 665cec24..6be422cd 100644
 --- a/include/llvm/Support/ThreadPool.h
@@ -236,9 +260,18 @@ index db03a4d6..6e66d0a5 100644
 +
 +#endif // __wasi__
 diff --git a/lib/Support/Unix/Path.inc b/lib/Support/Unix/Path.inc
-index e0b11aaf..172be259 100644
+index e0b11aaf..0de5cea0 100644
 --- a/lib/Support/Unix/Path.inc
 +++ b/lib/Support/Unix/Path.inc
+@@ -180,7 +180,7 @@ std::string getMainExecutable(const char *argv0, void *MainAddr) {
+       if (getprogpath(exe_path, argv0))
+         return exe_path;
+   }
+-#elif defined(HAVE_DLFCN_H)
++#elif defined(HAVE_DLFCN_H) && !defined(__wasi__)
+   // Use dladdr to get executable path if available.
+   Dl_info DLInfo;
+   int err = dladdr(MainAddr, &DLInfo);
 @@ -192,6 +192,9 @@ std::string getMainExecutable(const char *argv0, void *MainAddr) {
    char link_path[MAXPATHLEN];
    if (realpath(DLInfo.dli_fname, link_path))
@@ -362,7 +395,7 @@ index 00000000..b4c35b39
 +}
 diff --git a/lib/Support/Wasi/Signals.inc b/lib/Support/Wasi/Signals.inc
 new file mode 100644
-index 00000000..21ca72f9
+index 00000000..d2187c22
 --- /dev/null
 +++ b/lib/Support/Wasi/Signals.inc
 @@ -0,0 +1,25 @@
@@ -387,7 +420,7 @@ index 00000000..21ca72f9
 +  for (auto I = WasiFilesToRemove->begin(); I != WasiFilesToRemove->end(); ++I)
 +    if (*I == Filename) { WasiFilesToRemove->erase(I); return; }
 +}
-+void llvm::sys::AddSignalHandler(sys::SignalHandlerCallback, void *) {}
++void llvm::sys::AddSignalHandler(void (*)(void *), void *) {}
 +void llvm::sys::PrintStackTrace(raw_ostream &) {}
 +void llvm::sys::DisableSystemDialogsOnCrash() {}
 +void llvm::sys::PrintStackTraceOnErrorSignal(StringRef, bool) {}
