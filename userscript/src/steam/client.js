@@ -61,10 +61,17 @@ export class Steam {
   // Credentials -> refresh token. onGuard({type, hint}) must resolve to the code the user entered (or '' to wait for approval in the Steam app).
   async authenticate(username, password, { onGuard, guardData = '' } = {}) {
     await this.connect();
-    const cm = this.cm;
-    const key = await cm.service('Authentication.GetPasswordRSAPublicKey#1', 'CAuthentication_GetPasswordRSAPublicKey_Request', { account_name: username }, 'CAuthentication_GetPasswordRSAPublicKey_Response', { authed: false });
+    // Steam drops idle unauthenticated sockets (~30 s), so every call here reconnects if needed and retries once.
+    const call = async (...args) => {
+      for (let i = 0; ; i++) {
+        try { await this.connect(); return await this.cm.service(...args); }
+        catch (e) { if (i > 0 || !/not connected|connection closed|timed out/i.test(e.message)) throw e; this.log('steam: reconnecting'); this.cm = null; }
+      }
+    };
+    const keepAlive = () => setInterval(() => { if (this.cm && this.cm.ws) this.cm.service('Authentication.GetPasswordRSAPublicKey#1', 'CAuthentication_GetPasswordRSAPublicKey_Request', { account_name: username }, 'CAuthentication_GetPasswordRSAPublicKey_Response', { authed: false }).catch(() => {}); }, 8000);
+    const key = await call('Authentication.GetPasswordRSAPublicKey#1', 'CAuthentication_GetPasswordRSAPublicKey_Request', { account_name: username }, 'CAuthentication_GetPasswordRSAPublicKey_Response', { authed: false });
     const encrypted = b64(rsaEncrypt(key.publickey_mod, key.publickey_exp, new TextEncoder().encode(password)));
-    const begin = await cm.service('Authentication.BeginAuthSessionViaCredentials#1', 'CAuthentication_BeginAuthSessionViaCredentials_Request', {
+    const begin = await call('Authentication.BeginAuthSessionViaCredentials#1', 'CAuthentication_BeginAuthSessionViaCredentials_Request', {
       account_name: username, encrypted_password: encrypted, encryption_timestamp: key.timestamp, remember_login: true,
       platform_type: 1, persistence: 1, website_id: 'Client', guard_data: guardData,
       device_friendly_name: 'mac-decomp-tools', device_details: { device_friendly_name: 'mac-decomp-tools', platform_type: 1, os_type: 16 },
@@ -75,15 +82,15 @@ export class Steam {
     this.log('steam: guard options ' + JSON.stringify(types));
     const codeType = types.includes(GUARD.DeviceCode) ? GUARD.DeviceCode : types.includes(GUARD.EmailCode) ? GUARD.EmailCode : 0;
     if (codeType && onGuard) {
-      const code = await onGuard({ type: codeType === GUARD.DeviceCode ? 'device' : 'email', canApprove: types.includes(GUARD.DeviceConfirmation) });
+      const ka = keepAlive(); let code; try { code = await onGuard({ type: codeType === GUARD.DeviceCode ? 'device' : 'email', canApprove: types.includes(GUARD.DeviceConfirmation) }); } finally { clearInterval(ka); }
       if (code) {
-        await cm.service('Authentication.UpdateAuthSessionWithSteamGuardCode#1', 'CAuthentication_UpdateAuthSessionWithSteamGuardCode_Request', { client_id: clientId, steamid, code, code_type: codeType }, 'CAuthentication_UpdateAuthSessionWithSteamGuardCode_Response', { authed: false });
+        await call('Authentication.UpdateAuthSessionWithSteamGuardCode#1', 'CAuthentication_UpdateAuthSessionWithSteamGuardCode_Request', { client_id: clientId, steamid, code, code_type: codeType }, 'CAuthentication_UpdateAuthSessionWithSteamGuardCode_Response', { authed: false });
       }
     }
     const interval = Math.max(1, Number(begin.interval) || 5) * 1000;
     const deadline = Date.now() + 5 * 60 * 1000;
     while (Date.now() < deadline) {
-      const poll = await cm.service('Authentication.PollAuthSessionStatus#1', 'CAuthentication_PollAuthSessionStatus_Request', { client_id: clientId, request_id: begin.request_id }, 'CAuthentication_PollAuthSessionStatus_Response', { authed: false });
+      const poll = await call('Authentication.PollAuthSessionStatus#1', 'CAuthentication_PollAuthSessionStatus_Request', { client_id: clientId, request_id: begin.request_id }, 'CAuthentication_PollAuthSessionStatus_Response', { authed: false });
       if (poll.new_client_id && poll.new_client_id !== '0') clientId = poll.new_client_id;
       if (poll.refresh_token) return { refreshToken: poll.refresh_token, account: poll.account_name || username, guardData: poll.new_guard_data || '' };
       await sleep(interval);
