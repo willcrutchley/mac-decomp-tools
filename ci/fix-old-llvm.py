@@ -10,6 +10,11 @@ FIXES = [
     ('include/llvm/ADT/IntrusiveRefCntPtr.h',
      '    T* Obj;\n    typedef IntrusiveRefCntPtr this_type;\n  public:',
      '    T* Obj;\n    typedef IntrusiveRefCntPtr this_type;\n    template <typename X> friend class IntrusiveRefCntPtr;\n  public:'),
+    # LLVM 3.5 / clang-600: calls msan hooks whenever <sanitizer/msan_interface.h> exists (it does on
+    # the CI runner, not locally), without linking the sanitizer runtime. Later LLVM checks the feature.
+    ('include/llvm/Support/Compiler.h',
+     '#if defined(HAVE_SANITIZER_MSAN_INTERFACE_H)',
+     '#if defined(HAVE_SANITIZER_MSAN_INTERFACE_H) && __has_feature(memory_sanitizer)'),
 ]
 n = 0
 for pat, old, new in FIXES:
