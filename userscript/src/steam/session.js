@@ -240,10 +240,10 @@ export async function testConnection() {
   const api = gmApi();
   if (!api) add(false, 'No GM.xmlHttpRequest in this script (the manager did not grant it)');
   else {
-    for (const u of ['https://api.github.com/zen', 'https://api.steampowered.com/ISteamDirectory/GetCMListForConnect/v1/?cellid=0&cmtype=websockets']) {
+    for (const u of ['https://api.github.com/zen', 'https://store.steampowered.com/', 'https://api.steampowered.com/ISteamWebAPIUtil/GetServerInfo/v1/', 'https://cmp1-sea1.steamserver.net/', 'https://steamcdn-a.akamaihd.net/', 'https://api.steampowered.com/ISteamDirectory/GetCMListForConnect/v1/?cellid=0&cmtype=websockets']) {
       let res = null; const errs = [];
       for (const kind of ['arraybuffer', 'text']) { try { res = await gmOnce(api, u, kind); break; } catch (e) { errs.push(kind + ': ' + e.message); } }
-      add(!!res, res ? `Manager request to ${new URL(u).host}: HTTP ${res.status}` : `Manager request to ${new URL(u).host} failed (${errs.join('; ')})`);
+      add(!!res && res.status < 500, res ? `Manager request to ${new URL(u).host}: HTTP ${res.status}` : `Manager request to ${new URL(u).host} failed (${errs.join('; ')})`);
     }
   }
   // 3. websockets in general vs Steam
