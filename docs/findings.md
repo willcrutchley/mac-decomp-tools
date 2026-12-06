@@ -57,3 +57,18 @@ Run under Node's WASI (`wasm-clang/run-under-node.mjs`) on ImGui with the exact 
 - `imgui.cpp.o` and `imgui_draw.cpp.o` are **byte-identical** to the native Apple clang's output (so the score is the same 473/499).
 - ~6 s for imgui.cpp, ~4 s for imgui_draw.cpp.
 Notes: WASI has no processes, so run `-cc1` directly (the driver can't spawn it). Not yet tested in Safari.
+
+## Update: Apple's own Xcode 6–8 compilers, and the three unconfirmed libraries (2026-12-06)
+
+| Library | Version | Compiler | Exact |
+|---|---|---|---|
+| libpng | 1.6.18 | Apple clang 6.1 (Xcode 6.3, clang-602.0.53), -O2 | 420 / 428 |
+| libjpeg | IJG 8d | Apple clang 6.1 (Xcode 6.3, clang-602.0.53), -O2 | 307 / 308 |
+| libwebsockets | 2.1 (Turbulenz) | Apple clang 8.0 (Xcode 8.2, clang-800.0.42.1), -O3 | 218 / 223 |
+| rg_etc1 | v1.04 (commit 083da9b) | game compiler, -O3 | 23 / 23 |
+| HSLuv | hsluv-c e8757fa (2018-12-17) | game compiler, -O3, as C++ | 4 / 6 |
+| PCRE | 8.36 or 8.37 (error table) | not pinned down | partial |
+
+Apple's compilers are built from apple-oss-distributions/clang with `ci/build-apple-clang.sh` (clang 18 + libc++,
+one backported fix for clang-600). `libs/old-clang-prelude.h` lets their era of compiler parse the modern SDK
+headers; it is verified to leave generated code unchanged. See also docs/turbulenz-changes.md.

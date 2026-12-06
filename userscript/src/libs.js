@@ -18,6 +18,7 @@ export function libFiles() {
 export const LIB_INCLUDE = {
   imgui: [''], openssl: ['include'], curl: ['include'], libpng: [''], libjpeg: [''], lz4: ['lib'],
   lmdb: ['libraries/liblmdb'], lws: ['lib', ''], jsoncpp: ['include'], mpack: ['src/mpack', 'src'],
+  etc1: [''], hsluv: ['src'], pcre: [''],
   // zlib: the macOS SDK's <zlib.h> declares the same API, so it is not mapped automatically
 };
 let headerIndex = null;
@@ -97,12 +98,17 @@ export const LIBS = [
       { file: 'src/mpack/mpack-node.h', find: '    void* context;                  /* Context for tree callbacks */\n', replace: '    void* context;                  /* Context for tree callbacks */\n    void* tz_unknown18;             /* Turbulenz addition */\n' },
     ],
     unity: 'src/mpack/mpack-common.c src/mpack/mpack-expect.c src/mpack/mpack-node.c src/mpack/mpack-platform.c src/mpack/mpack-reader.c src/mpack/mpack-writer.c' },
-  { id: 'etc1', name: 'rg_etc1 (ETC1 encoder)', version: 'unconfirmed', kind: 'source',
-    source: 'https://github.com/richgel999/rg-etc1', flags: 'game flags', match: 'not compiled', notes: 'Used by ConvertToETC1.' },
-  { id: 'pcre', name: 'PCRE / pcrecpp', version: 'unconfirmed', kind: 'source',
-    source: 'https://www.pcre.org/', flags: 'unknown', match: 'not compiled', notes: 'pcrecpp.cc static initialiser is present.' },
-  { id: 'hsluv', name: 'HSLuv colour conversion', version: 'unconfirmed', kind: 'source',
-    source: 'https://github.com/hsluv/hsluv-c', flags: 'game flags', match: 'not compiled', notes: 'hsluv2rgb, rgb2hsluv and the hpluv variants.' },
+  { id: 'etc1', name: 'rg_etc1 (ETC1 encoder)', version: 'v1.04 (initial release, May 2012)', kind: 'source',
+    source: 'https://github.com/richgel999/rg-etc1 commit 083da9b (the first commit; the 2013 "gcc compiler problem fix" does not fit)', archive: 'https://codeload.github.com/richgel999/rg-etc1/tar.gz/083da9b30000b63fa21be4d4f3babac65460dfb2', lang: 'objective-c++', opt: '-O3',
+    flags: '-O3, game flags (compiled in the game target with Apple clang 10)', match: '23 of 23 reproduced byte-for-byte', changes: 'None found.', notes: 'Used by turbulenz::DdsLoader::ConvertToETC1/DecodeToETC1.' },
+  { id: 'pcre', name: 'PCRE / pcrecpp', version: '8.36 or 8.37 (2014-09 to 2015-04)', kind: 'source',
+    source: 'PCRE1 history mirror https://github.com/svn2github/pcre (8.37 = commit b704201, 8.36 = 1d25aec). The error-message table in the binary existed unchanged only from 2014-05-27 to 2015-06-14, which leaves releases 8.36 and 8.37; nothing compiled so far separates them.', archive: 'https://codeload.github.com/svn2github/pcre/tar.gz/b7042013ea4bd7596bcf110b30450e4aa861adca', lang: 'c', opt: '-O2',
+    flags: 'C library configured without UTF or Unicode-property support, LINK_SIZE 2, default limits; pcrecpp (C++ wrapper) configured without long long (parse_longlong* are stubs) and compiled in the game target', match: 'partial: pcrecpp.cc 22 of 65 with the game compiler; the C files 5 of 21 with Xcode 6 clangs; the build is not pinned down yet',
+    changes: 'Unknown: the build configuration or a local change still differs.', notes: 'Only pcre_compile/compile2/config/exec/fullinfo and pcrecpp are linked. config.h, pcre.h, pcrecpparg.h and pcre_stringpiece.h are provided as configured to match the binary.' },
+  { id: 'hsluv', name: 'HSLuv colour conversion (hsluv-c)', version: 'commit e8757fa (2018-12-17), just before "max_safe_chroma_for_l: Optimize"', kind: 'source',
+    source: 'https://github.com/hsluv/hsluv-c commit e8757fa', archive: 'https://codeload.github.com/hsluv/hsluv-c/tar.gz/e8757fadb9e926ffcda3306b894ef7a47ef0d2b8', lang: 'objective-c++', opt: '-O3',
+    flags: '-O3, compiled as C++ in the game target (its static helpers have C++ mangled names, e.g. __ZL17max_chroma_for_lhdd)', match: '4 of 6 reproduced byte-for-byte (hsluv2rgb, hpluv2rgb, both chroma helpers); rgb2hsluv and rgb2hpluv differ in how they compute linear RGB',
+    changes: 'Probably a local edit in rgb2xyz/to_linear (rgb2hsluv and rgb2hpluv differ while everything else matches exactly).', notes: 'The game wraps it in turbulenz::boundless::ToHSLuv/ToSRGB etc.' },
   { id: 'wwise', name: 'Audiokinetic Wwise SDK', version: '2017.2.x (soundbank format 128 = AK_SOUNDBANK_VERSION of 2017.2; point release not recorded in the binary)', kind: 'closed',
     source: 'Closed source; excluded until a source is found. Public 2017.2.7 headers: github.com/os-vector/wire-os-victor (3rd/wwise/2017.2.7_a/include).', flags: 'prebuilt by Audiokinetic',
     match: 'excluded from the work', notes: 'Covers the sound engine, music engine, memory/stream managers, CommunicationCentral (BaseChannel, Serializer, Network…: the authoring-tool connection), the Vorbis decoder, the effect plug-ins (Delay, StereoDelay, Meter, RoomVerb, PeakLimiter, PitchShifter, ParametricEQ) and the SDK sample file I/O (CAkFilePackageLowLevelIO…, whose source ships with the SDK). Found by Audiokinetic class and namespace names, then by growing over the contiguous blocks Wwise is linked as. AK::AllocHook and AK::FreeHook are written by the game (the SDK requires it), so they stay game code, as does turbulenz::boundless::Wwise.' },

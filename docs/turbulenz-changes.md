@@ -18,7 +18,9 @@ Dear ImGui's 32-bit draw index.
 | jsoncpp | `turbulenz/jsoncpp` `1.8.4-tz1` (a branch) | tag `1.8.4` | deprecation attributes removed | No code change |
 | MPack | none public | tag `v0.8.2` | two extra struct fields (seen only in the binary) | Yes: struct layout |
 | LMDB | none (upstream `mdb.master` 7edf504) | — | compiled as C++ (needs 44 casts) | Yes: C++ name mangling |
-| zlib 1.2.7, libpng 1.6.18, libjpeg 8d, LZ4 1.7.5, curl 7.62.0 | none | stock | none found | — |
+| HSLuv (hsluv-c) | none | commit e8757fa (2018-12-17) | probably a local edit to `rgb2hsluv`/`rgb2hpluv`'s linear-RGB step | Yes (2 functions) |
+| PCRE 8.36/8.37 + pcrecpp | none | release 8.36 or 8.37 | not pinned down (configuration or local change) | Unknown |
+| zlib 1.2.7, libpng 1.6.18, libjpeg 8d, LZ4 1.7.5, curl 7.62.0, rg_etc1 1.04 | none | stock | none found | — |
 
 ## Dear ImGui (`boundless_imgui`)
 
@@ -102,6 +104,24 @@ Upstream `mdb.master` commit 7edf504 (reports 0.9.70). Turbulenz compiled `mdb.c
 Objective-C++**, not as C: its functions have C++ mangled names in the binary. C++ needs 44 explicit
 casts that C does not, and libfetch adds them. *Why (inferred):* the file was simply added to the
 game's own Xcode target, which compiles everything as Objective-C++.
+
+## HSLuv (hsluv-c, no fork)
+
+The binary's copy is hsluv-c at commit **e8757fa (17 December 2018)**: the next commit
+("max_safe_chroma_for_l: Optimize") no longer matches. It was compiled as C++ inside the game target
+(its static helpers have C++ mangled names). `hsluv2rgb`, `hpluv2rgb` and both chroma helpers match
+byte-for-byte with the game's compiler at `-O3`. `rgb2hsluv` and `rgb2hpluv` do not: their
+linear-RGB conversion is shaped differently, so Turbulenz probably edited `rgb2xyz`/`to_linear`.
+*Why (inferred):* precision or a clamp of out-of-range input.
+
+## PCRE (no fork)
+
+The error-message table compiled into the binary existed unchanged in PCRE's history only between
+2014-05-27 and 2015-06-14, so it is **release 8.36 or 8.37**. It was configured without UTF and
+Unicode-property support, and `pcrecpp` without `long long` support (`parse_longlong*` are 16-byte
+stubs). Neither release reproduces it yet: `pcrecpp.cc` reaches 22 of 65 functions with the game
+compiler and the C files 5 of 21 with Xcode 6 compilers, so some build setting or local change is
+still unknown.
 
 ## Stock libraries
 
