@@ -1,7 +1,7 @@
 // Execute dc commands against the engine and the project. Each returns {output, summary, data}.
 import { kvGet, kvSet } from './store.js';
 import { PAGER } from './protocol.js';
-import { LIBS, libById, classifyAll, classify, CATEGORY, libManifest, libReproduced } from './libs.js';
+import { LIBS, libById, classifyAll, classify, CATEGORY, libManifest, libReproduced, LIB_INCLUDE, libHeaderIndex } from './libs.js';
 import { buildClasses, splitTop, parseFunctionName, stripTemplateArgs } from '../../engine/src/classes.js';
 import { fetchLibSource, libSourceGet } from './assets.js';
 
@@ -9,6 +9,25 @@ const hex = (n) => '0x' + n.toString(16);
 const pct = (r) => (r * 100).toFixed(1) + '%';
 
 export function makeTools(ctx) {
+  /** Headers of every bundled library the code #includes (downloading it on first use), with the
+   *  include paths the game's own build used, e.g. <openssl/ssl.h>, "imgui.h", <json/json.h>. */
+  async function libHeadersFor(texts) {
+    const idx = libHeaderIndex(), want = new Set();
+    for (const t of texts) for (const m of String(t || '').matchAll(/^\s*#\s*(?:include|import)\s*[<"]([^>"]+)[>"]/gm)) { const id = idx.get(m[1].trim()); if (id) want.add(id); }
+    for (const id of [...want]) for (const d of libById(id)?.deps || []) if (LIB_INCLUDE[d]) want.add(d);
+    const headers = {}, extra = [], used = [];
+    for (const id of want) {
+      let src = await libSourceGet(id);
+      if (!src) { const l = libById(id); if (!l) continue; ctx.onProgress?.(`Downloading ${l.name} for its headers…`, 0.1); await fetchLibSource(l, ctx.onProgress); src = await libSourceGet(id); }
+      if (!src) continue;
+      used.push(id);
+      for (const [p, text] of Object.entries(src)) if (/\.(h|hpp|inl|inc|def)$/i.test(p)) headers[`lib/${id}/${p}`] = text;
+      for (const [to, from] of Object.entries(libById(id)?.aliases || {})) if (src[from] != null && !src[to]) headers[`lib/${id}/${to}`] = src[from];
+      for (const d of LIB_INCLUDE[id]) extra.push('-I', `/proj/include/lib/${id}${d ? '/' + d : ''}`);
+    }
+    return { headers, extra, used };
+  }
+
   // ctx: {engine, project, save(), onProgress(label, f)}
   const T = () => {
     if (!ctx.engine?.target) throw new Error('No binary loaded on the device yet (Setup → Load binary).');
@@ -36,6 +55,44 @@ export function makeTools(ctx) {
     return s?.status === 'matched' ? 'MATCHED' : s?.status === 'attempted' ? `attempted ${pct(s.best || 0)}` : '';
   };
   const line = (f) => `${hex(f.addr)}  ${String(f.size).padStart(5)} B  ${f.pretty || f.name}${libOf(f) ? '  {' + libOf(f) + '}' : ''}${statusOf(f) ? '  [' + statusOf(f) + ']' : ''}`;
+
+
+  // ---- translation units: the linker lays each .o out contiguously in link order, and clang emits a
+  // file's static initialiser (__GLOBAL__sub_I_<file>) after all of that file's functions ----
+  let tuCache = null;
+  function sourcePaths() {
+    const t = T(), c = t.cstring; if (!c) return [];
+    const u8 = t.m.u8, out = [], dec = new TextDecoder();
+    for (let i = c.offset, s = i; i < c.offset + c.size; i++) {
+      if (u8[i]) continue;
+      if (i - s > 3) { const str = dec.decode(u8.subarray(s, i)); if (/[\w.-]+\.(cpp|cc|mm|m|c|h|hpp|inl)\b/.test(str) && str.length < 400) out.push(str); }
+      s = i + 1;
+    }
+    return out;
+  }
+  function tuMap() {
+    if (tuCache) return tuCache;
+    const t = T();
+    const order = t.functions.map((f, k) => k).sort((a, b) => t.functions[a].addr - t.functions[b].addr);
+    const tus = []; let cur = [];
+    for (const k of order) {
+      cur.push(k);
+      const m = /^__GLOBAL__sub_I_(.+)$/.exec(t.functions[k].name);
+      if (m) { tus.push({ file: m[1], fns: cur }); cur = []; }
+    }
+    if (cur.length) tus.push({ file: '(after the last static initialiser)', fns: cur });
+    const paths = sourcePaths(), byFn = new Map();
+    for (const tu of tus) {
+      const fs = tu.fns.map((k) => t.functions[k]);
+      tu.game = fs.filter((f) => isGame(f) && !t.weakNames.has(f.name) && !/^__GLOBAL__sub_I_/.test(f.name));
+      tu.inline = fs.filter((f) => isGame(f) && t.weakNames.has(f.name));
+      tu.kind = tu.game.length ? 'game' : (libOf(fs[fs.length - 1]) || 'other');
+      tu.start = fs[0].addr; tu.end = fs[fs.length - 1].addr + fs[fs.length - 1].size;
+      tu.path = paths.find((p) => p.endsWith('/' + tu.file)) || null;
+      for (const k of tu.fns) byFn.set(k, tu);
+    }
+    return (tuCache = { tus, byFn, paths });
+  }
 
   async function ensureXrefs() {
     const t = T();
@@ -124,6 +181,43 @@ export function makeTools(ctx) {
       };
     },
 
+    async tus({ args }) {
+      const { tus } = tuMap();
+      let re = null; if (args?.trim()) { try { re = new RegExp(args.trim(), 'i'); } catch { re = new RegExp(args.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'); } }
+      const list = tus.filter((u) => u.kind === 'game' && (!re || re.test(u.file) || re.test(u.path || '')));
+      const done = (u) => u.game.filter((f) => ctx.project.fns[f.name]?.status === 'matched').length;
+      const out = list.slice(0, 120).map((u) => `${u.file.padEnd(36)} ${hex(u.start)}-${hex(u.end)}  ${String(u.game.length).padStart(4)} fns${u.inline.length ? ` +${u.inline.length} inline/template` : ''}  matched ${done(u)}${u.path ? '\n    ' + u.path : ''}`);
+      return { output: `${list.length} game source files recovered from static initialisers (link order; a file without static data is folded into the next one listed)\n` + out.join('\n') + (list.length > 120 ? `\n… ${list.length - 120} more: narrow with a pattern` : ''), summary: `${list.length} files` };
+    },
+
+    async tu({ args }) {
+      const q = (args || '').trim(); if (!q) throw new Error('usage: tu <file.cpp | function>');
+      const t = T(), { tus, byFn, paths } = tuMap();
+      let u = tus.find((x) => x.file.toLowerCase() === q.toLowerCase()) || tus.find((x) => x.file.toLowerCase().startsWith(q.toLowerCase().replace(/\.(cpp|mm|cc)$/, '') + '.'));
+      if (!u) { const f = t.resolveFunction(q); u = byFn.get(t.functions.indexOf(f)); }
+      if (!u) throw new Error(`No source file found for "${q}".`);
+      const x = await ensureXrefs();
+      const ks = new Set(u.fns), hdrs = new Map();
+      for (const [str, users] of Object.entries(x.strings)) {
+        if (!users.some((k) => ks.has(k))) continue;
+        for (const m of str.matchAll(/([\w./-]+\.(?:h|hpp|inl))(?::(\d+))?/g)) hdrs.set(m[1], (hdrs.get(m[1]) || new Set()).add(m[2] || ''));
+      }
+      const scopes = new Map();
+      for (const f of u.inline) { const p = parseFunctionName(f.pretty || f.name); const sc = p?.scope ? stripTemplateArgs(p.scope) : ''; if (sc) scopes.set(sc, (scopes.get(sc) || 0) + 1); }
+      const rows = u.fns.map((k) => t.functions[k]).map((f) => {
+        const tag = /^__GLOBAL__sub_I_/.test(f.name) ? 'static init' : !isGame(f) ? libOf(f) : t.weakNames.has(f.name) ? 'inline/template (from a header)' : 'defined here';
+        return `${hex(f.addr)} ${String(f.size).padStart(5)} B  ${f.pretty || f.name}  (${tag})${statusOf(f) ? '  [' + statusOf(f) + ']' : ''}`;
+      });
+      const n = rows.length, show = rows.length > 160 ? [...rows.slice(0, 150), `… ${rows.length - 150} more`] : rows;
+      return { output: [
+        `${u.file}${u.path ? '  —  ' + u.path : ''}`,
+        `${hex(u.start)}-${hex(u.end)}: ${u.game.length} functions defined here, ${u.inline.length} inline/template functions from headers, ${n} in all (address order = source order within the file, roughly)`,
+        hdrs.size ? `headers named in its strings (asserts, __FILE__): ${[...hdrs].map(([h, ls]) => h + ([...ls].filter(Boolean).length ? ':' + [...ls].filter(Boolean).join(',') : '')).join('  ')}` : '',
+        scopes.size ? `classes whose inline/template code it instantiates (their headers are #included here): ${[...scopes].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([c, k]) => `${c} (${k})`).join(', ')}` : '',
+        '', ...show,
+      ].filter((l) => l !== null).join('\n'), summary: `${u.game.length} functions` };
+    },
+
     async strings({ args }) {
       if (!args) throw new Error('strings needs a pattern.');
       const t = T(), x = await ensureXrefs();
@@ -144,10 +238,12 @@ export function makeTools(ctx) {
       const t = T();
       const refs = args ? splitRefs(args) : [];
       ctx.onProgress?.('Compiling…', 0.2);
-      const r = await ctx.engine.check(source, refs, { headers: ctx.project.headers, report: { context: 2, maxLines: 140 } });
+      const lh = await libHeadersFor([source, ...Object.values(ctx.project.headers || {})]);
+      const r = await ctx.engine.check(source, refs, { headers: { ...lh.headers, ...ctx.project.headers }, extra: lh.extra, report: { context: 2, maxLines: 140 } });
       ctx.onProgress?.('', 1);
-      if (!r.ok) return { output: `Compile failed (${r.ms} ms):\n${r.errors.slice(0, 6000)}`, summary: 'compile error', data: { ok: false } };
+      if (!r.ok) return { output: `Compile failed (${r.ms} ms)${lh.used.length ? ` [library headers: ${lh.used.join(', ')}]` : ''}:\n${r.errors.slice(0, 6000)}`, summary: 'compile error', data: { ok: false } };
       const lines = [];
+      if (lh.used.length) lines.push(`Library headers in use: ${lh.used.join(', ')} (from their pinned upstream source)`);
       if (r.errors) lines.push('Compiler warnings:\n' + r.errors.slice(0, 1500) + '\n');
       if (!r.results.length) lines.push(`Compiled, but none of its functions exist in the binary under these names. Your object defines:\n${r.objFunctions.slice(0, 30).map((n) => '  ' + n).join('\n')}\nCheck the namespaces, parameter types and const-ness: the mangled name must be identical.`);
       const sums = [];
@@ -240,6 +336,7 @@ export function makeTools(ctx) {
         `how it was built: ${l.flags}${l.lang ? `  (language ${l.lang}, ${l.opt})` : ''}`,
         `match against this binary: ${l.match}`,
         (() => { const m = libManifest()[id]; return m ? `reproduced byte-for-byte from upstream source (measured offline): ${m.exact.length} of ${m.members.length} functions; build: ${m.build}; tried: ${(m.tried || []).join('; ')}` : ''; })(),
+        l.changes ? `what Turbulenz changed: ${l.changes}` : (l.archive ? 'what Turbulenz changed: nothing found (stock upstream source)' : ''),
         l.notes ? `notes: ${l.notes}` : '',
         `in the binary: ${fns.length} functions, ${fns.reduce((n, f) => n + f.size, 0)} bytes`,
         l.deps ? `needs headers from: ${l.deps.join(', ')}` : '',

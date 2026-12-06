@@ -1,6 +1,43 @@
 import { gunzipSync } from '../../engine/src/tar.js';
-import { LIB_MANIFEST_GZ } from './libmanifest.gen.js';
+import { LIB_MANIFEST_GZ, LIB_FILES_GZ } from './libmanifest.gen.js';
 import LMDB_CXX_PATCH from './lmdb-cxx-patch.json' with { type: 'json' };
+
+let fileLists = null;
+/** {lib: {repo, ref, sha, files:[paths], extra:{path: text}}}: each library's source pinned to a commit. */
+export function libFiles() {
+  if (fileLists) return fileLists;
+  try {
+    const bin = atob(LIB_FILES_GZ); const u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    fileLists = JSON.parse(new TextDecoder().decode(gunzipSync(u8)));
+  } catch { fileLists = {}; }
+  return fileLists;
+}
+
+/** Where each library's public headers live in its source tree (what the game's include paths pointed at). */
+export const LIB_INCLUDE = {
+  imgui: [''], openssl: ['include'], curl: ['include'], libpng: [''], libjpeg: [''], lz4: ['lib'],
+  lmdb: ['libraries/liblmdb'], lws: ['lib', ''], jsoncpp: ['include'], mpack: ['src/mpack', 'src'],
+  // zlib: the macOS SDK's <zlib.h> declares the same API, so it is not mapped automatically
+};
+let headerIndex = null;
+/** include spelling (e.g. "openssl/ssl.h", "imgui.h") -> library id */
+export function libHeaderIndex() {
+  if (headerIndex) return headerIndex;
+  headerIndex = new Map();
+  const files = libFiles();
+  for (const [id, dirs] of Object.entries(LIB_INCLUDE)) {
+    const pin = files[id]; if (!pin) continue;
+    for (const f of [...pin.files, ...Object.keys(pin.extra || {})]) {
+      if (!/\.(h|hpp|inl|inc)$/i.test(f)) continue;
+      for (const d of dirs) {
+        const key = d ? (f.startsWith(d + '/') ? f.slice(d.length + 1) : null) : (f.includes('/') ? null : f);
+        if (key && !headerIndex.has(key)) headerIndex.set(key, id);
+      }
+    }
+  }
+  return headerIndex;
+}
 
 let manifest = null;
 /** {lib: {build, builds, members:[names], exact:[names]}} measured offline against this binary. */
@@ -26,34 +63,34 @@ export const libReproduced = (name) => (libManifest().exactSet.has(name) ? 'repr
 export const LIBS = [
   { id: 'imgui', name: 'Dear ImGui (Turbulenz fork)', version: '1.48-tz', kind: 'source',
     source: 'https://github.com/turbulenz/imgui  (branch boundless_imgui)', archive: 'https://codeload.github.com/turbulenz/imgui/tar.gz/refs/heads/boundless_imgui', lang: 'objective-c++', opt: '-O3', flags: '-O3 (game flags)',
-    match: '475 of 498 functions byte-identical (95%)', notes: 'Built with the game flags. Public debug UI (DUI) code in the game calls it.' },
+    match: '475 of 498 functions byte-identical (95%)', changes: 'Turbulenz fork of ocornut master 2016-02-11 (1.48 WIP): ImDrawIdx is uint32_t (imconfig.h), so index buffers are 4 bytes per index; NULL checks after strchr in single-line text rendering; an uninitialised ImGuiState field fixed; warning clean-up; imgui_demo.cpp removed.', notes: 'Built with the game flags. Public debug UI (DUI) code in the game calls it.' },
   { id: 'openssl', name: 'OpenSSL', version: '1.1.1b (26 Feb 2019)', kind: 'source',
     source: 'https://github.com/turbulenz/openssl  (branch OpenSSL_1_1_1b-tblz); upstream https://github.com/openssl/openssl tag OpenSSL_1_1_1b', archive: 'https://codeload.github.com/turbulenz/openssl/tar.gz/refs/heads/OpenSSL_1_1_1b-tblz', lang: 'c', opt: '-O2',
     flags: 'Built 18 Mar 2019 (the "compiler:" string is in the binary): Configure darwin64-x86_64-cc zlib, -O3, with Apple clang 9.0 (Xcode 9.2)', match: '6,527 of 6,642 functions reproduced byte-for-byte (Apple clang 9.0, -O3), hand-written assembly included',
-    notes: 'Includes hand-written asm (aesni, sha*, ecp_nistz256, bn) which cannot be matched from C.' },
+    changes: 'Turbulenz fork adds a BSDembedded-x86_64 target (very likely PS4) behind OPENSSL_BSD_EMBEDDED; none of it is compiled on macOS, so the Mac build is stock 1.1.1b. Build-info strings: built on Mon Mar 18 13:02:14 2019 UTC, platform darwin64-x86_64-cc.', notes: 'Includes hand-written asm (aesni, sha*, ecp_nistz256, bn) which cannot be matched from C.' },
   { id: 'curl', name: 'libcurl', version: '7.62.0', kind: 'source',
     source: 'https://github.com/curl/curl tag curl-7_62_0', archive: 'https://codeload.github.com/curl/curl/tar.gz/refs/tags/curl-7_62_0', lang: 'c', opt: '-O2', flags: '-Os, Apple clang 9.0 (Xcode 9.2); configured like autotools on macOS (TLS-SRP and NTLM delegation on), SDK zlib 1.2.11 headers', match: '582 of 676 reproduced byte-for-byte', notes: '' },
   { id: 'libpng', name: 'libpng', version: '1.6.18 (23 Jul 2015)', kind: 'source',
-    source: 'https://github.com/glennrp/libpng tag v1.6.18', archive: 'https://codeload.github.com/glennrp/libpng/tar.gz/refs/tags/v1.6.18', lang: 'c', opt: '-O2', deps: ['zlib'], aliases: { 'pnglibconf.h': 'scripts/pnglibconf.h.prebuilt' }, flags: '-O2, Apple clang 6.1 (Xcode 6.3, clang-602.0.53, built from Apple\'s source)', match: '420 of 428 reproduced byte-for-byte', notes: '' },
+    source: 'https://github.com/glennrp/libpng tag v1.6.18', archive: 'https://codeload.github.com/glennrp/libpng/tar.gz/refs/tags/v1.6.18', lang: 'c', opt: '-O2', deps: ['zlib'], copies: { 'pnglibconf.h': 'scripts/pnglibconf.h.prebuilt' }, aliases: { 'pnglibconf.h': 'scripts/pnglibconf.h.prebuilt' }, flags: '-O2, Apple clang 6.1 (Xcode 6.3, clang-602.0.53, built from Apple\'s source)', match: '420 of 428 reproduced byte-for-byte', notes: '' },
   { id: 'zlib', name: 'zlib', version: '1.2.7 (2012)', kind: 'source',
     source: 'https://github.com/madler/zlib tag v1.2.7', archive: 'https://codeload.github.com/madler/zlib/tar.gz/refs/tags/v1.2.7', lang: 'c', opt: '-O2', flags: '-O3, Apple clang 7.3 (Xcode 7.3), stack protector on', match: '62 of 65 reproduced byte-for-byte', notes: 'The strings "1.2.8" and "1.2.11" in the binary belong to other libraries.' },
   { id: 'lz4', name: 'LZ4', version: '1.7.5', kind: 'source',
     source: 'https://github.com/lz4/lz4 tag v1.7.5', archive: 'https://codeload.github.com/lz4/lz4/tar.gz/refs/tags/v1.7.5', lang: 'c', opt: '-O0', flags: '-O0 (unoptimised), Apple clang 7.3 (Xcode 7.3)', match: '137 of 143 reproduced byte-for-byte', notes: 'xxhash is embedded as LZ4_XXH_*.' },
   { id: 'lmdb', name: 'LMDB', version: 'mdb.master commit 7edf504 (17 Jan 2019; reports itself as 0.9.70 of 19 Dec 2015)', kind: 'source',
     source: 'https://github.com/LMDB/lmdb commit 7edf504 (libraries/liblmdb), with 44 casts so it compiles as C++ (applied automatically by libfetch)', archive: 'https://codeload.github.com/LMDB/lmdb/tar.gz/7edf504106c61639a89b9a4e5987242598196932', lang: 'objective-c++', opt: '-O3',
-    flags: 'game build: Apple clang 10.0.0, game flags, compiled as C++ (its static functions are C++-mangled)', match: '76 of 79 functions byte-identical', notes: 'The version string never changed on the mdb.master branch; the code (MDB_PROBLEM, error paths, IDL sizes) pins it to Jan 2018 – Jan 2019, and 7edf504 is the latest commit of that plateau. Use: libcheck lmdb libraries/liblmdb/mdb.c',
+    flags: 'game build: Apple clang 10.0.0, game flags, compiled as C++ (its static functions are C++-mangled)', match: '76 of 79 functions byte-identical', changes: 'Not a fork: upstream mdb.master compiled as C++/Objective-C++ in the game target (mangled names), which needs 44 casts (applied by libfetch).', notes: 'The version string never changed on the mdb.master branch; the code (MDB_PROBLEM, error paths, IDL sizes) pins it to Jan 2018 – Jan 2019, and 7edf504 is the latest commit of that plateau. Use: libcheck lmdb libraries/liblmdb/mdb.c',
     cflags: ['-Wno-reserved-user-defined-literal'],
     patches: LMDB_CXX_PATCH },
   { id: 'libjpeg', name: 'IJG libjpeg', version: '8d (15-Jan-2012)', kind: 'source',
-    source: 'https://github.com/winlibs/libjpeg tag libjpeg-8d (IJG release 8d)', flags: '-O2, Apple clang 6.1 (Xcode 6.3, clang-602.0.53, built from Apple\'s source); jconfig.h as configure writes it on macOS', match: '307 of 308 reproduced byte-for-byte', notes: 'Has the arithmetic coder, so it is IJG 8, not libjpeg-turbo. jpeg_compress_struct is 0x248 bytes.' },
+    source: 'https://github.com/winlibs/libjpeg tag libjpeg-8d (IJG release 8d)', archive: 'https://codeload.github.com/winlibs/libjpeg/tar.gz/refs/tags/libjpeg-8d', lang: 'c', opt: '-O2', flags: '-O2, Apple clang 6.1 (Xcode 6.3, clang-602.0.53, built from Apple\'s source); jconfig.h as configure writes it on macOS', match: '307 of 308 reproduced byte-for-byte', notes: 'Has the arithmetic coder, so it is IJG 8, not libjpeg-turbo. jpeg_compress_struct is 0x248 bytes.' },
   { id: 'lws', name: 'libwebsockets', version: '2.1.0 (Turbulenz build)', kind: 'source',
-    source: 'https://github.com/turbulenz/libwebsockets tag v2.1-tblz-2 (v2.1-tblz-3 is identical on macOS: it only changes the Windows file)', archive: 'https://codeload.github.com/turbulenz/libwebsockets/tar.gz/refs/tags/v2.1-tblz-2', lang: 'c', opt: '-O2', flags: '-O3 (CMake Release), Apple clang 8.0 (Xcode 8.2, clang-800.0.42.1)', match: '218 of 223 reproduced byte-for-byte', notes: 'lws_get_library_version returns "2.1.0 turbulenz@imac-dev.local-".' },
+    source: 'https://github.com/turbulenz/libwebsockets tag v2.1-tblz-2 (v2.1-tblz-3 is identical on macOS: it only changes the Windows file)', archive: 'https://codeload.github.com/turbulenz/libwebsockets/tar.gz/refs/tags/v2.1-tblz-2', lang: 'c', opt: '-O2', flags: '-O3 (CMake Release), Apple clang 8.0 (Xcode 8.2, clang-800.0.42.1)', match: '218 of 223 reproduced byte-for-byte', changes: 'Turbulenz fork of the v2.1-stable branch (Jan 2017, includes ~15 upstream fixes after v2.1.0): OpenSSL 1.1 initialisation in lib/ssl.c; CIPHERS_LIST_STRING changed, but v2.1 never uses that macro, so it has no effect.', notes: 'lws_get_library_version returns "2.1.0 turbulenz@imac-dev.local-".' },
   { id: 'jsoncpp', name: 'jsoncpp (amalgamated)', version: '1.8.4-tz1 (Turbulenz fork)', kind: 'source',
-    source: 'https://github.com/turbulenz/jsoncpp branch/tag 1.8.4-tz1 (run amalgamate.py for dist/jsoncpp.cpp)', archive: 'https://codeload.github.com/turbulenz/jsoncpp/tar.gz/refs/heads/1.8.4-tz1', lang: 'objective-c++', opt: '-O3', flags: '-O0 (unoptimised), Apple clang 9.0 (Xcode 9.2), libc++ headers of LLVM 4.0, compiled as dist/jsoncpp.cpp', match: '390 of 467 jsoncpp functions reproduced (std:: instantiations excluded); all Turbulenz branches were compared: 1.8.4/1.8.4-tz1 fit best', notes: 'Built into the game as jsoncpp.cpp.' },
+    source: 'https://github.com/turbulenz/jsoncpp branch/tag 1.8.4-tz1 (run amalgamate.py for dist/jsoncpp.cpp)', archive: 'https://codeload.github.com/turbulenz/jsoncpp/tar.gz/refs/heads/1.8.4-tz1', lang: 'objective-c++', opt: '-O3', flags: '-O0 (unoptimised), Apple clang 9.0 (Xcode 9.2), libc++ headers of LLVM 4.0, compiled as dist/jsoncpp.cpp', match: '390 of 467 jsoncpp functions reproduced (std:: instantiations excluded); all Turbulenz branches were compared: 1.8.4/1.8.4-tz1 fit best', changes: 'Turbulenz branch removes the JSONCPP_DEPRECATED attributes from include/json/config.h (the game still uses Json::Reader/FastWriter); no code change.', notes: 'Built into the game as jsoncpp.cpp.' },
   { id: 'mpack', name: 'MPack (MessagePack), Turbulenz-modified', version: 'v0.8.2 + Turbulenz changes', kind: 'source',
     source: 'https://github.com/ludocode/mpack tag v0.8.2, with two fields Turbulenz added (applied automatically by libfetch)', archive: 'https://codeload.github.com/ludocode/mpack/tar.gz/refs/tags/v0.8.2', lang: 'objective-c++', opt: '-O3',
     flags: 'game build (Apple clang 10, game flags), compiled as C++', match: '97 of 101 functions byte-identical with the reconstructed changes (v0.8.2 unmodified: 68)',
-    notes: 'Turbulenz added an 8-byte field at the start of mpack_node_data_t and one after tree->context; their purpose is unknown, so they are named tz_unknown0/tz_unknown18. Use: libcheck mpack src/mpack/mpack.c.',
+    changes: 'Two fields Turbulenz added (offsets 0x0 and 0x18, unknown purpose; not in any public fork), applied by libfetch.', notes: 'Turbulenz added an 8-byte field at the start of mpack_node_data_t and one after tree->context; their purpose is unknown, so they are named tz_unknown0/tz_unknown18. Use: libcheck mpack src/mpack/mpack.c.',
     copies: { 'src/mpack/mpack-config.h': 'src/mpack-config.h.sample' },
     patches: [
       { file: 'src/mpack/mpack-node.h', find: 'struct mpack_node_data_t {\n    mpack_type_t type;', replace: 'struct mpack_node_data_t {\n    void* tz_unknown0; /* Turbulenz addition (8 bytes before type) */\n    mpack_type_t type;' },

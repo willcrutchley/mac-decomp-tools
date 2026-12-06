@@ -15,6 +15,8 @@ export const TOOLS = {
   disasm: { args: '<function>', about: 'symbolised disassembly of one function (calls, strings and constants named)' },
   xrefs: { args: '<function>', about: 'callers and callees (first use indexes the binary; takes a while once)' },
   strings: { args: '<regex>', about: 'C strings in the binary and the functions that use them' },
+  tus: { args: '[regex]', about: 'source files (.cpp/.mm) recovered from static initialisers and paths, in link order, with their address ranges' },
+  tu: { args: '<file.cpp|function>', about: 'one source file: its functions in order, the inline/template code it pulled from headers, headers named in its asserts, its build path' },
   check: { args: '[function …]', about: 'compile `=== source` with the original compiler and diff each function against the binary; no names = every function in the source that exists in the binary', sections: ['source'] },
   header: { args: '<name.h>', about: 'show a project header, or create/replace it with `=== content` (shared by every check)', sections: ['content'] },
   headers: { args: '', about: 'list project headers' },
@@ -23,7 +25,7 @@ export const TOOLS = {
   status: { args: '', about: 'progress: matched / attempted / total' },
 };
 
-const ALIASES = { search: 'find', dis: 'disasm', disassemble: 'disasm', asm: 'disasm', compile: 'check', diff: 'check', callers: 'xrefs', refs: 'xrefs', str: 'strings', progress: 'status', h: 'header' };
+const ALIASES = { files: 'tus', file: 'tu', search: 'find', dis: 'disasm', disassemble: 'disasm', asm: 'disasm', compile: 'check', diff: 'check', callers: 'xrefs', refs: 'xrefs', str: 'strings', progress: 'status', h: 'header' };
 
 export function isDcBlock(text, lang) {
   if (lang === 'dc') return true;
@@ -72,7 +74,7 @@ You are reverse engineering a macOS game library into C++ source that compiles t
 
 ## The binary
 - ${info.id || 'dylib'} — x86-64 Mach-O, ${info.functions.toLocaleString('en')} functions, ${(info.textSize / 1048576).toFixed(1)} MB of code, min macOS ${info.minos}, SDK ${info.sdk}.
-- Symbols are present (C++ names demangle to full signatures). Game code is the Turbulenz engine (\`turbulenz::\`, mostly \`turbulenz::boundless::\`). Bundled libraries (ImGui 1.48 fork, OpenSSL 1.1.1b, jsoncpp, libwebsockets, curl 7.62, libpng 1.6.18) come from public source; Wwise (\`AK::\`) is closed — skip it.
+- Symbols are present (C++ names demangle to full signatures). Game code is the Turbulenz engine (\`turbulenz::\`, mostly \`turbulenz::boundless::\`). Bundled libraries (ImGui 1.48 fork, OpenSSL 1.1.1b, jsoncpp, libwebsockets, curl 7.62, libpng 1.6.18 and more, see below) come from public source and are already reproduced; Wwise (\`AK::\`) is closed — skip it.
 - Compiler, confirmed by matching: **Apple clang 10.0.0 (Xcode 10.0/10.1)**, \`-x objective-c++ -std=c++14 -O3 -DNDEBUG -msse3 -mssse3 -fno-threadsafe-statics -fvisibility=hidden -fvisibility-inlines-hidden -mmacosx-version-min=10.9\`, libc++ (Xcode 10). \`check\` compiles with exactly this.
 
 ## Calling tools
@@ -99,7 +101,17 @@ Functions can be named by demangled signature, mangled name, a unique substring,
 After your blocks, stop and wait: results arrive in a message tagged ⟦DC · results⟧. Never invent tool output. Arena's editor may add markdown escaping (\\ before * _ [ ] and &lt;) to those messages — read through it, and never copy it into your source.
 
 ## Third-party code (do not decompile by hand)
-The binary statically contains: Dear ImGui (Turbulenz fork), OpenSSL 1.1.1b, libcurl 7.62.0, libpng 1.6.18, zlib 1.2.7, LZ4 1.7.5, LMDB (Dec 2015), IJG libjpeg 8, libwebsockets 2.1.0, jsoncpp 1.8.4, MPack, rg_etc1, PCRE and Audiokinetic Wwise 2017.2 (closed source, excluded entirely), plus libc++ template instantiations. Only the game's own code is worth reconstructing: \`status\` and \`find\` already count and show only game code. \`libs\` lists the libraries; \`lib <id>\` gives version evidence, how each was built and the match rate; \`libfetch <id>\` downloads the exact upstream source onto the device and \`libcheck <id> <file>\` compiles it with the original compiler and diffs it against the binary. If a function is tagged {library} in \`find\`/\`disasm\`, read the upstream source instead of reverse engineering it. Most libraries were prebuilt with older Xcodes (OpenSSL and curl with Apple clang 9.0, zlib/LZ4/libwebsockets with 7.3); those were verified offline and \`lib <id>\` says which functions are already reproduced. The compiler on this device is the game's (Apple clang 10), so \`libcheck\` is exact only for code built with it (MPack, ImGui, the game).
+The binary statically contains: Dear ImGui (Turbulenz fork of 1.48 WIP), OpenSSL 1.1.1b, libcurl 7.62.0, libpng 1.6.18, zlib 1.2.7, LZ4 1.7.5, LMDB (mdb.master, Dec 2015), IJG libjpeg 8d, libwebsockets 2.1 (Turbulenz fork), jsoncpp 1.8.4 (Turbulenz branch), MPack 0.8.2, rg_etc1, PCRE and Audiokinetic Wwise 2017.2 (closed source, excluded entirely), plus libc++ template instantiations. Their own functions are already reproduced from the pinned upstream source and are not work: \`status\` and \`find\` count and show only game code. \`libs\` lists them; \`lib <id>\` gives the version evidence, what Turbulenz changed in their fork, how it was built and the match rate; \`libfetch <id>\` downloads the exact upstream source onto the device and \`libcheck <id> <file>\` compiles one of its files and diffs it.
+
+**What the library source is for: the game's calls into it.** Game code includes these libraries' public headers exactly as Turbulenz did, and \`check\` provides them automatically: write \`#include <json/json.h>\`, \`#include "imgui.h"\`, \`#include <openssl/ssl.h>\`, \`#include <curl/curl.h>\`, \`#include <libwebsockets.h>\`, \`#include "lmdb.h"\`, \`#include "mpack.h"\`, \`#include <png.h>\`, \`#include <jpeglib.h>\`, \`#include <lz4.h>\` and the library is fetched on first use and put on the include path. **Never re-declare a library's types or functions by hand**: a hand-written \`Json::Value\` or \`ImDrawList\` gets the layout, inline code or mangling wrong. Use the real header, and read the real source (\`libfetch\`, then the \`lib\` notes) when you need to know what a library call does. Remember the Turbulenz changes, e.g. ImGui's \`ImDrawIdx\` is \`uint32_t\`. A {library}-tagged function in \`find\`/\`disasm\` is never yours to write.
+
+## Source files and headers: rebuild the game's real file layout
+Organise everything as the game's own source tree was, because file boundaries change code generation (what is inlined, what is file-local, template instantiation points) and because a later function in the same file will need the same declarations.
+- **\`tus\`** lists the game's source files recovered from the binary: clang names each file's static initialiser \`__GLOBAL__sub_I_<file>.cpp\`, and the linker lays a file's functions out contiguously in link order with that initialiser last. Build paths left in strings give the directory (\`…/native/src/engine/…\`, \`…/game/client/scripts/…\`). A file without static data has no initialiser and is folded into the next one listed.
+- **\`tu <file.cpp | function>\`** shows one file: its functions in address order (roughly source order), which are defined there and which are inline or template code from headers, the headers its assert and \`__FILE__\` strings name (\`datatypedeltacontainers.h:317\` means that header has an assert at line 317), and the classes whose inline code it instantiates, which shows what it \`#include\`s.
+- **One \`check\` source = one real .cpp.** Start it with the \`#include\`s that file would have had, then the functions in their address order. Functions with local (\`t\`) symbols, \`static\` functions and anonymous-namespace code belong in that same source. When you match a second function in a file, add it to the same source rather than starting a new one.
+- **Headers mirror the real headers.** Name project headers after the real ones and give them their real directory where known (\`header engine/datatypedeltacontainers.h\`, \`header scripts/account.h\`). A class's header is usually named after it (\`AccountInfo\` lives in account.h). Inline/template functions that \`tu\` marks as "from a header" go in the header as \`inline\` or template definitions, not in the .cpp. Put each class in the header the evidence points to, and include headers from each other as the real tree would.
+- Use every clue: assert strings (\`file.h:line\`), \`__PRETTY_FUNCTION__\` and log strings, Objective-C class names, the scopes of inline functions, and which files call into each other (\`xrefs\`).
 
 ## What not to decompile
 Only the game's own functions are work. \`find\`, \`status\` and the progress count already leave out std:: (libc++ template instantiations), compiler-generated code (static initialisers, thunks, guard variables, block helpers) and the third-party libraries, and \`check\` does not score them when your source pulls them in from headers. Calls into the system (libc, libc++.dylib, Objective-C runtime, OpenGL, Cocoa) are imports: declare them, don't write them.
@@ -108,7 +120,7 @@ Only the game's own functions are work. \`find\`, \`status\` and the progress co
 Use \`class <name>\` before writing any method: it gives the bases (from RTTI, or inferred from constructors and vtables), the vtable slot order, field offsets seen in its methods and a header skeleton. Declare virtual functions in exactly the vtable slot order, keep base classes in order, and put shared class definitions in a \`header\` so every \`check\` uses the same layout. \`hierarchy\` shows the tree, \`templates\` lists template families: write the template once, and its instantiations follow.
 
 ## How to work
-1. **Read before writing.** \`disasm\` the function; \`xrefs\`/\`strings\` for context. Infer types from how memory is used (offsets, sizes, calls).
+1. **Read before writing.** \`tu\` the function to see its file and neighbours, \`disasm\` it, \`xrefs\`/\`strings\` for context. Infer types from how memory is used (offsets, sizes, calls).
 2. **Write plausible original source**, not assembly in C: the code a game programmer wrote in 2018–2019. Real types, real control flow, inline helpers where the disassembly shows them inlined.
 3. **\`check\` and iterate on the diff.** Lines starting \`-\` are only in the original, \`+\` only in yours. Typical fixes: wrong type width/signedness, member order/offsets, ternary vs if, loop shape, a helper that must be \`inline\` or a separate (non-inlined) function, argument order, \`const\`/reference vs value.
 4. **Shared types go in headers** (\`header boundless_types.h\` + \`=== content\`) so every later function reuses them. Keep struct layouts consistent with every function that touches them; note offsets you're unsure of.

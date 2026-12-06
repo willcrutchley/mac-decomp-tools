@@ -1,6 +1,7 @@
 // Download the engine (compiler, demangler, disassembler, headers) once and keep it in IndexedDB.
 import { blobGet, blobSet, kvGet, kvSet } from './store.js';
 import { gunzip, untar, toAB } from '../../engine/src/tar.js';
+import { libFiles } from './libs.js';
 
 /* global GM */
 /** One GM.xmlHttpRequest attempt. kind: arraybuffer | blob | text (text is read byte-for-byte). */
@@ -160,12 +161,43 @@ export function pickSources(files) {
   return out;
 }
 
+/** One text file, trying hosts that allow cross-site requests (raw.githubusercontent.com, then jsDelivr). */
+async function fetchText(repo, sha, path) {
+  const urls = [`https://raw.githubusercontent.com/${repo}/${sha}/${path}`, `https://cdn.jsdelivr.net/gh/${repo}@${sha}/${path}`];
+  const errs = [];
+  for (const u of urls) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try { const r = await fetch(u); if (r.ok) return await r.text(); errs.push(`${new URL(u).host}: HTTP ${r.status}`); if (r.status === 404) break; }
+      catch (e) { errs.push(`${new URL(u).host}: ${e.message}`); }
+    }
+    try { return new TextDecoder().decode(await gmFetch(u, null, 'text')); } catch (e) { errs.push(`${new URL(u).host} (userscript manager): ${e.message}`); }
+  }
+  throw new Error(`${path}: ${errs.join('; ')}`);
+}
+
 export async function fetchLibSource(lib, progress = () => {}) {
-  if (!lib.archive) throw new Error(`${lib.name}: no public source archive is listed (see \`lib ${lib.id}\`).`);
-  progress('downloading ' + lib.id, 0.05);
-  const gz = await download(lib.archive, (f) => progress('downloading ' + lib.id, 0.05 + f * 0.6));
-  progress('unpacking ' + lib.id, 0.7);
-  const src = pickSources(untar(await gunzip(gz)));
+  const pin = libFiles()[lib.id];
+  let src;
+  if (pin) {
+    // file by file from a pinned commit: GitHub's tarball endpoints refuse cross-site requests
+    src = {};
+    const todo = [...pin.files]; let done = 0; const failed = [];
+    const worker = async () => {
+      for (let p = todo.shift(); p; p = todo.shift()) {
+        try { src[p] = await fetchText(pin.repo, pin.sha, p); } catch (e) { failed.push(e.message); }
+        progress(`downloading ${lib.id} (${++done}/${pin.files.length} files)`, done / pin.files.length);
+      }
+    };
+    await Promise.all(Array.from({ length: 8 }, worker));
+    if (failed.length) throw new Error(`${lib.name}: ${failed.length} of ${pin.files.length} files failed, e.g. ${failed[0]}`);
+    Object.assign(src, pin.extra || {});
+  } else {
+    if (!lib.archive) throw new Error(`${lib.name}: no public source is listed (see \`lib ${lib.id}\`).`);
+    progress('downloading ' + lib.id, 0.05);
+    const gz = await download(lib.archive, (f) => progress('downloading ' + lib.id, 0.05 + f * 0.6));
+    progress('unpacking ' + lib.id, 0.7);
+    src = pickSources(untar(await gunzip(gz)));
+  }
   // files the original build generated or copied, and the changes its maintainers made
   for (const [to, from] of Object.entries(lib.copies || {})) if (src[from] != null) src[to] = src[from];
   for (const p of lib.patches || []) {
