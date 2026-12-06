@@ -172,21 +172,21 @@ index 8be9879f..248e6f6a 100644
    if (getHostID(StoredHostID))
      return true; // Conservatively assume it's executing on error.
 diff --git a/lib/Support/MemoryBuffer.cpp b/lib/Support/MemoryBuffer.cpp
-index a3a18c92..69b771d6 100644
+index a3a18c92..de9d75e7 100644
 --- a/lib/Support/MemoryBuffer.cpp
 +++ b/lib/Support/MemoryBuffer.cpp
-@@ -313,6 +313,11 @@ static bool shouldUseMmap(int FD,
-   }
- 
-   // If we need a null terminator and the end of the map is inside the file,
+@@ -286,6 +286,11 @@ static bool shouldUseMmap(int FD,
+                           bool RequiresNullTerminator,
+                           int PageSize,
+                           bool IsVolatileSize) {
 +#ifdef __wasi__
 +  // WASI's emulated mmap copies exactly FileSize bytes, so there is no
 +  // implicit zero page after the data; always read into a heap buffer.
 +  return false;
 +#endif
-   // we cannot use mmap.
-   size_t End = Offset + MapSize;
-   assert(End <= FileSize);
+   // mmap may leave the buffer without null terminator if the file size changed
+   // by the time the last page is mapped in, so avoid it if the file size is
+   // likely to change.
 diff --git a/lib/Support/Program.cpp b/lib/Support/Program.cpp
 index 34e336b3..46b74edc 100644
 --- a/lib/Support/Program.cpp
@@ -236,7 +236,7 @@ index db03a4d6..6e66d0a5 100644
 +
 +#endif // __wasi__
 diff --git a/lib/Support/Unix/Path.inc b/lib/Support/Unix/Path.inc
-index e0b11aaf..6453b02a 100644
+index e0b11aaf..172be259 100644
 --- a/lib/Support/Unix/Path.inc
 +++ b/lib/Support/Unix/Path.inc
 @@ -192,6 +192,9 @@ std::string getMainExecutable(const char *argv0, void *MainAddr) {
@@ -249,15 +249,6 @@ index e0b11aaf..6453b02a 100644
  #else
  #error GetMainExecutable is not implemented on this host yet.
  #endif
-@@ -366,6 +369,8 @@ static int convertAccessMode(AccessMode Mode) {
-   llvm_unreachable("invalid enum");
- }
- 
-+#elif defined(__wasi__)
-+  return true;
- std::error_code access(const Twine &Path, AccessMode Mode) {
-   SmallString<128> PathStorage;
-   StringRef P = Path.toNullTerminatedStringRef(PathStorage);
 diff --git a/lib/Support/Unix/Process.inc b/lib/Support/Unix/Process.inc
 index 16f8f5a9..ab58ceb0 100644
 --- a/lib/Support/Unix/Process.inc
