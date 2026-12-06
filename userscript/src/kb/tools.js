@@ -6,6 +6,7 @@ import { entityMarkdown, exportFiles } from './export.js';
 import { interfaceFor, decodeType } from '../../../engine/src/objc.js';
 import { loadCompiler, compileKsy, runParser, treeText } from './kaitai.js';
 import { getAsset } from '../steam/assettools.js';
+import { buildCatalogues } from './catalogue.js';
 
 const short = (n) => String(n).split('::').pop();
 const hex = (n) => '0x' + Number(n).toString(16);
@@ -247,6 +248,15 @@ export function makeKbTools(env) {
       throw new Error('usage: ksy | ksy set <name> (+ === ksy) | ksy test <name> <asset path>');
     },
 
+    async catalogue() {
+      await ensureImported();
+      const t = ctx.engine.images?.get('main') || T();
+      const x = env.xrefIndex ? await env.xrefIndex() : t.xrefs;
+      const n = await buildCatalogues(KB(), t, { onProgress: (l, f) => ctx.onProgress?.(l, f), strings: x?.strings });
+      ctx.project.kbCatalogues = Date.now(); ctx.save?.();
+      return { output: `Catalogues built from the binary's names: ${n.components} ECS components, ${n.systems} systems (with the components their methods touch), ${n.messages} network messages (handlers and senders), ${n.endpoints} HTTP endpoints. Each has open questions (packed fields, message ids and payloads, read vs write, update order): fill them with \`kb set\`. Entries you have edited are never overwritten.`, summary: `${n.components} components, ${n.systems} systems, ${n.messages} messages` };
+    },
+
     async vtable({ args }) {
       const a = (args || '').trim(); if (!a) throw new Error('usage: vtable <class>');
       const db = await CDB(); const c = db.resolve(a); const t = T();
@@ -323,6 +333,10 @@ export function makeKbTools(env) {
         const cands = db.find('', { limit: 4000, filter: (c) => !/^std::|^__cxxabiv1|^__gnu_cxx/.test(c.name) && !c.objc && c.methods.some((m) => { const f = t.fnByName.get(m.fn); return f && isGame(f); }) });
         for (const c of cands) if (!kb.resolve(c.name, 'type')) items.push({ score: c.methods.length * (c.polymorphic ? 2 : 1) + (/components::/.test(c.name) ? 120 : 0), text: `type ${c.name}: ${c.methods.length} methods${c.polymorphic ? ', polymorphic' : ''}${/components::/.test(c.name) ? ' (an ECS component)' : ''} → \`type ${c.name}\`` });
       } catch {}
+      // catalogue entries still missing their structure
+      for (const e of kb.list('component')) if (e.by === 'import' && e.data.networked) items.push({ score: 90 + (e.data.systems || []).length * 5, text: `component ${e.name}: packed fields unknown (${(e.data.systems || []).length} systems use it) → \`disasm\` its Pack, then \`kb set component ${e.name}\`` });
+      for (const e of kb.list('message')) if (e.by === 'import') items.push({ score: 80 + (e.data.direction === 'both' ? 10 : 0), text: `message ${e.name} (${e.data.direction}): id and payload unknown → read its ${e.data.handler ? 'handler' : 'sender'}, then a Kaitai payload (\`ksy set\`) and \`kb set message ${e.name}\`` });
+      if (!kb.list('component').length) items.push({ score: 1000, text: 'run `catalogue` once: it lists every ECS component, system and network message from the binary' });
       // files with the most game code and no notes
       for (const e of kb.list('file')) if (!e.data.notes && !e.data.layer) items.push({ score: (e.data.functions || 0) / 2, text: `file ${e.name}: ${e.data.functions} game functions, no notes → \`tu ${e.name}\`, then \`kb set file ${e.name}\` with {"layer", "notes"}` });
       items.sort((a, b) => b.score - a.score);

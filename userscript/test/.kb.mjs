@@ -52722,6 +52722,146 @@ function treeText(res, max3 = 160) {
   return L.join("\n");
 }
 
+// src/kb/catalogue.js
+var NS = "turbulenz::boundless::";
+var upperSnake = (camel) => camel.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2").toUpperCase();
+var GENERATED = ["Allocate", "Clone", "GetType", "Deserialize", "Serialize", "ValidateData", "Unpack", "Pack", "DeltaPack", "CopyPackedFields", "EqualPackedFields", "DiffPackedFields", "UnpersistPersistantFields", "PersistPersistantFields", "SerializePersistantFields", "DeserializePersistantFields", "CompactEntityIds", "MigratePersistentFields", "ComparePersistentFields", "DiffPersistedFields", "MigrateComponent", "SanitizePersistentFields", "SnapshotInterpolate"];
+function scanNames(t) {
+  const comps = /* @__PURE__ */ new Map(), systems = /* @__PURE__ */ new Map(), parse2 = /* @__PURE__ */ new Map(), send = /* @__PURE__ */ new Map(), sysMethods = /* @__PURE__ */ new Map();
+  for (const f of t.functions) {
+    const p = f.pretty || f.name;
+    let m = /^turbulenz::boundless::components::(\w+)::(\w+)\(/.exec(p);
+    if (m) {
+      const c = comps.get(m[1]) || comps.set(m[1], { fns: {} }).get(m[1]);
+      if (!c.fns[m[2]]) c.fns[m[2]] = f.name;
+      continue;
+    }
+    m = /RegisterSystem<turbulenz::boundless::(\w+)>::RegisterSystem/.exec(p);
+    if (m) {
+      systems.set(m[1], { reg: f.name });
+      continue;
+    }
+    m = /^turbulenz::boundless::Protocol::_parse_(\w+)\(/.exec(p);
+    if (m) {
+      parse2.set(m[1], f.name);
+      continue;
+    }
+    m = /^turbulenz::boundless::Protocol::Send(\w+)\(/.exec(p);
+    if (m && !/^(Msg|MsgImpl|UTF8|UTF8WithBlob|ClientCommandSimple)$/.test(m[1])) {
+      if (!send.has(m[1])) send.set(m[1], f.name);
+      continue;
+    }
+    m = /^turbulenz::boundless::(\w+System)::(\w+)\(/.exec(p);
+    if (m) {
+      (sysMethods.get(m[1]) || sysMethods.set(m[1], []).get(m[1])).push({ name: m[2], fn: f });
+    }
+  }
+  return { comps, systems, parse: parse2, send, sysMethods };
+}
+function touched(t, fns, compNames) {
+  const out = /* @__PURE__ */ new Set();
+  for (const f of fns.slice(0, 40)) {
+    if (f.size > 4e4) continue;
+    for (const i of t.disasm(f)) {
+      const n = i.ref?.norm;
+      if (!n) continue;
+      const pretty = t.pretty(n.replace(/^GOT\(|\)$/g, ""));
+      const m = /components::(\w+)/.exec(pretty) || /10components(\d+)(\w+)/.exec(n);
+      if (m) {
+        let name = m[1];
+        if (/^\d+$/.test(name)) name = m[2].slice(0, parseInt(m[1]));
+        if (compNames.has(name)) out.add(name);
+      }
+    }
+  }
+  return [...out].sort();
+}
+async function buildCatalogues(kb2, t, { onProgress = () => {
+}, strings: strings2 = null } = {}) {
+  await kb2.load();
+  const { comps, systems, parse: parse2, send, sysMethods } = scanNames(t);
+  const keep = (kind2, name) => {
+    const e = kb2.getKind(kind2, name);
+    return e && e.by !== "import";
+  };
+  const counts = { components: 0, systems: 0, messages: 0, endpoints: 0 };
+  const compNames = new Set(comps.keys());
+  let i = 0;
+  for (const [name, c] of comps) {
+    if (++i % 20 === 0) {
+      onProgress("Components\u2026", i / comps.size / 3);
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    if (keep("component", name)) continue;
+    const has = (n) => !!c.fns[n];
+    const data = {
+      type: NS + "components::" + name,
+      persisted: has("PersistPersistantFields"),
+      networked: has("Pack"),
+      interpolated: has("SnapshotInterpolate"),
+      migrations: has("MigrateComponent") || has("MigratePersistentFields"),
+      functions: GENERATED.filter(has).map((n) => c.fns[n]),
+      packed: [],
+      systems: []
+    };
+    const warnings = [data.networked ? "packed fields and bit widths: not documented yet (read Pack/Unpack)" : null, data.persisted ? "persisted fields and version: not documented yet (read PersistPersistantFields / MigratePersistentFields)" : null].filter(Boolean);
+    await kb2.put({ kind: "component", name, data, evidence: data.functions.slice(0, 4).map((fn) => ({ type: "fn", ref: fn, note: "generated" })), warnings }, { by: "import" });
+    counts.components++;
+  }
+  i = 0;
+  const usesBy = /* @__PURE__ */ new Map();
+  for (const [name, s] of systems) {
+    if (++i % 5 === 0) {
+      onProgress("Systems and the components they touch\u2026", 1 / 3 + i / systems.size / 3);
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    const methods = sysMethods.get(name) || [];
+    const update = methods.find((m) => m.name === "Update");
+    const uses = touched(t, methods.map((m) => m.fn), compNames);
+    for (const u of uses) (usesBy.get(u) || usesBy.set(u, []).get(u)).push(name);
+    if (keep("system", name)) continue;
+    await kb2.put({
+      kind: "system",
+      name,
+      data: { update: update?.fn.name || null, uses, reads: [], writes: [], methods: methods.length },
+      evidence: [{ type: "fn", ref: s.reg, note: "registered with EntitySystems" }, ...update ? [{ type: "fn", ref: update.fn.name, note: "update" }] : []],
+      warnings: ["update order and thread: not documented yet", uses.length ? "which of the components it touches it reads and which it writes: not split yet" : "no components found in its methods by name"]
+    }, { by: "import" });
+    counts.systems++;
+  }
+  for (const [cname, sys] of usesBy) {
+    const e = kb2.getKind("component", cname);
+    if (e && e.by === "import") await kb2.put({ ...e, data: { ...e.data, systems: sys.sort() } }, { by: "import" });
+  }
+  const names = /* @__PURE__ */ new Set([...parse2.keys(), ...[...send.keys()].map(upperSnake)]);
+  i = 0;
+  for (const name of [...names].sort()) {
+    if (++i % 40 === 0) {
+      onProgress("Network messages\u2026", 2 / 3 + i / names.size / 3);
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    if (keep("message", name)) continue;
+    const handler = parse2.get(name) || null;
+    const senderKey = [...send.keys()].find((k) => upperSnake(k) === name);
+    const sender = senderKey ? send.get(senderKey) : null;
+    const command = senderKey && /^Command/.test(senderKey);
+    const data = { direction: handler && sender ? "both" : handler ? "s2c" : "c2s", transport: "websocket", handler, sender, kind: command ? "client command" : "message", id: null, payload: null, carries: [] };
+    await kb2.put({ kind: "message", name, data, evidence: [handler && { type: "fn", ref: handler, note: "parses it" }, sender && { type: "fn", ref: sender, note: "sends it" }].filter(Boolean), warnings: ["message id and payload layout: not documented yet"] }, { by: "import" });
+    counts.messages++;
+  }
+  if (strings2) {
+    for (const [s, users] of Object.entries(strings2)) {
+      if (!/^\/(api|dynamic|websocket|sandbox)[\w\-/{}%.]*$/.test(s) || s.length > 120) continue;
+      if (keep("endpoint", s)) continue;
+      const callers = users.slice(0, 6).map((k) => t.functions[k]?.name).filter(Boolean);
+      await kb2.put({ kind: "endpoint", name: s, data: { path: s, method: null, host: null, callers }, evidence: callers.map((fn) => ({ type: "fn", ref: fn, note: "uses the path string" })), warnings: ["method, host, request and response: not documented yet"] }, { by: "import" });
+      counts.endpoints++;
+    }
+  }
+  onProgress("", 1);
+  return counts;
+}
+
 // src/kb/tools.js
 var short2 = (n) => String(n).split("::").pop();
 var hex4 = (n) => "0x" + Number(n).toString(16);
@@ -53045,6 +53185,15 @@ ${treeText(res)}`, summary: res.ok ? `parsed ${Math.round(100 * res.coverage)}%`
       }
       throw new Error("usage: ksy | ksy set <name> (+ === ksy) | ksy test <name> <asset path>");
     },
+    async catalogue() {
+      await ensureImported();
+      const t = ctx.engine.images?.get("main") || T2();
+      const x = env.xrefIndex ? await env.xrefIndex() : t.xrefs;
+      const n = await buildCatalogues(KB2(), t, { onProgress: (l, f) => ctx.onProgress?.(l, f), strings: x?.strings });
+      ctx.project.kbCatalogues = Date.now();
+      ctx.save?.();
+      return { output: `Catalogues built from the binary's names: ${n.components} ECS components, ${n.systems} systems (with the components their methods touch), ${n.messages} network messages (handlers and senders), ${n.endpoints} HTTP endpoints. Each has open questions (packed fields, message ids and payloads, read vs write, update order): fill them with \`kb set\`. Entries you have edited are never overwritten.`, summary: `${n.components} components, ${n.systems} systems, ${n.messages} messages` };
+    },
     async vtable({ args }) {
       const a = (args || "").trim();
       if (!a) throw new Error("usage: vtable <class>");
@@ -53152,6 +53301,9 @@ ${fns.map((u) => "  " + line(u)).join("\n") || "  (none seen)"}
         for (const c of cands) if (!kb2.resolve(c.name, "type")) items.push({ score: c.methods.length * (c.polymorphic ? 2 : 1) + (/components::/.test(c.name) ? 120 : 0), text: `type ${c.name}: ${c.methods.length} methods${c.polymorphic ? ", polymorphic" : ""}${/components::/.test(c.name) ? " (an ECS component)" : ""} \u2192 \`type ${c.name}\`` });
       } catch {
       }
+      for (const e of kb2.list("component")) if (e.by === "import" && e.data.networked) items.push({ score: 90 + (e.data.systems || []).length * 5, text: `component ${e.name}: packed fields unknown (${(e.data.systems || []).length} systems use it) \u2192 \`disasm\` its Pack, then \`kb set component ${e.name}\`` });
+      for (const e of kb2.list("message")) if (e.by === "import") items.push({ score: 80 + (e.data.direction === "both" ? 10 : 0), text: `message ${e.name} (${e.data.direction}): id and payload unknown \u2192 read its ${e.data.handler ? "handler" : "sender"}, then a Kaitai payload (\`ksy set\`) and \`kb set message ${e.name}\`` });
+      if (!kb2.list("component").length) items.push({ score: 1e3, text: "run `catalogue` once: it lists every ECS component, system and network message from the binary" });
       for (const e of kb2.list("file")) if (!e.data.notes && !e.data.layer) items.push({ score: (e.data.functions || 0) / 2, text: `file ${e.name}: ${e.data.functions} game functions, no notes \u2192 \`tu ${e.name}\`, then \`kb set file ${e.name}\` with {"layer", "notes"}` });
       items.sort((a, b) => b.score - a.score);
       const st = kb2.stats();
@@ -53843,7 +53995,7 @@ ${recent.map(([n, v]) => `  ${v.status === "matched" ? "\u2713" : pct(v.best || 
     }
   };
   Object.assign(tools2, makeAssetTools());
-  if (ctx.kb) Object.assign(tools2, makeKbTools({ ctx, T: T2, CDB, tuMap, isGame, line, statusOf, tools: tools2 }).tools);
+  if (ctx.kb) Object.assign(tools2, makeKbTools({ ctx, T: T2, CDB, tuMap, isGame, line, statusOf, tools: tools2, xrefIndex: ensureXrefs }).tools);
   return tools2;
 }
 function splitRefs(s) {
@@ -54081,6 +54233,12 @@ await run2("doc", "set launcher", { text: "# The launcher\n[[type:GameWindow]] h
 await run2("doc", "set launcher", { text: "# The launcher\n[[type:GameWindow]] hosts the engine view and sends [[message:HANDSHAKE]]." }, /Created page launcher/);
 await run2("kb", "get type:GameWindow", {}, /linked from \[launcher\]/);
 await run2("kb", "", {}, /Your recent changes/);
+var tc = Date.now();
+await run2("catalogue", "", {}, /\d+ ECS components, \d+ systems/);
+console.log("catalogue", Date.now() - tc, "ms");
+await run2("kb", "get component:Position", {}, /\*\*persisted\*\*: true/);
+await run2("kb", "get system:AttributeSystem", {}, /uses/);
+await run2("kb", "get message:HANDSHAKE", {}, /Created|both|websocket/);
 var KSY = "meta: {id: hdr, endian: le}\nseq:\n  - {id: magic, contents: [0x56, 0x5a]}\n  - {id: count, type: u2}\n  - {id: items, type: item, repeat: expr, repeat-expr: count}\ntypes:\n  item:\n    seq:\n      - {id: len, type: u1}\n      - {id: name, type: str, size: len, encoding: ascii}\n";
 await run2("ksy", "set hdr", { ksy: "meta: {id: hdr}\nseq:\n  - {id: a, type: nosuchtype}\n" }, /Not saved: Kaitai/);
 await run2("ksy", "set hdr", { ksy: KSY }, /Created format hdr/);

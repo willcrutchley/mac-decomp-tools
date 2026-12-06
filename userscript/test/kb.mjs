@@ -51,6 +51,10 @@ await run('doc', 'set launcher', { text: '# The launcher\n[[type:GameWindow]] ho
 await run('doc', 'set launcher', { text: '# The launcher\n[[type:GameWindow]] hosts the engine view and sends [[message:HANDSHAKE]].' }, /Created page launcher/);
 await run('kb', 'get type:GameWindow', {}, /linked from \[launcher\]/);
 await run('kb', '', {}, /Your recent changes/);
+const tc = Date.now(); await run('catalogue', '', {}, /\d+ ECS components, \d+ systems/); console.log('catalogue', Date.now() - tc, 'ms');
+await run('kb', 'get component:Position', {}, /\*\*persisted\*\*: true/);
+await run('kb', 'get system:AttributeSystem', {}, /uses/);
+await run('kb', 'get message:HANDSHAKE', {}, /Created|both|websocket/);
 const KSY = 'meta: {id: hdr, endian: le}\nseq:\n  - {id: magic, contents: [0x56, 0x5a]}\n  - {id: count, type: u2}\n  - {id: items, type: item, repeat: expr, repeat-expr: count}\ntypes:\n  item:\n    seq:\n      - {id: len, type: u1}\n      - {id: name, type: str, size: len, encoding: ascii}\n';
 await run('ksy', 'set hdr', { ksy: 'meta: {id: hdr}\nseq:\n  - {id: a, type: nosuchtype}\n' }, /Not saved: Kaitai/);
 await run('ksy', 'set hdr', { ksy: KSY }, /Created format hdr/);

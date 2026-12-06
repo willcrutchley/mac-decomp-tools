@@ -19,6 +19,12 @@ ok(/Layout · 176 bytes · Objective-C/.test(text()) && /inherited from NSView/.
 click(/← launcher/); ok(/draws/.test(text()) && /SolidView/.test(text()), 'page with links');
 click(/Overview/); click(/^Revert$/); await new Promise((r) => setTimeout(r, 20)); ok(!kb.getKind('page', 'launcher'), 'revert from activity');
 click(/All changes/); ok(/reverted/.test(text()), 'activity list');
+// ECS matrix and message views
+await kb.put({ kind: 'component', name: 'Position', data: { networked: true, systems: ['MoveSystem'] }, evidence: [{ type: 'fn', ref: 'x' }] }, { by: 'import' });
+await kb.put({ kind: 'system', name: 'MoveSystem', data: { uses: ['Position'], writes: ['Position'] }, evidence: [{ type: 'fn', ref: 'y' }] }, { by: 'import' });
+await kb.put({ kind: 'message', name: 'HANDSHAKE', data: { direction: 'both' }, evidence: [{ type: 'fn', ref: 'z' }] }, { by: 'import' });
+click(/Overview/); click(/ECS: systems/); ok(/1 systems/.test(text()) && /Move/.test(text()) && /Position/.test(text()), 'ECS matrix');
+click(/Overview/); click(/^Network messages$/); ok(/HANDSHAKE/.test(text()) && /both ways/.test(text()), 'message catalogue');
 // a format page parses a sample and draws the hex overlay
 const fs = await import('node:fs');
 const code = fs.readFileSync(process.env.KSC || '/tmp/ks/node_modules/kaitai-struct-compiler/kaitai-struct-compiler.js', 'utf8');

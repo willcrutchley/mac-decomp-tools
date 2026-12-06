@@ -5,6 +5,7 @@ import { KINDS, parseId, refsOf, typeLayout, typeHeader } from './kb/model.js';
 import { exportFiles } from './kb/export.js';
 import { zipSync, strToU8 } from 'fflate';
 import { loadCompiler, compileKsy, runParser } from './kb/kaitai.js';
+import { ecsMatrix } from './kb/catalogue.js';
 
 const ui = { view: 'home', kind: null, q: '', sel: null, back: [] };
 const TAG = { verified: 'ok', partial: 'warn', unverified: 'bad' };
@@ -19,6 +20,7 @@ export function knowledgeTab(ctx) {
   const go = (view, extra = {}) => { ui.back.push({ view: ui.view, kind: ui.kind, sel: ui.sel, q: ui.q }); Object.assign(ui, { view }, extra); redraw(); };
   const back = () => { const b = ui.back.pop(); if (b) Object.assign(ui, b); else ui.view = 'home'; redraw(); };
   const open = (id) => go('entity', { sel: id });
+  open.redraw = redraw;
   const nav = ui.view !== 'home' ? h('div.row', { style: { marginBottom: '8px' } }, h('button.small.ghost', { onclick: back }, '‹ Back'), h('button.small.ghost', { onclick: () => { ui.back = []; ui.view = 'home'; redraw(); } }, 'Overview')) : null;
   const search = h('input', { type: 'search', placeholder: 'Search everything documented', value: ui.q, onkeydown: (e) => { if (e.key === 'Enter') { ui.q = e.target.value; go('list', { kind: null }); } } });
   const row = (e) => h('button.item', { onclick: () => open(e.id) }, h('div.row', h('div.grow', h('div.n', e.title && e.title !== e.name ? `${e.title} · ${e.name}` : e.name), h('div.small.muted', KINDS[e.kind]?.label || e.kind)), conf(e.confidence)));
@@ -27,6 +29,10 @@ export function knowledgeTab(ctx) {
   if (ui.view === 'list') {
     const items = ui.q ? kb.search(ui.q, { kind: ui.kind, limit: 300 }) : kb.list(ui.kind).sort((a, b) => b.updated - a.updated).slice(0, 300);
     body = [h('div.section', search), h('div.section', h('h3', `${ui.kind ? KINDS[ui.kind].label + 's' : 'Results'} (${items.length})`), h('div.list', items.map(row)), !items.length ? h('div.small.muted', 'Nothing here yet.') : null)];
+  } else if (ui.view === 'ecs') {
+    body = [ecsView(kb, open)];
+  } else if (ui.view === 'messages') {
+    body = [messagesView(kb, open)];
   } else if (ui.view === 'activity') {
     const hs = kb.history({ limit: 200 }).filter((l) => l.by !== 'import');
     body = [h('div.section', h('h3', 'Changes'), hs.length ? h('div.list', hs.map((l) => activityRow(kb, l, open, toast))) : h('div.small.muted', 'No changes yet.'))];
@@ -44,6 +50,10 @@ export function knowledgeTab(ctx) {
         h('div.small', `${st.total} entries · ${st.confidence.verified} verified · ${st.confidence.partial} partial · ${st.confidence.unverified} unverified`),
         h('div.bar', { style: { margin: '6px 0', display: 'flex' } }, seg(st.confidence.verified, 'ok'), seg(st.confidence.partial, 'warn'), seg(st.confidence.unverified, 'bad')),
         h('div.small.muted', 'Verified: backed by the binary and every check passed. Partial: evidence, with open questions or guesses. Unverified: a claim with nothing behind it yet.')),
+      h('div.section', h('h3', 'Views'), h('div.row',
+        h('button.small', { disabled: !st.kinds.system, onclick: () => go('ecs') }, 'ECS: systems × components'),
+        h('button.small', { disabled: !st.kinds.message, onclick: () => go('messages') }, 'Network messages'),
+        ctx.buildCatalogues && !st.kinds.component ? h('button.small.primary', { onclick: () => ctx.buildCatalogues() }, 'Build catalogues from the binary') : null)),
       h('div.section', h('h3', 'By kind'), h('div.row', Object.keys(KINDS).map((k) => h('button.small', { disabled: !st.kinds[k], onclick: () => go('list', { kind: k, q: '' }) }, `${KINDS[k].label}s ${st.kinds[k] || 0}`)))),
       h('div.section', h('div.row', h('h3.grow', { style: { margin: 0 } }, 'The agent’s latest changes'), h('button.small.ghost', { onclick: () => go('activity') }, 'All changes')),
         recent.length ? h('div.list', recent.map((l) => activityRow(kb, l, open, toast))) : h('div.small.muted', 'None yet. In a session the agent records what it learns here (`kb`, `type`, `doc`); `todo` tells it where to start.')),
@@ -169,4 +179,35 @@ function parsePanel(ctx) {
     h('div', { style: { font: '11.5px/1.5 var(--mono)', overflowX: 'auto', margin: '6px 0' } }, rows),
     pages > 1 ? h('div.row', h('button.small', { disabled: parseUI.page === 0, onclick: () => { parseUI.page--; ctx.redraw(); } }, '‹'), h('span.small.muted', `bytes ${parseUI.page * PAGE}–${Math.min(b.length, (parseUI.page + 1) * PAGE) - 1} of ${b.length}`), h('button.small', { disabled: parseUI.page >= pages - 1, onclick: () => { parseUI.page++; ctx.redraw(); } }, '›')) : null,
     h('div.list', { style: { maxHeight: '40vh', overflow: 'auto' } }, r.fields.slice(0, 600).map((f, i) => h('button.item', { onclick: () => { parseUI.sel = i; if (f.start != null) parseUI.page = Math.floor(f.start / PAGE); ctx.redraw(); }, style: { paddingLeft: 4 + Math.min(f.depth, 8) * 12 + 'px', background: i === parseUI.sel ? 'var(--soft)' : 'none' } }, h('div.small', { style: { font: '12px var(--mono)' } }, `${f.path.split('.').pop()} = ${f.value}`)))));
+}
+
+// ---- ECS matrix: systems (rows) × components (columns); u = touches, r = reads, w = writes ----
+const ecsUI = { filter: '' };
+function ecsView(kb, open) {
+  const { systems, cols, cell } = ecsMatrix(kb);
+  const f = ecsUI.filter.toLowerCase();
+  const rows = systems.filter((s) => !f || s.name.toLowerCase().includes(f) || (s.data.uses || []).some((c) => c.toLowerCase().includes(f)));
+  const used = cols.filter((c) => rows.some((s) => cell(s, c)) && (!f || rows.length < systems.length || c.toLowerCase().includes(f)));
+  const COL = { u: 'var(--accent)', r: 'var(--ok)', w: 'var(--bad)' };
+  const head = h('tr', h('th', { style: { position: 'sticky', left: 0, background: 'var(--bg)', textAlign: 'left', minWidth: '150px' } }, `${rows.length} systems`),
+    used.map((c) => h('th', { style: { writingMode: 'vertical-rl', transform: 'rotate(180deg)', font: '10.5px var(--mono)', padding: '2px', cursor: 'pointer', whiteSpace: 'nowrap' }, onclick: () => { const e = kb.getKind('component', c); if (e) open(e.id); } }, c)));
+  const body = rows.map((s) => h('tr', h('td', { style: { position: 'sticky', left: 0, background: 'var(--bg)', font: '11px var(--mono)', cursor: 'pointer', whiteSpace: 'nowrap' }, onclick: () => open(s.id) }, s.name.replace(/System$/, '')),
+    used.map((c) => { const v = cell(s, c); return h('td', { title: `${s.name} ${v === 'w' ? 'writes' : v === 'r' ? 'reads' : v ? 'touches' : '—'} ${c}`, style: { width: '13px', height: '13px', padding: 0, border: '1px solid var(--line)', background: v ? COL[v] : 'transparent', opacity: v === 'u' ? 0.55 : 1 } }); })));
+  return h('div.section', h('h3', 'ECS: systems × components'),
+    h('input', { type: 'search', placeholder: 'Filter systems or components', value: ecsUI.filter, oninput: (e) => { ecsUI.filter = e.target.value; } , onkeydown: (e) => { if (e.key === 'Enter') e.target.dispatchEvent(new Event('change')); }, onchange: (e) => { ecsUI.filter = e.target.value; open.redraw?.(); } }),
+    h('div.small.muted', { style: { margin: '6px 0' } }, 'Blue: its methods touch the component (from names in the code); green: reads; red: writes (once documented). Tap a name to open it.'),
+    h('div', { style: { overflow: 'auto', maxHeight: '62vh' } }, h('table', { style: { borderCollapse: 'collapse' } }, h('thead', head), h('tbody', body))));
+}
+
+// ---- network messages: one row each, direction and what is documented ----
+const msgUI = { dir: 'all' };
+function messagesView(kb, open) {
+  const all = kb.list('message').sort((a, b) => a.name.localeCompare(b.name));
+  const list = all.filter((m) => msgUI.dir === 'all' || m.data.direction === msgUI.dir);
+  const arrow = { c2s: 'client → server', s2c: 'server → client', both: 'both ways' };
+  return h('div.section', h('h3', `Network messages (${list.length})`),
+    h('div.row', ['all', 's2c', 'c2s', 'both'].map((d) => h('button.small' + (msgUI.dir === d ? '.primary' : ''), { onclick: () => { msgUI.dir = d; open.redraw?.(); } }, d === 'all' ? 'All' : arrow[d]))),
+    h('div.list', { style: { marginTop: '6px' } }, list.map((m) => h('button.item', { onclick: () => open(m.id) }, h('div.row',
+      h('div.grow', h('div.n', m.name), h('div.small.muted', `${arrow[m.data.direction] || ''}${m.data.kind === 'client command' ? ' · client command' : ''}${m.data.id != null ? ' · id ' + m.data.id : ''}${m.data.payload ? ' · payload ' + m.data.payload : ''}`)),
+      conf(m.confidence))))));
 }

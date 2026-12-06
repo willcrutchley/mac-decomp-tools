@@ -1,0 +1,128 @@
+// Catalogues generated from the binary's names: ECS components (their generated pack/persist functions),
+// systems (registered with EntitySystems, and the components their methods touch), network messages
+// (Protocol::_parse_X handlers and Protocol::SendX senders) and HTTP endpoints (path strings and their users).
+// Entries are imported with evidence; what names cannot tell (packed fields, message ids, read vs write)
+// is left as an open question for the agent.
+
+const NS = 'turbulenz::boundless::';
+const upperSnake = (camel) => camel.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2').toUpperCase();
+const GENERATED = ['Allocate', 'Clone', 'GetType', 'Deserialize', 'Serialize', 'ValidateData', 'Unpack', 'Pack', 'DeltaPack', 'CopyPackedFields', 'EqualPackedFields', 'DiffPackedFields', 'UnpersistPersistantFields', 'PersistPersistantFields', 'SerializePersistantFields', 'DeserializePersistantFields', 'CompactEntityIds', 'MigratePersistentFields', 'ComparePersistentFields', 'DiffPersistedFields', 'MigrateComponent', 'SanitizePersistentFields', 'SnapshotInterpolate'];
+
+/** Scan names only (fast). */
+export function scanNames(t) {
+  const comps = new Map(), systems = new Map(), parse = new Map(), send = new Map(), sysMethods = new Map();
+  for (const f of t.functions) {
+    const p = f.pretty || f.name;
+    let m = /^turbulenz::boundless::components::(\w+)::(\w+)\(/.exec(p);
+    if (m) { const c = comps.get(m[1]) || comps.set(m[1], { fns: {} }).get(m[1]); if (!c.fns[m[2]]) c.fns[m[2]] = f.name; continue; }
+    m = /RegisterSystem<turbulenz::boundless::(\w+)>::RegisterSystem/.exec(p);
+    if (m) { systems.set(m[1], { reg: f.name }); continue; }
+    m = /^turbulenz::boundless::Protocol::_parse_(\w+)\(/.exec(p);
+    if (m) { parse.set(m[1], f.name); continue; }
+    m = /^turbulenz::boundless::Protocol::Send(\w+)\(/.exec(p);
+    if (m && !/^(Msg|MsgImpl|UTF8|UTF8WithBlob|ClientCommandSimple)$/.test(m[1])) { if (!send.has(m[1])) send.set(m[1], f.name); continue; }
+    m = /^turbulenz::boundless::(\w+System)::(\w+)\(/.exec(p);
+    if (m) { (sysMethods.get(m[1]) || sysMethods.set(m[1], []).get(m[1])).push({ name: m[2], fn: f }); }
+  }
+  return { comps, systems, parse, send, sysMethods };
+}
+
+/** Components a function touches: callees and references whose names mention components::X (one level). */
+function touched(t, fns, compNames) {
+  const out = new Set();
+  for (const f of fns.slice(0, 40)) {
+    if (f.size > 40000) continue;
+    for (const i of t.disasm(f)) {
+      const n = i.ref?.norm; if (!n) continue;
+      const pretty = t.pretty(n.replace(/^GOT\(|\)$/g, ''));
+      const m = /components::(\w+)/.exec(pretty) || /10components(\d+)(\w+)/.exec(n);
+      if (m) {
+        let name = m[1];
+        if (/^\d+$/.test(name)) name = m[2].slice(0, parseInt(m[1]));
+        if (compNames.has(name)) out.add(name);
+      }
+    }
+  }
+  return [...out].sort();
+}
+
+/**
+ * Build the catalogues into the store. onProgress(label, f). Returns counts.
+ * Existing entries written by the agent are left alone; imported ones are refreshed.
+ */
+export async function buildCatalogues(kb, t, { onProgress = () => {}, strings = null } = {}) {
+  await kb.load();
+  const { comps, systems, parse, send, sysMethods } = scanNames(t);
+  const keep = (kind, name) => { const e = kb.getKind(kind, name); return e && e.by !== 'import'; };
+  const counts = { components: 0, systems: 0, messages: 0, endpoints: 0 };
+  const compNames = new Set(comps.keys());
+
+  let i = 0;
+  for (const [name, c] of comps) {
+    if (++i % 20 === 0) { onProgress('Components…', i / comps.size / 3); await new Promise((r) => setTimeout(r, 0)); }
+    if (keep('component', name)) continue;
+    const has = (n) => !!c.fns[n];
+    const data = {
+      type: NS + 'components::' + name,
+      persisted: has('PersistPersistantFields'), networked: has('Pack'), interpolated: has('SnapshotInterpolate'), migrations: has('MigrateComponent') || has('MigratePersistentFields'),
+      functions: GENERATED.filter(has).map((n) => c.fns[n]), packed: [], systems: [],
+    };
+    const warnings = [data.networked ? 'packed fields and bit widths: not documented yet (read Pack/Unpack)' : null, data.persisted ? 'persisted fields and version: not documented yet (read PersistPersistantFields / MigratePersistentFields)' : null].filter(Boolean);
+    await kb.put({ kind: 'component', name, data, evidence: data.functions.slice(0, 4).map((fn) => ({ type: 'fn', ref: fn, note: 'generated' })), warnings }, { by: 'import' });
+    counts.components++;
+  }
+
+  i = 0;
+  const usesBy = new Map();
+  for (const [name, s] of systems) {
+    if (++i % 5 === 0) { onProgress('Systems and the components they touch…', 1 / 3 + i / systems.size / 3); await new Promise((r) => setTimeout(r, 0)); }
+    const methods = sysMethods.get(name) || [];
+    const update = methods.find((m) => m.name === 'Update');
+    const uses = touched(t, methods.map((m) => m.fn), compNames);
+    for (const u of uses) (usesBy.get(u) || usesBy.set(u, []).get(u)).push(name);
+    if (keep('system', name)) continue;
+    await kb.put({ kind: 'system', name, data: { update: update?.fn.name || null, uses, reads: [], writes: [], methods: methods.length },
+      evidence: [{ type: 'fn', ref: s.reg, note: 'registered with EntitySystems' }, ...(update ? [{ type: 'fn', ref: update.fn.name, note: 'update' }] : [])],
+      warnings: ['update order and thread: not documented yet', uses.length ? 'which of the components it touches it reads and which it writes: not split yet' : 'no components found in its methods by name'] }, { by: 'import' });
+    counts.systems++;
+  }
+  // components learn their systems
+  for (const [cname, sys] of usesBy) { const e = kb.getKind('component', cname); if (e && e.by === 'import') await kb.put({ ...e, data: { ...e.data, systems: sys.sort() } }, { by: 'import' }); }
+
+  const names = new Set([...parse.keys(), ...[...send.keys()].map(upperSnake)]);
+  i = 0;
+  for (const name of [...names].sort()) {
+    if (++i % 40 === 0) { onProgress('Network messages…', 2 / 3 + i / names.size / 3); await new Promise((r) => setTimeout(r, 0)); }
+    if (keep('message', name)) continue;
+    const handler = parse.get(name) || null;
+    const senderKey = [...send.keys()].find((k) => upperSnake(k) === name);
+    const sender = senderKey ? send.get(senderKey) : null;
+    const command = senderKey && /^Command/.test(senderKey);
+    const data = { direction: handler && sender ? 'both' : handler ? 's2c' : 'c2s', transport: 'websocket', handler, sender, kind: command ? 'client command' : 'message', id: null, payload: null, carries: [] };
+    await kb.put({ kind: 'message', name, data, evidence: [handler && { type: 'fn', ref: handler, note: 'parses it' }, sender && { type: 'fn', ref: sender, note: 'sends it' }].filter(Boolean), warnings: ['message id and payload layout: not documented yet'] }, { by: 'import' });
+    counts.messages++;
+  }
+
+  // HTTP endpoints: path strings used by code
+  if (strings) {
+    for (const [s, users] of Object.entries(strings)) {
+      if (!/^\/(api|dynamic|websocket|sandbox)[\w\-/{}%.]*$/.test(s) || s.length > 120) continue;
+      if (keep('endpoint', s)) continue;
+      const callers = users.slice(0, 6).map((k) => t.functions[k]?.name).filter(Boolean);
+      await kb.put({ kind: 'endpoint', name: s, data: { path: s, method: null, host: null, callers }, evidence: callers.map((fn) => ({ type: 'fn', ref: fn, note: 'uses the path string' })), warnings: ['method, host, request and response: not documented yet'] }, { by: 'import' });
+      counts.endpoints++;
+    }
+  }
+  onProgress('', 1);
+  return counts;
+}
+
+/** Systems × components, for the matrix view. */
+export function ecsMatrix(kb) {
+  const systems = kb.list('system').sort((a, b) => (a.data.order ?? 1e9) - (b.data.order ?? 1e9) || a.name.localeCompare(b.name));
+  const comps = new Set();
+  for (const s of systems) for (const c of [...(s.data.uses || []), ...(s.data.reads || []), ...(s.data.writes || [])]) comps.add(c);
+  const cols = [...comps].sort();
+  const cell = (s, c) => ((s.data.writes || []).includes(c) ? 'w' : (s.data.reads || []).includes(c) ? 'r' : (s.data.uses || []).includes(c) ? 'u' : '');
+  return { systems, cols, cell };
+}

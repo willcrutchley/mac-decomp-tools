@@ -493,7 +493,7 @@ const assetsCtx = {
 };
 
 // Knowledge tab: on first open with the engine ready, import what the harness already knows (source files, Objective-C classes, headers, notes).
-const kbCtx = { kb: KBASE, kaitai: KAITAI, getAsset: (p) => getAsset(p), toast, redraw: () => { if (S.sheet && S.tab === 'kb') drawSheet(); } };
+const kbCtx = { kb: KBASE, kaitai: KAITAI, getAsset: (p) => getAsset(p), buildCatalogues: () => tools().catalogue({ args: '', sections: {} }).then((r) => toast(r.summary)).catch((e) => toast(e.message)), toast, redraw: () => { if (S.sheet && S.tab === 'kb') drawSheet(); } };
 let kbImporting = false;
 function kbImportOnce() {
   if (kbImporting || !S.engine?.target) return;
