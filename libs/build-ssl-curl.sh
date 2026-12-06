@@ -42,6 +42,9 @@ EOT
       -DBUILD_CURL_EXE=OFF -DBUILD_TESTING=OFF -DCURL_ZLIB=ON -DZLIB_INCLUDE_DIR="$SDK/usr/include" -DZLIB_LIBRARY=/dev/null \
       -DHAVE_POSIX_STRERROR_R=1 -DHAVE_POSIX_STRERROR_R__TRYRUN_OUTPUT= -DHAVE_GLIBC_STRERROR_R=0 -DHAVE_GLIBC_STRERROR_R__TRYRUN_OUTPUT= \
       -DHAVE_POLL_FINE_EXITCODE=1 -DHAVE_POLL_FINE_EXITCODE__TRYRUN_OUTPUT= >"$O/curl-cmake.log" 2>&1
+    # what curl's configure (autotools) enables on macOS but its 7.62 CMake build cannot: TLS-SRP and
+    # NTLM delegation to winbind. Both change struct layouts (ssl_config_data, connectdata).
+    printf '#define USE_TLS_SRP 1\n#define NTLM_WB_ENABLED 1\n#define NTLM_WB_FILE "/usr/bin/ntlm_auth"\n' >> lib/curl_config.h
     NOZLIB=1 make -k -j"$(nproc)" libcurl >"$O/curl$opt.log" 2>&1 || true )
   mkdir -p "$O/curl/$opt"; find "$B" -name '*.o' -exec cp {} "$O/curl/$opt/" \;
   rm -rf "$B"
