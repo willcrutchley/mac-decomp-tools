@@ -5,6 +5,7 @@
 set -uo pipefail
 CC=$(readlink -f "$1"); S=$(cd "$2" && pwd); O=$(mkdir -p "$3" && cd "$3" && pwd); shift 3
 OPTS=${*:-"-O0 -O1 -O2 -O3 -Os"}
+PRE="$(cd "$(dirname "$0")" && pwd)/old-clang-prelude.h"  # _Nullable etc. for Xcode 6-era compilers
 
 BI=$(ls -d "$(dirname "$(readlink -f "$CC")")"/../lib/clang/*/include 2>/dev/null | head -1)
 [ -n "$BI" ] || BI=$(ls -d "$(dirname "$(readlink -f "$CC")")"/../lib-clang/*/include | head -1)
@@ -20,7 +21,7 @@ lib() { # name dir extra-flags files...   -> $O/<name>/<opt>[-nosp]/*.o
       local extra=""; [ "$opt" = "-O0" ] && extra="-mrelax-all"
       [ "$sp" = "-nosp" ] && extra="$extra -fno-stack-protector"
       for f in "$@"; do
-        ( cd "$S/$d" && "$CC" -target x86_64-apple-macosx10.9 -isysroot "$S/msdk/src" -nostdinc $x -isystem "$BI" -isystem "$S/msdk/src/usr/include" -isystem "$C" \
+        ( cd "$S/$d" && "$CC" -target x86_64-apple-macosx10.9 -isysroot "$S/msdk/src" -nostdinc -include "$PRE" $x -isystem "$BI" -isystem "$S/msdk/src/usr/include" -isystem "$C" \
           $opt $extra -g0 -I"$S/$d" -c "$f" -o "$O/$n/$opt$sp/$(basename "$f").o" 2>>"$O/errors.txt" \
           || echo "FAIL $n $opt$sp $f" >>"$O/errors.txt" )
       done
@@ -34,7 +35,7 @@ lib lmdb lmdb/libraries/liblmdb "" mdb.c midl.c
 lib libjpeg libjpeg "" jaricom.c jcapimin.c jcapistd.c jcarith.c jccoefct.c jccolor.c jcdctmgr.c jchuff.c jcinit.c jcmainct.c jcmarker.c jcmaster.c jcomapi.c jcparam.c jcprepct.c jcsample.c jctrans.c jdapimin.c jdapistd.c jdarith.c jdatadst.c jdatasrc.c jdcoefct.c jdcolor.c jddctmgr.c jdhuff.c jdinput.c jdmainct.c jdmarker.c jdmaster.c jdmerge.c jdpostct.c jdsample.c jdtrans.c jerror.c jfdctflt.c jfdctfst.c jfdctint.c jidctflt.c jidctfst.c jidctint.c jquant1.c jquant2.c jutils.c jmemmgr.c jmemnobs.c
 # libjpeg with a 32-bit INT32 (the binary does int arithmetic then sign-extends in the DCTs)
 OPTS_SAVE=$OPTS; OPTS="-O2 -O3 -Os"
-lib libjpeg-int32 libjpeg "-DXMD_H -DINT32=int" jaricom.c jcapimin.c jcapistd.c jcarith.c jccoefct.c jccolor.c jcdctmgr.c jchuff.c jcinit.c jcmainct.c jcmarker.c jcmaster.c jcomapi.c jcparam.c jcprepct.c jcsample.c jctrans.c jdapimin.c jdapistd.c jdarith.c jdatadst.c jdatasrc.c jdcoefct.c jdcolor.c jddctmgr.c jdhuff.c jdinput.c jdmainct.c jdmarker.c jdmaster.c jdmerge.c jdpostct.c jdsample.c jdtrans.c jerror.c jfdctflt.c jfdctfst.c jfdctint.c jidctflt.c jidctfst.c jidctint.c jquant1.c jquant2.c jutils.c jmemmgr.c jmemnobs.c
+lib libjpeg-int32 libjpeg "-DXMD_H -DINT32=int -DINT16=short" jaricom.c jcapimin.c jcapistd.c jcarith.c jccoefct.c jccolor.c jcdctmgr.c jchuff.c jcinit.c jcmainct.c jcmarker.c jcmaster.c jcomapi.c jcparam.c jcprepct.c jcsample.c jctrans.c jdapimin.c jdapistd.c jdarith.c jdatadst.c jdatasrc.c jdcoefct.c jdcolor.c jddctmgr.c jdhuff.c jdinput.c jdmainct.c jdmarker.c jdmaster.c jdmerge.c jdpostct.c jdsample.c jdtrans.c jerror.c jfdctflt.c jfdctfst.c jfdctint.c jidctflt.c jidctfst.c jidctint.c jquant1.c jquant2.c jutils.c jmemmgr.c jmemnobs.c
 OPTS=$OPTS_SAVE
 # jsoncpp: built unoptimised; try each libc++ header version (file name as the original build saw it)
 # plus this compiler's own libc++ (Apple clang source drops carry it) and Apple's libc++ releases

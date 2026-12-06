@@ -8,12 +8,13 @@ CC=$(readlink -f "$1"); S=$(cd "$2" && pwd); O=$(mkdir -p "$3" && cd "$3" && pwd
 BI=$(ls -d "$(dirname "$CC")"/../lib/clang/*/include 2>/dev/null | head -1)
 [ -n "$BI" ] || BI=$(ls -d "$(dirname "$CC")"/../lib-clang/*/include | head -1)
 SDK="$S/macsdk/MacOSX10.14.sdk"
+PRE="$(cd "$(dirname "$0")" && pwd)/old-clang-prelude.h"  # _Nullable etc. for Xcode 6-era compilers
 W="$O/cc-wrapper"
 cat > "$W" <<EOW
 #!/bin/bash
 args=(); skip=0
 for a in "\$@"; do if [ \$skip = 1 ]; then skip=0; continue; fi; if [ "\$a" = "-arch" ]; then skip=1; continue; fi; args+=("\$a"); done
-exec "$CC" -target x86_64-apple-macosx10.9 -isysroot "$SDK" -nostdinc -isystem "$BI" -isystem "$SDK/usr/include" \$( [ -z "\$NOZLIB" ] && echo -I"$S/zlib" ) \$EXTRA "\${args[@]}"
+exec "$CC" -target x86_64-apple-macosx10.9 -isysroot "$SDK" -nostdinc -include "$PRE" -isystem "$BI" -isystem "$SDK/usr/include" \$( [ -z "\$NOZLIB" ] && echo -I"$S/zlib" ) \$EXTRA "\${args[@]}"
 EOW
 chmod +x "$W"
 
