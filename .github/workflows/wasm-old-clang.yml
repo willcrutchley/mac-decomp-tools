@@ -1,0 +1,112 @@
+name: Old Apple clangs for WebAssembly (per-library compilers for the phone)
+
+# The bundled libraries were built with older Xcodes than the game. To reproduce them on the phone,
+# each of those Apple clangs is cross-built to wasm32-wasi and published on the wasm-clang release:
+#   aclang-602.0.53  Xcode 6.3   libpng, libjpeg
+#   aclang-700.1.81  Xcode 7.0-7.2  PCRE
+#   aclang-703.0.31  Xcode 7.3   zlib, LZ4
+#   aclang-800.0.42.1 Xcode 8.2  libwebsockets
+# (Xcode 9.2 = swift-4.0.3-RELEASE is built by wasm-clang.yml.)
+# wasm-clang/build-old-wasm.sh is the same script that was run locally first (LLVMSupport of the
+# oldest and newest drop compiled there before this workflow was pushed).
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/wasm-old-clang.yml
+      - wasm-clang/build-old-wasm.sh
+      - wasm-clang/port-old-llvm.py
+      - wasm-clang/compat-old/**
+
+env:
+  WASI_SDK: 25
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: [aclang-602.0.53, aclang-700.1.81, aclang-703.0.31, aclang-800.0.42.1]
+    env:
+      TAG: ${{ matrix.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      - name: Tools (CMake 3.x, clang 18 + libc++ for the native table generators, ninja, ccache)
+        run: |
+          pipx install 'cmake==3.31.*'
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+          sudo apt-get install -y -qq clang-18 libc++-18-dev libc++abi-18-dev ninja-build ccache >/dev/null
+
+      - name: Fetch Apple's clang source drop and the WASI SDK
+        run: |
+          git clone -q --depth 1 --branch "${TAG#a}" https://github.com/apple-oss-distributions/clang.git ac
+          curl -sL https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$WASI_SDK/wasi-sdk-$WASI_SDK.0-x86_64-linux.tar.gz | tar xz
+          mv wasi-sdk-$WASI_SDK.0-x86_64-linux wasi-sdk
+
+      - name: Native table generators (also saves the drop's own libc++ headers)
+        run: |
+          ci/build-apple-clang.sh ac/src native out-native llvm-tblgen clang-tblgen || true
+          ls native/bin/llvm-tblgen native/bin/clang-tblgen
+          ls -d out-native/libcxx-include
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-wasm-old-${{ env.TAG }}-${{ github.sha }}
+          restore-keys: ccache-wasm-old-${{ env.TAG }}-
+
+      - name: Build clang.wasm
+        env:
+          CCACHE: "1"
+        run: |
+          ccache --max-size=4G
+          wasm-clang/build-old-wasm.sh ac/src wasi-sdk native/bin wbuild clang
+          ccache --show-stats | head -8
+          if [ ! -f wbuild/bin/clang ]; then
+            echo "clang.wasm was not built; first failures:"
+            grep -n -m1 -A40 '^FAILED' wbuild/build.log | cut -c1-400
+            grep -n 'undefined symbol' wbuild/build.log | head -40 | cut -c1-300
+            exit 1
+          fi
+
+      - name: Save compiler cache even on failure
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-wasm-old-${{ env.TAG }}-${{ github.sha }}-${{ github.run_attempt }}
+
+      - name: Smoke test (compile a C function and a C++ file with libc++ under Node's WASI)
+        run: |
+          RES=$(ls -d wbuild/lib/clang/*)
+          mkdir -p t && printf 'int f(int x) { return x * 3 + 1; }\n' > t/a.c
+          printf '#include <string>\nstd::string g(const char *s) { return std::string(s) + "x"; }\n' > t/b.cpp
+          node wasm-clang/run-under-node.mjs -cc1 -triple x86_64-apple-macosx10.9.0 -emit-obj -O2 -resource-dir "$PWD/$RES" -isystem "$PWD/$RES/include" -o "$PWD/t/a.o" "$PWD/t/a.c" 
+          ls -la t/a.o
+          env CLANG_WASM=wbuild/bin/clang node wasm-clang/run-under-node.mjs -cc1 -triple x86_64-apple-macosx10.9.0 -emit-obj -O2 -x c++ -std=c++98 -nostdsysteminc -isystem "$PWD/out-native/libcxx-include" -isystem "$PWD/$RES/include" -isystem "$PWD/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi" -fsyntax-only "$PWD/t/b.cpp" || echo "(C++ smoke test uses Linux headers here; failure is informational)"
+        env:
+          CLANG_WASM: wbuild/bin/clang
+
+      - name: Package and publish (clang-<tag>.wasm.gz, clang-<tag>-headers.tar.gz)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gzip -9 -c wbuild/bin/clang > clang-$TAG.wasm.gz
+          mkdir -p hdr/clang hdr/libcxx
+          cp -r wbuild/lib/clang/*/include hdr/clang/include
+          cp -r out-native/libcxx-include hdr/libcxx/include
+          tar -C hdr -czf clang-$TAG-headers.tar.gz .
+          ls -la clang-$TAG.wasm.gz clang-$TAG-headers.tar.gz
+          gh release view wasm-clang >/dev/null 2>&1 || gh release create wasm-clang --title "wasm clang builds" --notes "Apple clang cross-built to WebAssembly, one asset per compiler."
+          gh release upload wasm-clang clang-$TAG.wasm.gz clang-$TAG-headers.tar.gz --clobber
