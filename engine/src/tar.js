@@ -48,3 +48,4 @@ export function untar(u8, prefix = '') {
   }
   return files;
 }
+export { gunzipSync } from 'fflate';

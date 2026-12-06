@@ -1,7 +1,7 @@
 // Execute dc commands against the engine and the project. Each returns {output, summary, data}.
 import { kvGet, kvSet } from './store.js';
 import { PAGER } from './protocol.js';
-import { LIBS, libById, classifyAll, classify, CATEGORY } from './libs.js';
+import { LIBS, libById, classifyAll, classify, CATEGORY, libManifest, libReproduced } from './libs.js';
 import { buildClasses, splitTop, parseFunctionName, stripTemplateArgs } from '../../engine/src/classes.js';
 import { fetchLibSource, libSourceGet } from './assets.js';
 
@@ -105,7 +105,7 @@ export function makeTools(ctx) {
       const ins = t.disasm(f);
       const st = ctx.project.fns[f.name];
       const head = [`${f.pretty || f.name}`, `mangled ${f.name}  at ${hex(f.addr)}  ${f.size} bytes  ${ins.length} instructions${st?.status ? '  [' + statusOf(f) + ']' : ''}`];
-      { const lid = libOf(f); if (lid === 'std' || lid === 'runtime') head.push(`NOT GAME CODE (${CATEGORY(lid)}): it is produced by the compiler from the game's source and headers, so it is never decompiled or checked on its own. Work on the game function that uses it instead.`); else if (lid) { const L = libById(lid); head.push(`LIBRARY CODE: ${L.name} ${L.version}. Do not hand-decompile it${L.archive ? `: its upstream source is public (run \`libfetch ${lid}\` then \`libcheck ${lid} <file>\`)` : '; its source is not public'}. Run \`lib ${lid}\` for details.`); } }
+      { const lid = libOf(f); if (lid === 'std' || lid === 'runtime') head.push(`NOT GAME CODE (${CATEGORY(lid)}): it is produced by the compiler from the game's source and headers, so it is never decompiled or checked on its own. Work on the game function that uses it instead.`); else if (lid) { const L = libById(lid); const rep = libReproduced(f.name); head.push(`LIBRARY CODE: ${L.name} ${L.version}. ${rep ? `Already reproduced byte-for-byte from the upstream source (${libManifest()[lid]?.build || 'offline build'}).` : 'Not reproduced exactly yet (its build options differ from what was tried).'} Do not hand-decompile it${L.archive ? `: its upstream source is public (run \`libfetch ${lid}\` then \`libcheck ${lid} <file>\`)` : '; its source is not public'}. Run \`lib ${lid}\` for details.`); } }
       if (f.aliases?.length) head.push('aliases: ' + f.aliases.join(', '));
       if (st?.note) head.push('note: ' + st.note);
       const body = ins.map((i) => `${('+' + i.off.toString(16)).padStart(6)}  ${i.text}`);
@@ -220,7 +220,8 @@ export function makeTools(ctx) {
     async libs() {
       const t = T(), tags = libTags(), cnt = {}, bytes = {};
       for (const f of t.functions) { const id = tags.get(f.name) || 'game'; cnt[id] = (cnt[id] || 0) + 1; bytes[id] = (bytes[id] || 0) + f.size; }
-      const rows = LIBS.map((l) => `${l.id.padEnd(8)} ${String(cnt[l.id] || 0).padStart(6)} fns ${(((bytes[l.id] || 0) / 1024) | 0).toString().padStart(6)} KB  ${l.name} ${l.version}  [${l.kind}${l.archive ? ', source fetchable' : ''}]`);
+      const man = libManifest();
+      const rows = LIBS.map((l) => `${l.id.padEnd(8)} ${String(cnt[l.id] || 0).padStart(6)} fns ${(((bytes[l.id] || 0) / 1024) | 0).toString().padStart(6)} KB  ${l.name} ${l.version}  [${l.kind}${l.archive ? ', source fetchable' : ''}${man[l.id] ? `, ${man[l.id].exact.length} reproduced exactly` : ''}]`);
       const src = await Promise.all(LIBS.filter((l) => l.archive).map(async (l) => ((await libSourceGet(l.id)) ? l.id : null)));
       return { output: `game code: ${cnt.game || 0} fns, ${(((bytes.game || 0) / 1024) | 0)} KB\n${rows.join('\n')}\n\nsource already on this device: ${src.filter(Boolean).join(', ') || 'none'}\nRun \`lib <id>\` for the version evidence, flags and match rate.`, summary: `${LIBS.length} libraries` };
     },
@@ -238,6 +239,7 @@ export function makeTools(ctx) {
         l.archive ? `fetch with: libfetch ${id}   (${have ? 'already on this device' : 'not downloaded yet'})` : 'no public source to fetch',
         `how it was built: ${l.flags}${l.lang ? `  (language ${l.lang}, ${l.opt})` : ''}`,
         `match against this binary: ${l.match}`,
+        (() => { const m = libManifest()[id]; return m ? `reproduced byte-for-byte from upstream source (measured offline): ${m.exact.length} of ${m.members.length} functions; builds tried: ${m.builds.join('; ')}` : ''; })(),
         l.notes ? `notes: ${l.notes}` : '',
         `in the binary: ${fns.length} functions, ${fns.reduce((n, f) => n + f.size, 0)} bytes`,
         l.deps ? `needs headers from: ${l.deps.join(', ')}` : '',

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Fetch the pinned upstream sources of the bundled C libraries into $1 (default ./src).
 set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
 D=${1:-src}; mkdir -p "$D"; cd "$D"
 get() { # name repo ref
   [ -d "$1" ] && return
@@ -16,6 +17,15 @@ if [ ! -d libcxx ]; then
   git clone -q --depth 1 --branch llvmorg-6.0.1 --filter=blob:none --sparse https://github.com/llvm/llvm-project.git lp
   git -C lp sparse-checkout set libcxx/include >/dev/null
   mv lp/libcxx libcxx; rm -rf lp
+fi
+get openssl turbulenz/openssl refs/heads/OpenSSL_1_1_1b-tblz
+get curl    curl/curl    refs/tags/curl-7_62_0
+get libjpeg winlibs/libjpeg refs/tags/libjpeg-8d
+get lws     turbulenz/libwebsockets refs/tags/v2.1-tblz-2
+cp "$HERE/jconfig-mac.h" libjpeg/jconfig.h
+if [ ! -d macsdk ]; then
+  git clone -q --depth 1 --filter=blob:none --sparse https://github.com/phracker/MacOSX-SDKs.git macsdk
+  git -C macsdk sparse-checkout set MacOSX10.14.sdk/usr/include >/dev/null
 fi
 cp libpng/scripts/pnglibconf.h.prebuilt libpng/pnglibconf.h
 [ -d msdk ] || { git clone -q https://github.com/tinygo-org/macos-minimal-sdk.git msdk; git -C msdk checkout -q f692f37; }

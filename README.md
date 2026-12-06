@@ -17,10 +17,19 @@ Nothing from the game is stored in this repository: no binaries, disassembly or 
 5. The model replies with ```` ```dc ```` blocks. They run automatically, and the results come back as a folded message tagged `⟦DC · results⟧`. The loop pauses after 30 automatic rounds; you can change that in Setup.
 
 ## Tools the model can call
-`info`, `find <regex>`, `disasm <fn>`, `xrefs <fn>`, `strings <regex>`, `check [fn…]` + `=== source`, `header <name.h>` (+ `=== content`), `headers`, `source <fn>`, `note <fn>` + `=== text`, `status`.
+`info`, `find <regex>`, `disasm <fn>`, `xrefs <fn>`, `strings <regex>`, `check [fn…]` + `=== source`, `header <name.h>` (+ `=== content`), `headers`, `source <fn>`, `note <fn>` + `=== text`, `status`, `more` (next page of long output; nothing is truncated).
+
+Classes: `classes [pattern]`, `class <name>` (bases, derived classes, vtable slots, field offsets, methods, header skeleton), `hierarchy <name>`, `templates [pattern]`.
+Libraries: `libs`, `lib <id>`, `libfetch <id>`, `libcheck <id> <file> [opt=…]`.
+
+## What counts as work
+Every function is tagged: **game** code, a third-party **library** (with pinned version and upstream source), **std** (libc++ template instantiations) or **runtime** (compiler-generated: static initialisers, thunks, guard variables, block helpers). Only game code is listed by `find`, counted in progress, and scored by `check`; the rest follows from correct game source and headers.
+
+## Classes
+The class model is rebuilt from the binary: RTTI where present, vtables (slot order, which class each implementation comes from), base classes inferred from constructors (base constructors run before the vtable pointer store) and from inherited vtable slots, field offsets seen in each class's methods, and template families. The **Classes** tab draws the inheritance chain and children, a memory-layout bar of the fields, the vtable and the methods, and can hand the class to the model.
 
 ## The compiler
-Apple clang 10.0.0 (Xcode 10.0/10.1, Apple's `swift-4.2.1-RELEASE` sources). It was identified by compiling the game's bundled ImGui fork with candidate compilers and comparing the output (see `docs/findings.md`). The WebAssembly build's output is byte-identical to the native build's. Through the engine, 475 of 498 ImGui functions are identical to the shipped dylib.
+Apple clang 10.0.0 (Xcode 10.0/10.1, Apple's `swift-4.2.1-RELEASE` sources). It was identified by compiling the game's bundled ImGui fork with candidate compilers and comparing the output (see `docs/findings.md`). The WebAssembly build's output is byte-identical to the native build's. Through the engine, 480 of 498 ImGui functions are identical to the shipped dylib. The prebuilt C libraries were built with older Xcodes; see `docs/findings.md` and the `Old Apple clang` workflow.
 
 ## Development
 ```

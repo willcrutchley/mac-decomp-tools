@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tag: [swift-2.2.1-RELEASE, swift-3.1.1-RELEASE, swift-4.0.3-RELEASE, swift-4.1.2-RELEASE]
+        tag: [swift-2.2-SNAPSHOT-2015-12-01-a, swift-2.2.1-RELEASE, swift-3.1.1-RELEASE, swift-4.0.3-RELEASE, swift-4.1.2-RELEASE, swift-4.2-RELEASE, swift-5.0-RELEASE]
     steps:
       - uses: actions/checkout@v4
 
@@ -76,6 +76,8 @@ jobs:
           cat out/apple-clang/VERSION
           libs/fetch-sources.sh "$RUNNER_TEMP/src"
           libs/build-libs.sh "$PWD/out/apple-clang/bin/clang" "$RUNNER_TEMP/src" objs
+          libs/build-ssl-curl.sh "$PWD/out/apple-clang/bin/clang" "$RUNNER_TEMP/src" objs || true
+          rm -f objs/*.log
           grep -c FAIL objs/errors.txt || true
           grep -m5 error objs/errors.txt || true
           cp out/apple-clang/VERSION objs/

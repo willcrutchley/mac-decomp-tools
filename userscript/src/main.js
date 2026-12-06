@@ -6,7 +6,7 @@ import { makeTools } from './tools.js';
 import { loadProject, saveProject, loadSettings, saveSettings, blobGet, blobSet, kvGet, kvSet, Project } from './store.js';
 import { installEngine, installEngineFromFiles, engineInstalled, loadEngineAssets } from './assets.js';
 import { Engine } from '../../engine/src/engine.js';
-import { LIBS, libById, classifyAll } from './libs.js';
+import { LIBS, libById, classifyAll, libManifest } from './libs.js';
 import { fetchLibSource, libSourceGet } from './assets.js';
 import { toU8 } from '../../engine/src/tar.js';
 import { classesTab } from './classview.js';
@@ -382,7 +382,7 @@ function libsSection(t) {
   return h('div.section', h('h3', 'Libraries (not worth decompiling)'),
     h('div.small.muted', { style: { marginBottom: '6px' } }, `${gameTotal(t).toLocaleString('en')} game functions; the other ${tags.size.toLocaleString('en')} are third-party code. The AI is told to use the upstream source for these.`),
     LIBS.map((l) => h('div.row', { style: { margin: '4px 0' } },
-      h('div.grow', h('div', `${l.name} · ${l.version}`), h('div.small.muted', `${(cnt[l.id] || 0).toLocaleString('en')} functions · ${l.kind === 'closed' ? 'closed source' : l.kind === 'runtime' ? 'compiler runtime' : l.match}`)),
+      h('div.grow', h('div', `${l.name} · ${l.version}`), h('div.small.muted', `${(cnt[l.id] || 0).toLocaleString('en')} functions · ${l.kind === 'closed' ? 'closed source' : l.kind === 'runtime' ? 'not decompiled (follows from game code)' : libManifest()[l.id] ? `${libManifest()[l.id].exact.length.toLocaleString('en')} reproduced byte-for-byte from upstream source` : l.match}`)),
       l.archive ? (libHave[l.id] ? h('span.tag.ok', 'source saved') : h('button.small', { onclick: () => fetchLib(l.id) }, 'Get source')) : null)));
 }
 

@@ -1,3 +1,22 @@
+import { gunzipSync } from '../../engine/src/tar.js';
+import { LIB_MANIFEST_GZ } from './libmanifest.gen.js';
+
+let manifest = null;
+/** {lib: {build, builds, members:[names], exact:[names]}} measured offline against this binary. */
+export function libManifest() {
+  if (manifest) return manifest;
+  try {
+    const bin = atob(LIB_MANIFEST_GZ); const u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    manifest = JSON.parse(new TextDecoder().decode(gunzipSync(u8)));
+  } catch { manifest = {}; }
+  manifest.memberOf ||= new Map(Object.entries(manifest).flatMap(([lib, v]) => (v.members || []).map((n) => [n, lib])));
+  manifest.exactSet ||= new Set(Object.values(manifest).flatMap((v) => v.exact || []));
+  return manifest;
+}
+/** 'reproduced' if this library function was rebuilt byte-for-byte from upstream source, else null. */
+export const libReproduced = (name) => (libManifest().exactSet.has(name) ? 'reproduced' : null);
+
 // Library knowledge for boundless.dylib: what is vendored, which version, where the source is, and
 // which functions in the binary belong to it. Pure data + one classifier (no DOM, runs in Node too).
 
@@ -68,6 +87,8 @@ const RULES = [
 
 /** Return 'runtime', 'std', a library id, or null for the game's own code. */
 export function classify(name, pretty) {
+  const known = libManifest().memberOf.get(name); // compiled from the library's own sources
+  if (known) return known;
   for (const [id, test] of RULES) { try { if (test(name, pretty)) return id; } catch {} }
   if (STD.test(name)) return 'std';
   return null;

@@ -66,7 +66,12 @@ export class ObjectFile {
     const sect = fn.sect;
     const relocs = this.relocs.get(sect.index) || [];
     const fnOff = fn.addr - sect.addr;
-    const bytes = this.m.u8.subarray(sect.offset + fnOff, sect.offset + fnOff + fn.size);
+    // Assembly sources define local labels as symbols, which split functions differently from the
+    // linked image (where only some survive). When the target has this function, use its extent.
+    let size = fn.size;
+    const tf = target?.fnByName?.get(fn.name);
+    if (tf && tf.size > size) size = Math.min(tf.size, sect.size - fnOff);
+    const bytes = this.m.u8.subarray(sect.offset + fnOff, sect.offset + fnOff + size);
     const relocFor = (off, len) => {
       const lo = fnOff + off, hi = lo + len;
       for (const r of relocs) {
@@ -97,6 +102,11 @@ export class ObjectFile {
           return { text: `GOT(${name})`, norm: `GOT(${name})` };
         }
         if (kind !== 'branch' && /^(l_|L_|___unnamed_|l\.)/.test(name)) return { text: name, norm: '{anon}' };
+        // Branch into the middle of another function (hand-written asm): the addend is in the field.
+        if (kind === 'branch' && r.type === RELOC.BRANCH) {
+          const add = this.m.dv.getInt32(sect.offset + r.address, true) + ((fnOff + off + len) - (r.address + 4));
+          if (add > 0) { const n = `${name}+0x${add.toString(16)}`; return { text: n, norm: n }; }
+        }
         // Data references with an addend (sym+4, array[i] with constant i): the addend sits in the field.
         if (kind === 'mem' && (r.type === RELOC.SIGNED || r.type === RELOC.SIGNED_1 || r.type === RELOC.SIGNED_2 || r.type === RELOC.SIGNED_4)) {
           // the field holds the addend minus the bytes that follow it (SIGNED_1/2/4: an imm8/16/32)
@@ -124,6 +134,6 @@ export class ObjectFile {
       }
       return kind === 'branch' ? { text: '?', norm: '?' } : null;
     };
-    return trimPadding(disasm(bytes, fn.addr, { fnStart: fn.addr, fnEnd: fn.addr + fn.size, resolve }));
+    return trimPadding(disasm(bytes, fn.addr, { fnStart: fn.addr, fnEnd: fn.addr + size, resolve }));
   }
 }
