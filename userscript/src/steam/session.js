@@ -5,6 +5,7 @@ import { CM, EMSG } from './cm.js';
 import { kvGet, kvSet, kvDel, blobGet, blobSet, blobDel } from '../store.js';
 import { isDir } from './manifest.js';
 import { hex } from './crypto.js';
+import { sharedGet, BRIDGE_KEY } from './shared.js';
 
 /* global GM */
 const gmApi = () => (typeof GM !== 'undefined' && GM.xmlHttpRequest) ? GM.xmlHttpRequest : (typeof GM_xmlhttpRequest !== 'undefined' ? GM_xmlhttpRequest : null); // eslint-disable-line camelcase
@@ -68,6 +69,20 @@ function client() {
   return S.steam;
 }
 
+// Keys and app info fetched by the script's Steam-site helper tab (bridge.js).
+export async function importBridge({ quiet = false } = {}) {
+  const r = await sharedGet(BRIDGE_KEY);
+  if (!r || !r.app) { if (!quiet) note('nothing from the Steam tab yet'); return false; }
+  let n = 0;
+  for (const [d, k] of Object.entries(r.keys || {})) if (S.keys[d] !== k) { S.keys[d] = k; n++; }
+  await kvSet('steam:keys', S.keys);
+  S.app = r.app; S.appId = r.app.appId; S.bridgeAt = r.at;
+  pickDepot(); await saveSel();
+  if (n || !quiet) note(`from the Steam tab: ${Object.keys(r.keys || {}).length} depot keys, ${r.app.depots.length} depots`);
+  S.onChange();
+  return true;
+}
+export function openSteamTab() { window.open('https://steamcommunity.com/?dc=1', '_blank'); }
 export async function init() {
   S.remembered = (await kvGet('steam:auth')) || null;
   S.keys = (await kvGet('steam:keys')) || {};
@@ -75,6 +90,8 @@ export async function init() {
   Object.assign(S, { appId: sel.appId || DEFAULT_APP, branch: sel.branch || 'public', depotId: sel.depotId || 0, manifestId: sel.manifestId || '' });
   if (sel.app) S.app = sel.app;
   if (S.depotId && S.manifestId) await openManifest(S.depotId, S.manifestId, { quiet: true });
+  await importBridge({ quiet: true }).catch(() => {});
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) importBridge({ quiet: true }).catch(() => {}); });
   S.onChange();
 }
 const saveSel = () => kvSet('steam:sel', { appId: S.appId, branch: S.branch, depotId: S.depotId, manifestId: S.manifestId, app: S.app });

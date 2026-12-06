@@ -1,5 +1,6 @@
 // End-to-end test of the Steam client against a fake CM server (WebSocket) and a fake CDN (HTTP).
 import 'fake-indexeddb/auto';
+const gmStore = new Map(); globalThis.GM = { getValue: async (k) => gmStore.get(k), setValue: async (k, v) => { gmStore.set(k, v); } };
 import http from 'node:http';
 import nodeCrypto from 'node:crypto';
 import zlib from 'node:zlib';
@@ -200,5 +201,12 @@ const r2 = await makeAssetTools().asset({ args: 'Info.plist' });
 ok(/hello boundless/.test(r2.output), 'web route: file downloaded and decrypted');
 const bad = await SS.setKey(324512, 'zz').then(() => SS.fetchManifest({ force: true })).then(() => 'no error', (e) => e.message);
 ok(/64 hex/.test(bad), 'web route: a malformed depot key is rejected clearly');
+
+// ---- hand-over from the steamcommunity.com helper (same CM client produced the app info and key)
+const { sharedSet, BRIDGE_KEY } = await import('../src/steam/shared.js');
+await sharedSet(BRIDGE_KEY, { at: Date.now(), account: 'tester', app, keys: { 324512: hexOf(await s.depotKey(324510, 324512)) }, refused: {} });
+SS.S.keys = {}; SS.S.app = null; SS.S.depotId = 0;
+ok(await SS.importBridge(), 'helper hand-over read from shared storage');
+ok(SS.S.keys[324512] === hexOf(depotKey) && SS.S.depotId === 324512 && SS.S.manifestId === '7000000000000000001', 'hand-over fills the key, depot and manifest');
 wss.close(); cdn.close();
 setTimeout(() => process.exit(process.exitCode || 0), 100);

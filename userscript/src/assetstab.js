@@ -43,8 +43,13 @@ export function assetsTab(ctx) {
   if (S.diag && S.diag.length) acct.append(h('div.small', { style: { marginTop: '6px' } }, S.diag.map((s) => h('div', { style: { color: s.ok ? 'var(--ok)' : 'var(--bad)' } }, (s.ok ? '✓ ' : '✗ ') + s.msg))));
   out.push(acct);
 
-  // ---- game (web route: ids come from SteamDB; the depot key is pasted)
+  // ---- depot keys and app info come from the helper on steamcommunity.com
   const g = h('div.section', h('h3', 'Game'));
+  g.append(h('div.card',
+    h('div.small', S.app ? `${S.app.name || 'App ' + S.app.appId}: ${S.app.depots.length} depots, ${Object.keys(S.keys).filter((k) => S.keys[k]).length} keys` + (S.bridgeAt ? ` (from the Steam tab, ${new Date(S.bridgeAt).toLocaleString('en-GB')})` : '') : 'Depot keys come from Steam itself, which only hands them out to its own websites. Open the Steam tab, sign in there and tap “Get keys and app info”; they appear here automatically.'),
+    h('div.row', { style: { marginTop: '8px' } }, h('button.primary', { onclick: () => SS.openSteamTab() }, 'Open the Steam tab'), h('button.small', { onclick: () => SS.importBridge().then(redraw) }, 'Check for keys now'))));
+  if (S.app) g.append(h('div.small.muted', { style: { margin: '8px 0 4px' } }, 'Tap a depot to use it:'),
+    h('div', S.app.depots.map((d) => { const m = d.manifests[S.branch] || Object.values(d.manifests)[0]; return h('button.small' + (d.id === S.depotId ? '.primary' : ''), { style: { margin: '0 6px 6px 0' }, onclick: () => { SS.setTarget({ depotId: d.id, manifestId: m ? m.gid : S.manifestId }); redraw(); } }, `${d.id} ${d.os || 'all'}${S.keys[d.id] ? ' 🔑' : ''}`); })));
   const num = (v, fn) => (e) => { fn(e.target.value.trim()); };
   g.append(
     h('div.row', h('label.small.muted', { style: { width: '84px' } }, 'App ID'), h('input', { type: 'text', inputmode: 'numeric', value: String(S.appId), onchange: num(0, (v) => { SS.setTarget({ appId: parseInt(v, 10) || SS.DEFAULT_APP }); redraw(); }) })),
@@ -52,7 +57,7 @@ export function assetsTab(ctx) {
     h('div.row', { style: { marginTop: '6px' } }, h('label.small.muted', { style: { width: '84px' } }, 'Manifest ID'), h('input', { type: 'text', inputmode: 'numeric', placeholder: 'from SteamDB → depot → manifests', value: S.manifestId, onchange: num(0, (v) => { SS.setTarget({ manifestId: v }); redraw(); }) })),
     h('div.row', { style: { marginTop: '6px' } }, h('label.small.muted', { style: { width: '84px' } }, 'Branch'), h('input', { type: 'text', value: S.branch, onchange: num(0, (v) => { SS.setTarget({ branch: v || 'public' }); redraw(); }) })),
     h('div.row', { style: { marginTop: '6px' } }, h('label.small.muted', { style: { width: '84px' } }, 'Depot key'), h('input', { type: 'text', autocapitalize: 'none', placeholder: '64 hex characters', value: S.keys[S.depotId] || '', onchange: num(0, (v) => { if (S.depotId) SS.setKey(S.depotId, v).then(redraw); }) })),
-    h('div.small.muted', { style: { marginTop: '6px' } }, 'On SteamDB open the Mac depot’s page: the depot ID is in the address, the manifest ID is under Manifests, and the decryption key is shown on the depot page when you’re signed in there. Steam only gives out keys over a connection browsers can’t make.'),
+    h('div.small.muted', { style: { marginTop: '6px' } }, 'An older build: paste its manifest ID from SteamDB (depot → Manifests).'),
     h('div.row', { style: { marginTop: '8px' } }, h('button.primary', { disabled: busy || !S.depotId || !S.manifestId || !(S.keys[S.depotId] || '').trim() || !(S.remembered || S.signedIn), onclick: () => bg(SS.fetchManifest().then(redraw), toast) }, S.manifest && S.manifest.id === S.manifestId ? 'Open file list' : 'Fetch file list'),
       S.manifest ? h('button.small', { disabled: busy, onclick: () => bg(SS.fetchManifest({ force: true }).then(redraw), toast) }, 'Refresh from Steam') : null));
   out.push(g);

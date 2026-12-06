@@ -13,6 +13,7 @@ import { classesTab } from './classview.js';
 import { parseFunctionName } from '../../engine/src/classes.js';
 import { assetsTab } from './assetstab.js';
 import * as SteamSession from './steam/session.js';
+import { bootBridge } from './steam/bridge.js';
 
 const VERSION = '__VERSION__';
 const S = {
@@ -650,5 +651,6 @@ async function boot() {
 
 if (!window.__macDecomp) {
   window.__macDecomp = true;
-  boot().catch((e) => console.error('[DC] boot', e));
+  if (/(^|\.)steamcommunity\.com$|(^|\.)steampowered\.com$/.test(location.hostname)) bootBridge().catch((e) => console.error('[DC] bridge', e));
+  else boot().catch((e) => console.error('[DC] boot', e));
 }
