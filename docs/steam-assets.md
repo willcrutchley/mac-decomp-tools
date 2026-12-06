@@ -17,3 +17,14 @@ Not supported yet: Zstandard chunks (`VSZ`), password-protected beta branches, d
 Agent tools: `steam`, `assets`, `asset`, `assetfetch` (see `protocol.js`). Files are stored in IndexedDB (`sf:<depot>:<manifest>:<path>`), the file lists in `steam:man:<depot>:<manifest>`.
 
 Sources used as reference: [SteamKit2](https://github.com/SteamRE/SteamKit) and [DepotDownloader](https://github.com/SteamRE/DepotDownloader) (both GPL-2.0 / MIT respectively; no code copied, only the protocol behaviour), schemas from [SteamDatabase/Protobufs](https://github.com/SteamDatabase/Protobufs).
+
+## Update: the HTTPS web-API route (default)
+
+Steam closes every WebSocket opened from a browser page (Origin check), so the CM route above can't be used from Arena. `webclient.js` (`SteamWeb`) does the same job over HTTPS through the userscript manager, which has no Origin/CORS limits once Safari's per-site permission for the extension is allowed:
+
+- Login: `IAuthenticationService` (platform type WebBrowser, website `Community`, `Origin: https://steamcommunity.com`), same Guard handling, then `GenerateAccessTokenForApp`.
+- `IContentServerDirectoryService/GetServersForSteamPipe` and `GetManifestRequestCode` with the access token.
+- CDN manifest and chunks as before.
+- **The depot decryption key is the one thing only the CM gives out**, so the user pastes it (SteamDB depot page); the depot and manifest ids also come from SteamDB.
+
+Unverified against the live service: whether `GetManifestRequestCode` accepts a web-audience token. The error text of that call is shown in the Assets tab if it does not.

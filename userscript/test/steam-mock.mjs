@@ -6,9 +6,10 @@ import zlib from 'node:zlib';
 import { WebSocketServer } from 'ws';
 import { zipSync, gzipSync } from 'fflate';
 import { Steam } from '../src/steam/client.js';
+import { SteamWeb } from '../src/steam/webclient.js';
 import { enc, dec } from '../src/steam/proto.js';
 import { EMSG, PROTO } from '../src/steam/cm.js';
-import { adler32, hex } from '../src/steam/crypto.js';
+import { adler32, hex as hexOf } from '../src/steam/crypto.js';
 
 const ok = (c, m) => { if (!c) { console.error('FAIL', m); process.exitCode = 1; } else console.log('ok  ', m); };
 
@@ -49,15 +50,47 @@ function manifestZip() {
 const mz = manifestZip();
 
 // ---- fake CDN
+let cdnPort = 0;
+const jwtOf = (o) => 'h.' + Buffer.from(JSON.stringify(o)).toString('base64url') + '.s';
+let webSeen = { pw: null, code: null, origin: null, polls: 0, tokenUsed: [] };
+const webApi = (req, res, body) => {
+  const url = new URL(req.url, 'http://x');
+  const parts = url.pathname.split('/').filter(Boolean); // IAuthenticationService, Method, v1
+  const iface = parts[0], method = parts[1];
+  let input = url.searchParams.get('input_protobuf_encoded');
+  if (!input && body) { const m = /name="input_protobuf_encoded"\r\n\r\n([^\r]*)/.exec(body); input = m && m[1]; }
+  const bytes = input ? Buffer.from(input, 'base64') : Buffer.alloc(0);
+  webSeen.origin = req.headers.origin;
+  const out = (type, obj) => { res.writeHead(200, { 'x-eresult': '1', 'content-type': 'application/octet-stream' }); res.end(Buffer.from(enc(type, obj))); };
+  if (iface === 'IAuthenticationService') {
+    if (method === 'GetPasswordRSAPublicKey') return out('CAuthentication_GetPasswordRSAPublicKey_Response', { publickey_mod: modHex, publickey_exp: expHex, timestamp: '12345' });
+    if (method === 'BeginAuthSessionViaCredentials') {
+      const r = dec('CAuthentication_BeginAuthSessionViaCredentials_Request', bytes);
+      webSeen.pw = nodeCrypto.privateDecrypt({ key: rsa.privateKey, padding: nodeCrypto.constants.RSA_PKCS1_PADDING }, Buffer.from(r.encrypted_password, 'base64')).toString();
+      return out('CAuthentication_BeginAuthSessionViaCredentials_Response', { client_id: '99', request_id: Buffer.from('rq'), interval: 0.1, allowed_confirmations: [{ confirmation_type: 3 }], steamid: '76561198000000000' });
+    }
+    if (method === 'UpdateAuthSessionWithSteamGuardCode') { webSeen.code = dec('CAuthentication_UpdateAuthSessionWithSteamGuardCode_Request', bytes).code; return out('CAuthentication_UpdateAuthSessionWithSteamGuardCode_Response', {}); }
+    if (method === 'PollAuthSessionStatus') { webSeen.polls++; return out('CAuthentication_PollAuthSessionStatus_Response', webSeen.polls < 2 ? {} : { refresh_token: jwtOf({ sub: '76561198000000000', aud: ['web', 'derive'] }), account_name: 'tester' }); }
+    if (method === 'GenerateAccessTokenForApp') { const r = dec('CAuthentication_AccessToken_GenerateForApp_Request', bytes); if (r.steamid !== '76561198000000000') { res.writeHead(200, { 'x-eresult': '2' }); return res.end(); } return out('CAuthentication_AccessToken_GenerateForApp_Response', { access_token: jwtOf({ sub: '76561198000000000', exp: Math.floor(Date.now() / 1000) + 3600 }) }); }
+  }
+  if (iface === 'IContentServerDirectoryService') {
+    webSeen.tokenUsed.push(!!url.searchParams.get('access_token'));
+    if (!url.searchParams.get('access_token')) { res.writeHead(401, { 'x-eresult': '15' }); return res.end(); }
+    if (method === 'GetServersForSteamPipe') return out('CContentServerDirectory_GetServersForSteamPipe_Response', { servers: [{ type: 'SteamCache', host: '127.0.0.1:' + cdnPort, vhost: '127.0.0.1:' + cdnPort, https_support: 'optional', weighted_load: 1 }] });
+    if (method === 'GetManifestRequestCode') return out('CContentServerDirectory_GetManifestRequestCode_Response', { manifest_request_code: '4242' });
+  }
+  res.writeHead(404); res.end();
+};
 const cdn = http.createServer((req, res) => {
   const u = req.url;
   let m;
+  if (u.startsWith('/I')) { let b = ''; req.on('data', (d) => { b += d; }); req.on('end', () => webApi(req, res, b)); return; }
   if ((m = u.match(/^\/depot\/324512\/manifest\/7000000000000000001\/5\/(\d+)$/))) { if (m[1] !== '4242') { res.writeHead(403); return res.end(); } res.writeHead(200); return res.end(mz); }
   if ((m = u.match(/^\/depot\/324512\/chunk\/([0-9a-f]{40})$/)) && chunks[m[1]]) { res.writeHead(200); return res.end(chunks[m[1]]); }
   res.writeHead(404); res.end();
 });
 await new Promise(r => cdn.listen(0, '127.0.0.1', r));
-const cdnPort = cdn.address().port;
+cdnPort = cdn.address().port;
 
 // ---- fake CM
 const rsa = nodeCrypto.generateKeyPairSync('rsa', { modulusLength: 1024 });
@@ -148,5 +181,24 @@ const exeBytes = await SS.readFile('Boundless.app/Contents/MacOS/Boundless'); ok
 r = await tl.steam(); ok(/signed in as tester/.test(r.output) && /Boundless/.test(r.output), 'steam status tool');
 // forget / reconnect round trip
 SS.signOut(); await SS.reconnect(); ok(SS.S.signedIn, 'reconnect with the saved token (no password)');
-SS.S.steam.logout(); wss.close(); cdn.close();
+
+// ---- the same flow over the HTTPS web API (no WebSocket)
+SS.signOut(); await SS.forget();
+await SS.setKey(324512, hexOf(depotKey));
+SS.S.manifest = null; SS.S.have = {};
+const toLocal = (u) => u.replace('https://api.steampowered.com', 'http://127.0.0.1:' + cdnPort);
+net.request = async (url, { method = 'GET', headers, body } = {}) => { const r = await fetch(toLocal(url), { method, headers, body: method === 'POST' ? body : undefined }); const h = []; r.headers.forEach((v, k) => h.push(k + ': ' + v)); return { status: r.status, data: new Uint8Array(await r.arrayBuffer()), headers: h.join('\r\n') }; };
+SS.hooks.make = () => new SteamWeb({ net, log: () => {} });
+await SS.signIn('tester', 'p@ss wörd', async ({ type }) => '54321');
+ok(webSeen.pw === 'p@ss wörd' && webSeen.code === '54321' && SS.S.signedIn, 'web route: password RSA-encrypted, guard code sent, signed in');
+ok(webSeen.origin === 'https://steamcommunity.com', 'web route: Origin header set like the Steam website');
+SS.setTarget({ appId: 324510, depotId: 324512, manifestId: '7000000000000000001' });
+await SS.fetchManifest({ force: true });
+ok(SS.S.manifest.files.length === 3, 'web route: manifest via request code and CDN, names decrypted with the pasted key');
+ok(webSeen.tokenUsed.every(Boolean) && webSeen.tokenUsed.length >= 2, 'web route: access token attached to content-server calls');
+const r2 = await makeAssetTools().asset({ args: 'Info.plist' });
+ok(/hello boundless/.test(r2.output), 'web route: file downloaded and decrypted');
+const bad = await SS.setKey(324512, 'zz').then(() => SS.fetchManifest({ force: true })).then(() => 'no error', (e) => e.message);
+ok(/64 hex/.test(bad), 'web route: a malformed depot key is rejected clearly');
+wss.close(); cdn.close();
 setTimeout(() => process.exit(process.exitCode || 0), 100);

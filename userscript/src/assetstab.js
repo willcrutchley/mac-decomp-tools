@@ -40,25 +40,18 @@ export function assetsTab(ctx) {
   if (S.diag && S.diag.length) acct.append(h('div.small', { style: { marginTop: '6px' } }, S.diag.map((s) => h('div', { style: { color: s.ok ? 'var(--ok)' : 'var(--bad)' } }, (s.ok ? '✓ ' : '✗ ') + s.msg))));
   out.push(acct);
 
-  // ---- game
+  // ---- game (web route: ids come from SteamDB; the depot key is pasted)
   const g = h('div.section', h('h3', 'Game'));
-  g.append(h('div.row', h('input', { type: 'text', inputmode: 'numeric', placeholder: 'App ID', value: ui.appId || String(S.appId), oninput: (e) => { ui.appId = e.target.value; }, style: { maxWidth: '120px' } }),
-    h('button', { disabled: busy || !(S.remembered || S.signedIn), onclick: () => bg(SS.loadApp(parseInt(ui.appId || S.appId, 10)).then(redraw), toast) }, S.app ? 'Reload' : 'Load app'),
-    h('div.grow.small.muted', S.app ? S.app.name : 'Boundless is 324510')));
-  if (S.app) {
-    const a = S.app;
-    g.append(
-      h('label.small.muted', 'Branch'),
-      h('select', { onchange: (e) => { SS.choose({ branch: e.target.value }); redraw(); }, style: { width: '100%', padding: '8px', borderRadius: '10px' } },
-        Object.entries(a.branches).map(([n, b]) => h('option', { value: n, selected: n === S.branch }, `${n}${b.buildid ? ' · build ' + b.buildid : ''}${b.pwd ? ' · password' : ''}`))),
-      h('label.small.muted', { style: { display: 'block', marginTop: '8px' } }, 'Depot'),
-      h('select', { onchange: (e) => { SS.choose({ depotId: parseInt(e.target.value, 10) }); redraw(); }, style: { width: '100%', padding: '8px', borderRadius: '10px' } },
-        a.depots.map((d) => h('option', { value: d.id, selected: d.id === S.depotId }, `${d.id} · ${d.os || 'all'}${d.name ? ' · ' + d.name : ''}${d.manifests[S.branch] ? '' : ' · no build on this branch'}`))),
-      h('label.small.muted', { style: { display: 'block', marginTop: '8px' } }, 'Manifest ID (from the branch; paste an older one from SteamDB to fetch that build)'),
-      h('input', { type: 'text', inputmode: 'numeric', value: S.manifestId, onchange: (e) => { SS.choose({ manifestId: e.target.value }); redraw(); } }),
-      h('div.row', { style: { marginTop: '8px' } }, h('button.primary', { disabled: busy || !S.manifestId, onclick: () => bg(SS.fetchManifest().then(redraw), toast) }, S.manifest && S.manifest.id === S.manifestId ? 'Open file list' : 'Fetch file list'),
-        S.manifest ? h('button.small', { disabled: busy, onclick: () => bg(SS.fetchManifest({ force: true }).then(redraw), toast) }, 'Refresh from Steam') : null));
-  }
+  const num = (v, fn) => (e) => { fn(e.target.value.trim()); };
+  g.append(
+    h('div.row', h('label.small.muted', { style: { width: '84px' } }, 'App ID'), h('input', { type: 'text', inputmode: 'numeric', value: String(S.appId), onchange: num(0, (v) => { SS.setTarget({ appId: parseInt(v, 10) || SS.DEFAULT_APP }); redraw(); }) })),
+    h('div.row', { style: { marginTop: '6px' } }, h('label.small.muted', { style: { width: '84px' } }, 'Depot ID'), h('input', { type: 'text', inputmode: 'numeric', placeholder: 'e.g. 324512', value: S.depotId ? String(S.depotId) : '', onchange: num(0, (v) => { SS.setTarget({ depotId: parseInt(v, 10) || 0 }); redraw(); }) })),
+    h('div.row', { style: { marginTop: '6px' } }, h('label.small.muted', { style: { width: '84px' } }, 'Manifest ID'), h('input', { type: 'text', inputmode: 'numeric', placeholder: 'from SteamDB → depot → manifests', value: S.manifestId, onchange: num(0, (v) => { SS.setTarget({ manifestId: v }); redraw(); }) })),
+    h('div.row', { style: { marginTop: '6px' } }, h('label.small.muted', { style: { width: '84px' } }, 'Branch'), h('input', { type: 'text', value: S.branch, onchange: num(0, (v) => { SS.setTarget({ branch: v || 'public' }); redraw(); }) })),
+    h('div.row', { style: { marginTop: '6px' } }, h('label.small.muted', { style: { width: '84px' } }, 'Depot key'), h('input', { type: 'text', autocapitalize: 'none', placeholder: '64 hex characters', value: S.keys[S.depotId] || '', onchange: num(0, (v) => { if (S.depotId) SS.setKey(S.depotId, v).then(redraw); }) })),
+    h('div.small.muted', { style: { marginTop: '6px' } }, 'On SteamDB open the Mac depot’s page: the depot ID is in the address, the manifest ID is under Manifests, and the decryption key is shown on the depot page when you’re signed in there. Steam only gives out keys over a connection browsers can’t make.'),
+    h('div.row', { style: { marginTop: '8px' } }, h('button.primary', { disabled: busy || !S.depotId || !S.manifestId || !(S.keys[S.depotId] || '').trim() || !(S.remembered || S.signedIn), onclick: () => bg(SS.fetchManifest().then(redraw), toast) }, S.manifest && S.manifest.id === S.manifestId ? 'Open file list' : 'Fetch file list'),
+      S.manifest ? h('button.small', { disabled: busy, onclick: () => bg(SS.fetchManifest({ force: true }).then(redraw), toast) }, 'Refresh from Steam') : null));
   out.push(g);
 
   // ---- progress / errors

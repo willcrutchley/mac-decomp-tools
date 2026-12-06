@@ -1,5 +1,6 @@
 // The app-wide Steam session: sign-in, chosen app/branch/depot/manifest, the file list and downloaded files (IndexedDB).
 import { Steam, PROTOCOL } from './client.js';
+import { SteamWeb } from './webclient.js';
 import { CM, EMSG } from './cm.js';
 import { kvGet, kvSet, kvDel, blobGet, blobSet, blobDel } from '../store.js';
 import { isDir } from './manifest.js';
@@ -9,10 +10,10 @@ import { hex } from './crypto.js';
 const gmApi = () => (typeof GM !== 'undefined' && GM.xmlHttpRequest) ? GM.xmlHttpRequest : (typeof GM_xmlhttpRequest !== 'undefined' ? GM_xmlhttpRequest : null); // eslint-disable-line camelcase
 
 // HTTP that returns the status instead of throwing, through the userscript manager (no CORS), else plain fetch.
-function gmOnce(api, url, kind) {
+function gmOnce(api, url, kind, extra = {}) {
   return new Promise((resolve, reject) => {
     const opts = {
-      method: 'GET', url, anonymous: true, timeout: 120000,
+      method: extra.method || 'GET', url, anonymous: true, timeout: 120000, ...(extra.headers ? { headers: extra.headers } : {}), ...(extra.body ? { data: extra.body } : {}),
       onload: async (r) => {
         try {
           let data;
@@ -40,6 +41,14 @@ export const net = {
     else errs.push('no userscript-manager request API');
     throw new Error(new URL(url).host + ' unreachable (' + errs.join('; ') + ')');
   },
+  // Any method, headers and body, through the userscript manager only (no CORS).
+  async request(url, { method = 'GET', headers, body } = {}) {
+    const api = gmApi();
+    if (!api) throw new Error('This userscript manager gives the script no request API');
+    const errs = [];
+    for (const kind of ['arraybuffer', 'blob', 'text']) { try { return await gmOnce(api, url, kind, { method, headers, body }); } catch (e) { errs.push(kind + ': ' + e.message); } }
+    throw new Error(new URL(url).host + ' unreachable (' + errs.join('; ') + ')');
+  },
 };
 
 export const DEFAULT_APP = 324510;
@@ -48,12 +57,12 @@ const fileKey = (depot, mid, name) => `sf:${depot}:${mid}:${name}`;
 export const S = {
   steam: null, signedIn: false, account: null, remembered: null, // {account, refreshToken}
   appId: DEFAULT_APP, app: null, branch: 'public', depotId: 0, manifestId: '',
-  manifest: null, have: {}, busy: '', err: '', log: [], guard: null, progress: null, onChange: () => {},
+  keys: {}, manifest: null, have: {}, busy: '', err: '', log: [], guard: null, progress: null, onChange: () => {},
 };
 const note = (m) => { S.log.push(new Date().toLocaleTimeString('en-GB') + ' ' + m); if (S.log.length > 80) S.log.shift(); S.onChange(); };
 const set = (patch) => { Object.assign(S, patch); S.onChange(); };
 
-export const hooks = { make: () => new Steam({ net, log: note }) };
+export const hooks = { make: () => new SteamWeb({ net, log: note }) };
 function client() {
   if (!S.steam) S.steam = hooks.make();
   return S.steam;
@@ -61,6 +70,7 @@ function client() {
 
 export async function init() {
   S.remembered = (await kvGet('steam:auth')) || null;
+  S.keys = (await kvGet('steam:keys')) || {};
   const sel = (await kvGet('steam:sel')) || {};
   Object.assign(S, { appId: sel.appId || DEFAULT_APP, branch: sel.branch || 'public', depotId: sel.depotId || 0, manifestId: sel.manifestId || '' });
   if (sel.app) S.app = sel.app;
@@ -97,7 +107,7 @@ export const reconnect = () => run('Reconnecting…', async () => {
 });
 
 export async function ensureOnline() {
-  if (S.steam && S.steam.loggedOn && S.steam.cm && S.steam.cm.ws) return;
+  if (S.steam && S.steam.loggedOn) return;
   if (!S.remembered) throw new Error('Not signed in to Steam. Open DC → Assets and sign in.');
   S.signedIn = false;
   if (S.busy) throw new Error('Busy: ' + S.busy);
@@ -112,6 +122,8 @@ export async function forget() {
 }
 export function signOut() { if (S.steam) S.steam.logout(); S.steam = null; set({ signedIn: false }); }
 
+export async function setKey(depotId, hex) { S.keys[depotId] = String(hex || '').trim().toLowerCase(); await kvSet('steam:keys', S.keys); S.onChange(); }
+export function setTarget({ appId, depotId, manifestId, branch }) { if (appId) S.appId = appId; if (depotId !== undefined) S.depotId = depotId; if (manifestId !== undefined) S.manifestId = String(manifestId).trim(); if (branch) S.branch = branch; saveSel(); S.onChange(); }
 export const loadApp = (appId) => run('Loading app info…', async () => {
   await ensureOnlineInner();
   const info = await client().appInfo(appId);
@@ -122,7 +134,7 @@ export const loadApp = (appId) => run('Loading app info…', async () => {
   note(`app ${appId}: ${info.name || '?'} · ${info.depots.length} depots · ${Object.keys(info.branches).length} branches`);
   return info;
 });
-async function ensureOnlineInner() { if (!(S.steam && S.steam.loggedOn && S.steam.cm && S.steam.cm.ws)) { if (!S.remembered) throw new Error('Not signed in to Steam.'); if (S.steam) S.steam.logout(); S.steam = null; const c = client(); await c.logonToken(S.remembered.account, S.remembered.refreshToken); S.signedIn = true; S.account = S.remembered.account; } }
+async function ensureOnlineInner() { if (!(S.steam && S.steam.loggedOn)) { if (!S.remembered) throw new Error('Not signed in to Steam.'); if (S.steam) S.steam.logout(); S.steam = null; const c = client(); await c.logonToken(S.remembered.account, S.remembered.refreshToken); S.signedIn = true; S.account = S.remembered.account; } }
 
 // Default depot: the macOS one that has a manifest on the chosen branch; manifest id follows the branch.
 export function pickDepot() {
@@ -153,6 +165,7 @@ export const fetchManifest = ({ force = false } = {}) => run('Fetching the file 
   if (!depot || !mid) throw new Error('Pick a depot and manifest first.');
   if (!force && await openManifest(depot, mid)) { S.onChange(); return S.manifest; }
   await ensureOnlineInner();
+  if (client().setDepotKey) client().setDepotKey(S.appId, depot, S.keys[depot]);
   const m = await client().manifest(S.appId, depot, mid, S.branch);
   const slim = { depot: m.depot, id: m.id, time: m.time, bytes: m.bytes, cbytes: m.cbytes, chunks: m.chunks, files: m.files };
   await kvSet(`steam:man:${depot}:${m.id}`, slim);
@@ -178,6 +191,7 @@ export function resolveFile(p) {
 export const downloadFiles = (names, { maxBytes = Infinity } = {}) => run('Downloading…', async () => {
   const m = S.manifest; if (!m) throw new Error('Fetch the file list first.');
   await ensureOnlineInner();
+  if (client().setDepotKey) client().setDepotKey(S.appId, m.depot, S.keys[m.depot]);
   const todo = names.map((n) => findFile(n)).filter((f) => f && !isDir(f) && !S.have[f.name]);
   const total = todo.reduce((a, f) => a + f.size, 0);
   if (total > maxBytes) throw new Error(`That is ${(total / 1048576).toFixed(0)} MB, over the ${(maxBytes / 1048576).toFixed(0)} MB limit for one request. Ask for fewer or smaller files.`);
@@ -263,6 +277,16 @@ export async function testConnection() {
     try { await fetch(u, { mode: 'no-cors', cache: 'no-store' }); add(true, 'Page reaches ' + new URL(u).host); } catch (e) { add(false, 'Page cannot reach ' + new URL(u).host + ': ' + e.message); }
   }
   if (api && steps.some((x) => !x.ok && /Manager request to (store|api)\.steampowered/.test(x.msg)) && steps.some((x) => x.ok && /Manager request to api\.github/.test(x.msg))) add(false, 'The manager reaches GitHub but not Steam: likely Safari’s per-site permission for the Userscripts extension. Settings → Safari → Extensions → Userscripts → set other websites to Allow, then rerun.');
+  // 2c. the HTTPS web API route (no WebSocket): public calls that need no account
+  try {
+    const w = new SteamWeb({ net, log: () => {} });
+    const k = await w.api('Authentication', 'GetPasswordRSAPublicKey', 'CAuthentication_GetPasswordRSAPublicKey_Request', { account_name: 'steam' }, 'CAuthentication_GetPasswordRSAPublicKey_Response', { get: true });
+    add(true, 'Steam web API login service answers (RSA key ' + (k.publickey_mod || '').length * 4 + ' bit) — sign-in by password will work');
+  } catch (e) { add(false, 'Steam web API login service: ' + e.message); }
+  try {
+    const r = await net.request('https://api.steampowered.com/IContentServerDirectoryService/GetServersForSteamPipe/v1/?cell_id=0&max_servers=3', { headers: { origin: 'https://steamcommunity.com' } });
+    add(r.status === 200 || r.status === 401 || r.status === 403, 'Content-server directory without a token: HTTP ' + r.status + (r.status === 200 ? ' (public)' : ' (needs your sign-in token, as expected)'));
+  } catch (e) { add(false, 'Content-server directory: ' + e.message); }
   // 3. websockets in general vs Steam
   const echo = await wsProbe('wss://ws.postman-echo.com/raw');
   add(echo.ok, echo.ok ? 'WebSocket to an unrelated server works (page allows WebSockets)' : 'WebSocket to an unrelated server also fails: ' + echo.why);

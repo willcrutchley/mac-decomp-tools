@@ -12,7 +12,7 @@ let t = text(assetsTab(ctx)); ok(/Steam account/.test(t) && /Sign in/.test(t) &&
 SS.S.guard = { type: 'device', canApprove: true, resolve() {} }; t = text(assetsTab(ctx)); ok(/Steam Guard code/.test(t) && /approved it in the Steam app/.test(t), 'guard prompt'); SS.S.guard = null;
 SS.S.signedIn = true; SS.S.account = 'tester';
 SS.S.app = { appId: 324510, name: 'Boundless', branches: { public: { buildid: '1', pwd: false }, beta: { buildid: '2', pwd: true } }, depots: [{ id: 324512, os: 'macos', name: '', manifests: { public: { gid: '700' } } }] };
-SS.S.depotId = 324512; SS.S.manifestId = '700'; t = text(assetsTab(ctx)); ok(/Boundless/.test(t) && /Fetch file list/.test(t), 'app picker');
+SS.S.depotId = 324512; SS.S.manifestId = '700'; t = text(assetsTab(ctx)); ok(/Depot key/.test(t) && /Manifest ID/.test(t) && /Fetch file list/.test(t), 'depot / manifest / key inputs');
 const mk = (name, size, flags = 0) => ({ name, size, flags, chunks: [], link: '', sha: '' });
 SS.S.manifest = { depot: 324512, id: '700', bytes: 5e9, files: [mk('Boundless.app/Contents/MacOS/Boundless', 1e7), mk('Boundless.app/Contents/Info.plist', 900), mk('Boundless.app/Contents/Resources/assets/a.msgpack', 5e3), mk('Boundless.app/Contents/Resources', 0, 64)] };
 t = text(assetsTab(ctx)); ok(/Download the app’s code \(2 files/.test(t) && /MacOS\/Boundless/.test(t), 'file list with the code-first button');
