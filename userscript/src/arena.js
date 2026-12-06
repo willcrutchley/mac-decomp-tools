@@ -408,3 +408,20 @@ export async function dismissTaskPrompt() {
   await sleep(300);
   return true;
 }
+
+// ---- the transcript as messages (Arena gives each one a stable data-chat-message-id) ----
+const MSG_SEL = '[data-agent-transcript-message],[data-chat-message-id]';
+/** The message element containing el, or null. */
+export const messageOf = (el) => el?.closest?.(MSG_SEL) || null;
+/** Messages in order: [{el, id, user, text}]. Empty when Arena's layout has no message ids. */
+export function transcriptMessages() {
+  const out = [];
+  for (const el of document.querySelectorAll(MSG_SEL)) {
+    if (isOurs(el) || el.parentElement?.closest(MSG_SEL)) continue;
+    const id = el.getAttribute('data-chat-message-id') || el.id;
+    if (!id) continue;
+    const user = !!el.querySelector('[data-user-message-layout],[data-user-message-body-row]') || el.matches('[data-user-message-layout]');
+    out.push({ el, id, user });
+  }
+  return out;
+}

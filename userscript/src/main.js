@@ -87,6 +87,16 @@ async function loadBinaryFile(file) {
 // ---------- the tool loop ----------
 
 function blockKey(text, idx) { return A.chatPath() + '|' + fnv(text) + '|' + idx; }
+const TOOL_TIMEOUT = 10 * 60e3;
+const MAX_NUDGES = 5; // consecutive AI replies without a tool block that are answered automatically
+
+/** Answer for an AI reply that has no tool block, so the automatic loop never stops on it. */
+function nudgeMessage(n) {
+  return [marker(S.project.id, 'results'), '### (no tool block)', '```',
+    `Your last message had no \`dc\` tool block, so nothing ran (automatic reply ${n} of ${MAX_NUDGES} in a row).`,
+    'Keep going: pick the next function or step and send a `dc` block. Results always come back automatically.',
+    '```'].join('\n');
+}
 
 /** Run blocks whose commands haven't run yet, then send the results back. */
 async function runBlocks(cards, { auto }) {
@@ -108,7 +118,11 @@ async function runBlocks(cards, { auto }) {
         card.current = `${c.tool} ${c.args}`.trim(); drawCard(card);
         await new Promise((r) => setTimeout(r, 30));
         try {
-          const r = await t[c.tool]({ args: c.args, sections: c.sections });
+          // a tool that never settles (a stalled download, a hung compile) must not stop the loop
+          let timer;
+          const r = await Promise.race([t[c.tool]({ args: c.args, sections: c.sections }),
+            new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`${c.tool} did not finish within ${TOOL_TIMEOUT / 60000} minutes; it was abandoned`)), TOOL_TIMEOUT); })])
+            .finally(() => clearTimeout(timer));
           out.push({ tool: c.tool, args: c.args, output: r.output, summary: r.summary, data: r.data });
         } catch (e) {
           out.push({ tool: c.tool, args: c.args, error: String(e.message || e) });
@@ -123,7 +137,7 @@ async function runBlocks(cards, { auto }) {
   } finally {
     S.running = false;
   }
-  if (!results.length) return;
+  if (!results.length) results.push({ tool: 'parse', args: '', error: 'The tool block contained no commands. Put one command per line (see the brief).' });
   const msg = resultsMessage(S.project.id, results, S.settings.resultBudget === 14000 ? 40000 : S.settings.resultBudget);
   if (auto) {
     S.project.autoSteps = (S.project.autoSteps || 0) + 1;
@@ -151,6 +165,7 @@ function sendLog(msg) {
   console.log('[DC] send', msg);
 }
 function enqueue(text) {
+  S.lastEnqueue = Date.now();
   S.project.outbox = { text, path: A.chatPath(), baseline: A.resultBubbleCount(S.project.id), tries: 0, next: 0, at: Date.now() };
   save();
   sendLog('queued ' + text.length + ' chars');
@@ -159,7 +174,10 @@ function enqueue(text) {
 async function pumpOutbox() {
   const ob = S.project.outbox;
   if (!ob || S.sending || S.running) return;
-  if (ob.path !== A.chatPath()) return;
+  if (ob.path !== A.chatPath()) {
+    // a new chat gets its id in the URL after the first message: follow it
+    if (!A.isConversation(ob.path) && A.isConversation()) { ob.path = A.chatPath(); save(); } else return;
+  }
   if (A.resultBubbleCount(S.project.id) > ob.baseline) { sendLog('delivered (seen in chat)'); S.project.outbox = null; save(); return; }
   if (Date.now() < ob.next || A.isBusy()) return;
   S.sending = true;
@@ -181,13 +199,9 @@ async function pumpOutbox() {
         sendLog('sent, but no new message appeared in 10 s; retrying');
       }
     }
-    if (ob.tries >= 8) {
-      sendLog('giving up after 8 tries');
-      S.project.outbox = null; save();
-      toast('Couldn’t deliver the tool results to Arena. See DC → Setup → Status.', { label: 'Try again', fn: () => enqueue(ob.text) }, 0);
-      return;
-    }
-    ob.next = Date.now() + Math.min(8000, 1000 * ob.tries);
+    // never give up: keep retrying (every 15 s at most) until the results appear in the chat
+    if (ob.tries === 8) toast('Still trying to deliver the tool results to Arena (see DC → Setup → Status).', { label: 'Discard', fn: () => { S.project.outbox = null; save(); } }, 15000);
+    ob.next = Date.now() + Math.min(15000, 1000 * ob.tries);
     save();
   } catch (e) {
     sendLog('error: ' + (e && e.message || e));
@@ -228,13 +242,17 @@ async function scan() {
     if (firstScan) S.seenAtLoad.set(path, new Set());
     const seen = new Set();
     const counts = new Map();
+    const msgs = A.transcriptMessages();
+    const lastMsg = msgs[msgs.length - 1] || null;
     S.diag = { t: now, busy, running: S.running, paused: S.paused, blocks: blocks.length, err: S.diag?.err || '', states: '' };
     for (const b of blocks) {
      try {
       const base = fnv(b.text);
       const idx = counts.get(base) || 0;
       counts.set(base, idx + 1);
-      const key = blockKey(b.text, idx);
+      const msgEl = A.messageOf(b.el), msgId = msgEl?.getAttribute('data-chat-message-id') || msgEl?.id || null;
+      let key = blockKey(b.text, idx);
+      if (msgId) { const inMsg = blocks.filter((x) => A.messageOf(x.el) === msgEl); key = 'm:' + msgId + ':' + inMsg.indexOf(b); }
       seen.add(b.el);
       let card = S.cards.get(b.el);
       if (!card) {
@@ -244,13 +262,20 @@ async function scan() {
       }
       if (card.host.nextElementSibling !== b.el || !card.host.isConnected) b.el.before(card.host);
       if (!b.el.hasAttribute('data-dc-hidden')) b.el.setAttribute('data-dc-hidden', '');
+      card.msgId = msgId;
       if (b.text !== card.raw) { card.raw = b.text; card.key = key; card.changed = now; card.parsed = parseBlock(b.text); card.final = false; }
       if (firstScan) S.seenAtLoad.get(path).add(key);
       const ran = S.project.ran[card.key];
       if (ran && card.state !== 'running') { card.state = 'done'; card.results = ran.results; }
       if (!card.final && !busy && now - card.changed > 1200) card.final = true;
       if (card.state === 'pending' && card.final === false && !busy && now - card.changed > 6000) card.final = true; // never wait forever
-      if (card.final && card.state === 'pending') card.state = S.seenAtLoad.get(path).has(card.key) ? 'old' : 'ready';
+      if (card.final && card.state === 'pending') {
+        // with message ids: only blocks in the newest message (the AI's unanswered reply) run, even after a reload;
+        // without them: blocks that were already on screen when the page loaded are old
+        if (lastMsg) card.state = card.msgId && card.msgId === lastMsg.id && !lastMsg.user ? 'ready' : 'old';
+        else card.state = S.seenAtLoad.get(path).has(card.key) ? 'old' : 'ready';
+      }
+      if (lastMsg && card.state === 'old' && card.msgId === lastMsg.id && !lastMsg.user && !S.project.ran[card.key]) card.state = 'ready';
       drawCard(card);
      } catch (e) { S.diag.err = 'block: ' + (e && e.message || e); console.error('[DC] block', e); }
     }
@@ -258,19 +283,59 @@ async function scan() {
     // Auto-run: every finished, never-run block that appeared while this page was open.
     const all = A.sortChrono([...S.cards.values()], (c) => c.el);
     S.diag.states = all.slice(-3).map((c) => c.state + (c.final ? '' : '*')).join(' ');
-    if (S.project.outbox && !S.running) pumpOutbox();
-    if (S.settings.autoRun && !S.running && !S.paused && !busy && !S.project.outbox) {
-      // an older card that never settles must not block the newest ones
-      const newest = all.slice(-3);
-      const ready = newest.filter((c) => c.state === 'ready' && c.final);
-      const stillStreaming = newest.some((c) => !c.final && now - c.changed < 15000);
-      if (ready.length && !stillStreaming) runBlocks(A.sortChrono(ready, (c) => c.el), { auto: true });
+    const ob = S.project.outbox;
+    if (ob && !S.running) pumpOutbox();
+    const outboxHere = ob && (ob.path === path || !A.isConversation(ob.path));
+    if (S.settings.autoRun && !S.running && !S.sending && !S.paused && !busy && !outboxHere) {
+      if (lastMsg) autoRespond(lastMsg, all, now);
+      else {
+        // an older card that never settles must not block the newest ones
+        const newest = all.slice(-3);
+        const ready = newest.filter((c) => c.state === 'ready' && c.final);
+        const stillStreaming = newest.some((c) => !c.final && now - c.changed < 15000);
+        if (ready.length && !stillStreaming) runBlocks(A.sortChrono(ready, (c) => c.el), { auto: true });
+      }
     }
   } catch (e) {
     console.error('[DC] scan', e); S.diag = { ...(S.diag || {}), err: 'scan: ' + (e && e.message || e) };
   } finally {
     scanning = false;
   }
+}
+
+/**
+ * The automatic loop: whenever the newest message is the AI's and its turn is over, answer it —
+ * run its tool blocks, resend results that never arrived, or nudge it when it sent no block.
+ */
+function autoRespond(last, all, now) {
+  if (last.user) { S.diag.auto = 'waiting for the AI'; return; }
+  const text = last.el.textContent || '';
+  if (!S.lastReply || S.lastReply.id !== last.id || S.lastReply.len !== text.length) S.lastReply = { id: last.id, len: text.length, changed: now };
+  const quiet = now - S.lastReply.changed;
+  const mine = all.filter((c) => c.msgId === last.id);
+  const st = (S.project.auto[last.id] ||= {});
+  if (now - (S.lastEnqueue || 0) < 20000) { S.diag.auto = 'just answered; waiting for it to show'; return; }
+  if (mine.length) {
+    if (mine.some((c) => !c.final || c.state === 'running')) { S.diag.auto = 'reply still settling'; return; }
+    const ready = mine.filter((c) => c.state === 'ready');
+    if (ready.length) { S.diag.auto = 'running the newest blocks'; S.nudges = 0; runBlocks(A.sortChrono(ready, (c) => c.el), { auto: true }); return; }
+    // every block ran but no answer is in the chat (results lost, page reloaded, send failed): send them again
+    if (quiet < 8000 || (st.resent || 0) >= 3 || now - (st.at || 0) < 20000) { S.diag.auto = 'results sent; waiting for them to show'; return; }
+    const results = mine.flatMap((c) => S.project.ran[c.key]?.results || c.results || []);
+    if (!results.length) { for (const c of mine) { delete S.project.ran[c.key]; c.state = 'ready'; } return; }
+    st.resent = (st.resent || 0) + 1; st.at = now; save();
+    sendLog('resending results for the newest reply (' + st.resent + ')');
+    enqueue(resultsMessage(S.project.id, results, S.settings.resultBudget === 14000 ? 40000 : S.settings.resultBudget));
+    return;
+  }
+  // no tool block in the reply
+  if (!S.settings.nudge) { S.diag.auto = 'reply has no tool block (automatic nudges are off)'; return; }
+  if (quiet < 4000) { S.diag.auto = 'reply still settling'; return; }
+  if (st.nudged) { S.diag.auto = 'nudged; waiting'; return; }
+  if ((S.nudges || 0) >= MAX_NUDGES) { S.diag.auto = `stopped after ${MAX_NUDGES} replies without a tool block`; return; }
+  S.nudges = (S.nudges || 0) + 1; st.nudged = true; st.at = now; save();
+  sendLog('reply had no tool block; nudging (' + S.nudges + ')');
+  enqueue(nudgeMessage(S.nudges));
 }
 
 function foldMessages() {
@@ -401,14 +466,14 @@ function setupTab() {
         if (r.ok) closeSheet();
       } }, 'Start in this chat')),
     h('div.section', h('h3', 'Status'),
-      h('div.small.muted', `busy ${S.diag?.busy} · running ${S.running} · paused ${S.paused} · blocks ${S.diag?.blocks ?? '?'} · newest: ${S.diag?.states || '-'}`),
+      h('div.small.muted', `busy ${S.diag?.busy} · running ${S.running} · paused ${S.paused} · blocks ${S.diag?.blocks ?? '?'} · newest: ${S.diag?.states || '-'}`), h('div.small.muted', `auto: ${S.diag?.auto || '-'}`),
       S.diag?.err ? h('div.small', { style: { color: 'var(--bad)' } }, S.diag.err) : null,
       S.project.outbox ? h('div.small', `Results waiting to send (try ${S.project.outbox.tries})`) : null,
       (S.sendLog || []).length ? h('pre.small', { style: { maxHeight: '160px', overflow: 'auto' } }, S.sendLog.join('\n')) : null,
       S.project.outbox ? h('button.small', { onclick: () => { S.project.outbox.next = 0; S.project.outbox.tries = 0; pumpOutbox(); } }, 'Send waiting results now') : null,
       h('button.small.primary', { onclick: () => { S.paused = false; const c = A.sortChrono([...S.cards.values()], (x) => x.el).slice(-1)[0]; if (c) { delete S.project.ran[c.key]; c.results = null; closeSheet(); runBlocks([c], { auto: true }); } } }, 'Run the newest block now')),
     h('div.section', h('h3', 'Settings'),
-      toggle('Run tool blocks automatically', 'autoRun'), toggle('Send results automatically', 'autoSend'), toggle('Fold harness messages', 'fold'), toggle('Auto-answer Arena\'s “Was this task successful?” with Keep working', 'hideTaskPrompt'), toggle('Keep the screen on while working', 'keepAwake'),
+      toggle('Run tool blocks automatically', 'autoRun'), toggle('Send results automatically', 'autoSend'), toggle('Answer AI replies that have no tool block (up to 5 in a row)', 'nudge'), toggle('Fold harness messages', 'fold'), toggle('Auto-answer Arena\'s “Was this task successful?” with Keep working', 'hideTaskPrompt'), toggle('Keep the screen on while working', 'keepAwake'),
       h('div.row', h('div.grow.small', 'Automatic rounds before pausing'), h('input', { type: 'number', value: S.settings.maxAutoSteps, style: { width: '80px' }, onchange: (e) => { S.settings.maxAutoSteps = Math.max(1, +e.target.value || 30); saveSettings(S.settings); } })),
       h('div.row', { style: { marginTop: '6px' } }, h('div.grow.small', 'Results size limit (characters)'), h('input', { type: 'number', value: S.settings.resultBudget, style: { width: '100px' }, onchange: (e) => { S.settings.resultBudget = Math.max(2000, +e.target.value || 40000); saveSettings(S.settings); } }))),
     h('div.section', h('h3', 'Project'),

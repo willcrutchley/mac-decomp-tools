@@ -38,6 +38,7 @@ export const DEFAULT_SETTINGS = {
   engineBase: 'https://willcrutchley.github.io/mac-decomp-tools/engine/',
   autoRun: true, // run dc blocks as soon as a reply finishes
   autoSend: true, // send results without waiting for me
+  nudge: true, // when the AI's reply has no tool block, answer anyway so the loop never stops
   maxAutoSteps: 1000, // consecutive automatic result messages before pausing
   resultBudget: 40000, // characters per results message; longer output is paged with `more`, never cut
   fold: true, // fold harness messages in the transcript
@@ -56,13 +57,14 @@ export class Project {
     this.fns = data.fns || {};
     this.headers = data.headers || {};
     this.ran = data.ran || {};
+    this.auto = data.auto || {}; // per AI message id: {nudged, resent, at}: what the auto loop already did for it
     this.binary = data.binary || null; // {name, size, sha}
     this.log = data.log || [];
     this.autoSteps = data.autoSteps || 0;
     this.outbox = data.outbox || null;
   }
   toJSON() {
-    return { id: this.id, fns: this.fns, headers: this.headers, ran: this.ran, binary: this.binary, log: this.log.slice(-200), autoSteps: this.autoSteps, outbox: this.outbox };
+    return { id: this.id, fns: this.fns, headers: this.headers, ran: this.ran, binary: this.binary, log: this.log.slice(-200), autoSteps: this.autoSteps, outbox: this.outbox, auto: Object.fromEntries(Object.entries(this.auto).slice(-300)) };
   }
   fn(name) { return (this.fns[name] ||= {}); }
   progress(total) {

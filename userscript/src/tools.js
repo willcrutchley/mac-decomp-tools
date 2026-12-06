@@ -3,7 +3,7 @@ import { kvGet, kvSet } from './store.js';
 import { PAGER } from './protocol.js';
 import { LIBS, libById, classifyAll, classify, CATEGORY, libManifest, libReproduced, LIB_INCLUDE, libHeaderIndex } from './libs.js';
 import { buildClasses, splitTop, parseFunctionName, stripTemplateArgs } from '../../engine/src/classes.js';
-import { fetchLibSource, libSourceGet } from './assets.js';
+import { fetchLibSource, libSourceGet, libSourceState } from './assets.js';
 
 const hex = (n) => '0x' + n.toString(16);
 const pct = (r) => (r * 100).toFixed(1) + '%';
@@ -328,11 +328,11 @@ export function makeTools(ctx) {
       if (!l) throw new Error(`Unknown library "${args}". Known: ${LIBS.map((x) => x.id).join(', ')}.`);
       const t = T(), tags = libTags();
       const fns = t.functions.filter((f) => tags.get(f.name) === id);
-      const have = l.archive ? !!(await libSourceGet(id)) : false;
+      const state = l.archive ? await libSourceState(id) : 'none';
       return { output: [
         `${l.name}  ${l.version}  [${l.kind}]`,
         `source: ${l.source}`,
-        l.archive ? `fetch with: libfetch ${id}   (${have ? 'already on this device' : 'not downloaded yet'})` : 'no public source to fetch',
+        l.archive ? `fetch with: libfetch ${id}   (${state === 'ok' ? 'on this device, verified against the expected hashes' : state === 'stale' ? 'stored copy is an older version; it is downloaded again on next use' : 'not downloaded yet'})` : 'no public source to fetch',
         `how it was built: ${l.flags}${l.lang ? `  (language ${l.lang}, ${l.opt})` : ''}`,
         `match against this binary: ${l.match}`,
         (() => { const m = libManifest()[id]; return m ? `reproduced byte-for-byte from upstream source (measured offline): ${m.exact.length} of ${m.members.length} functions; build: ${m.build}; tried: ${(m.tried || []).join('; ')}` : ''; })(),
@@ -348,14 +348,15 @@ export function makeTools(ctx) {
       const id = (args || '').trim().toLowerCase(), l = libById(id);
       if (!l) throw new Error(`Unknown library "${args}".`);
       const n = await fetchLibSource(l, ctx.onProgress);
-      return { output: `Downloaded ${l.name} source: ${n} files stored on this device. Compile one with \`libcheck ${id} <path>\`.`, summary: `${n} files` };
+      return { output: `Downloaded ${l.name} source: ${n} files, each checked against its expected git hash, stored on this device. Compile one with \`libcheck ${id} <path>\`.`, summary: `${n} files` };
     },
 
     async libcheck({ args }) {
       const [id, file, ...rest] = (args || '').trim().split(/\s+/);
       const l = libById((id || '').toLowerCase());
       if (!l || !file) throw new Error('usage: libcheck <library> <file|all> [opt=-O0] [lang=c]  (a file path from `libfetch`; `all` compiles the library as one unit where supported)');
-      const own = await libSourceGet(l.id);
+      let own = await libSourceGet(l.id);
+      if (!own && (await libSourceState(l.id)) === 'stale') { ctx.onProgress?.(`${l.name}: stored source is not the expected version, downloading it again…`, 0.05); await fetchLibSource(l, ctx.onProgress); own = await libSourceGet(l.id); }
       if (!own) throw new Error(`No ${l.name} source on this device yet. Run \`libfetch ${l.id}\` first.`);
       const headers = {};
       for (const [p, text] of Object.entries(own)) headers[`lib/${l.id}/${p}`] = text;

@@ -1,7 +1,7 @@
 // Download the engine (compiler, demangler, disassembler, headers) once and keep it in IndexedDB.
 import { blobGet, blobSet, kvGet, kvSet } from './store.js';
 import { gunzip, untar, toAB } from '../../engine/src/tar.js';
-import { libFiles } from './libs.js';
+import { libFiles, libById } from './libs.js';
 
 /* global GM */
 /** One GM.xmlHttpRequest attempt. kind: arraybuffer | blob | text (text is read byte-for-byte). */
@@ -161,16 +161,57 @@ export function pickSources(files) {
   return out;
 }
 
-/** One text file, trying hosts that allow cross-site requests (raw.githubusercontent.com, then jsDelivr). */
-async function fetchText(repo, sha, path) {
+/** git's object id of a file: SHA-1 of "blob <size>\0" + bytes (what `git ls-tree` lists). */
+export async function gitBlobId(u8) {
+  const head = new TextEncoder().encode(`blob ${u8.length}\0`);
+  const all = new Uint8Array(head.length + u8.length); all.set(head); all.set(u8, head.length);
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-1', all));
+  return [...h].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** SHA-256 hex of a string (the "expected version" stamp of a library's pinned source). */
+async function sha256Hex(text) {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+  return [...h].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * The stamp the stored source of a library must carry: a hash of everything that decides its contents
+ * (pinned commit, every file's git blob id, generated files, copies and patches). A build of the script
+ * with a different pin or patch gives a different stamp, so stale stored source is downloaded again.
+ */
+export async function libSourceStamp(lib) {
+  const pin = libFiles()[lib.id];
+  return sha256Hex(JSON.stringify({ v: 1, archive: lib.archive || null, sha: pin?.sha || null, files: pin?.files || null, blobs: pin?.blobs || null,
+    extra: pin?.extra || null, copies: lib.copies || null, patches: lib.patches || null }));
+}
+
+/**
+ * One source file from the pinned commit, as bytes, trying hosts that allow cross-site requests
+ * (raw.githubusercontent.com, then jsDelivr, then the userscript manager). When `blob` is given, a copy
+ * whose git blob id differs is rejected and the next host is tried.
+ */
+async function fetchVerified(repo, sha, path, blob) {
   const urls = [`https://raw.githubusercontent.com/${repo}/${sha}/${path}`, `https://cdn.jsdelivr.net/gh/${repo}@${sha}/${path}`];
   const errs = [];
+  const check = async (u8, host) => {
+    if (!blob) return u8;
+    const id = await gitBlobId(u8);
+    if (id === blob) return u8;
+    errs.push(`${host}: content hash ${id.slice(0, 10)} is not the expected ${blob.slice(0, 10)}`);
+    return null;
+  };
   for (const u of urls) {
+    const host = new URL(u).host;
     for (let attempt = 0; attempt < 2; attempt++) {
-      try { const r = await fetch(u); if (r.ok) return await r.text(); errs.push(`${new URL(u).host}: HTTP ${r.status}`); if (r.status === 404) break; }
-      catch (e) { errs.push(`${new URL(u).host}: ${e.message}`); }
+      try {
+        const r = await fetch(u, { cache: attempt ? 'reload' : 'default' });
+        if (r.ok) { const ok = await check(new Uint8Array(await r.arrayBuffer()), host); if (ok) return ok; continue; }
+        errs.push(`${host}: HTTP ${r.status}`); if (r.status === 404) break;
+      } catch (e) { errs.push(`${host}: ${e.message}`); }
     }
-    try { return new TextDecoder().decode(await gmFetch(u, null, 'text')); } catch (e) { errs.push(`${new URL(u).host} (userscript manager): ${e.message}`); }
+    try { const ok = await check(await gmFetch(u, null, 'text'), host + ' (userscript manager)'); if (ok) return ok; }
+    catch (e) { errs.push(`${host} (userscript manager): ${e.message}`); }
   }
   throw new Error(`${path}: ${errs.join('; ')}`);
 }
@@ -181,15 +222,16 @@ export async function fetchLibSource(lib, progress = () => {}) {
   if (pin) {
     // file by file from a pinned commit: GitHub's tarball endpoints refuse cross-site requests
     src = {};
-    const todo = [...pin.files]; let done = 0; const failed = [];
+    const blobOf = new Map(pin.files.map((p, i) => [p, pin.blobs?.[i]]));
+    const todo = [...pin.files]; let done = 0; const failed = []; const dec = new TextDecoder();
     const worker = async () => {
       for (let p = todo.shift(); p; p = todo.shift()) {
-        try { src[p] = await fetchText(pin.repo, pin.sha, p); } catch (e) { failed.push(e.message); }
+        try { src[p] = dec.decode(await fetchVerified(pin.repo, pin.sha, p, blobOf.get(p))); } catch (e) { failed.push(e.message); }
         progress(`downloading ${lib.id} (${++done}/${pin.files.length} files)`, done / pin.files.length);
       }
     };
     await Promise.all(Array.from({ length: 8 }, worker));
-    if (failed.length) throw new Error(`${lib.name}: ${failed.length} of ${pin.files.length} files failed, e.g. ${failed[0]}`);
+    if (failed.length) throw new Error(`${lib.name}: ${failed.length} of ${pin.files.length} files failed to download or did not match their expected hash, e.g. ${failed[0]}`);
     Object.assign(src, pin.extra || {});
   } else {
     if (!lib.archive) throw new Error(`${lib.name}: no public source is listed (see \`lib ${lib.id}\`).`);
@@ -207,6 +249,7 @@ export async function fetchLibSource(lib, progress = () => {}) {
   const n = Object.keys(src).length;
   if (!n) throw new Error('The archive had no source files.');
   await kvSet('libsrc:' + lib.id, src);
+  await kvSet('libsrcstamp:' + lib.id, await libSourceStamp(lib));
   progress('', 1);
   return n;
 }
@@ -216,7 +259,26 @@ export async function installLibFiles(id, fileList) {
   const src = (await kvGet('libsrc:' + id)) || {};
   for (const f of fileList) src[f.webkitRelativePath || f.name] = await f.text();
   await kvSet('libsrc:' + id, src);
+  await kvSet('libsrcstamp:' + id, 'manual'); // picked by hand: kept as is, never replaced automatically
   return Object.keys(src).length;
 }
 
-export const libSourceGet = (id) => kvGet('libsrc:' + id);
+/**
+ * Stored source of a library, or null when there is none or it does not carry the stamp this build
+ * of the script expects (downloaded with an older pin, patch or unverified): callers then download it again.
+ */
+export async function libSourceGet(id) {
+  const src = await kvGet('libsrc:' + id);
+  if (!src) return null;
+  const lib = libById(id);
+  if (!lib) return src;
+  const have = await kvGet('libsrcstamp:' + id);
+  if (have === 'manual') return src;
+  return have === (await libSourceStamp(lib)) ? src : null;
+}
+
+/** 'ok' | 'stale' (stored, but not the expected version) | 'none' */
+export async function libSourceState(id) {
+  if (!(await kvGet('libsrc:' + id))) return 'none';
+  return (await libSourceGet(id)) ? 'ok' : 'stale';
+}
