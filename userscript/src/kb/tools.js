@@ -4,7 +4,10 @@
 import { KINDS, entityId, parseId, refsOf, checkTypeShape, typeHeader, typeLayout } from './model.js';
 import { entityMarkdown, exportFiles } from './export.js';
 import { interfaceFor, decodeType } from '../../../engine/src/objc.js';
+import { loadCompiler, compileKsy, runParser, treeText } from './kaitai.js';
+import { getAsset } from '../steam/assettools.js';
 
+const short = (n) => String(n).split('::').pop();
 const hex = (n) => '0x' + Number(n).toString(16);
 const parseJSON = (s, what) => { try { return JSON.parse(s); } catch (e) { throw new Error(`${what} is not valid JSON: ${e.message}`); } };
 
@@ -105,6 +108,11 @@ export function makeKbTools(env) {
     }
     for (const f of fs) if (!acc.some((a) => a.off >= f.off && a.off < f.off + (f.size || 1))) warnings.push(`${f.name} (+${hex(f.off)}) is never accessed in the class's own methods (inherited, used elsewhere, or a guess)`);
     if (c.vtable) evidence.push({ type: 'vtable', ref: c.vtable.symbol });
+    // facts from the binary kept with the entry, so pages and exports show them without the class model
+    if (!d.vtable && c.vtable) d.vtable = db.slots(c).map((x) => ({ slot: x.i, fn: x.fn || null, name: x.text, owner: x.owner }));
+    if (!(d.bases || []).length && c.bases.length) d.bases = c.bases.map((b) => ({ name: b.name, offset: b.offset || 0, inferred: b.inferred || undefined }));
+    d.derived = c.derived.slice(0, 200);
+    d.observed = acc.map((a) => ({ off: a.off, size: Math.max(0, ...a.sizes), r: a.reads, w: a.writes }));
     for (const fn of [...byFns].slice(0, 12)) evidence.push({ type: 'fn', ref: fn, note: 'accesses its fields' });
     return { errors, warnings, evidence };
   }
@@ -120,7 +128,7 @@ export function makeKbTools(env) {
   }
 
   function ruler(d) {
-    return typeLayout(d).map((s) => !s.field && s.off === 0 && (d.bases || []).length ? `  +0x0     ${String(s.size).padStart(4)} B  (inherited from ${d.bases[0].name})` : s.field ? `  +${hex(s.off).padEnd(7)} ${String(s.size || '?').padStart(4)} B  ${(s.field.type || '').padEnd(22)} ${s.field.name || '?'}${s.field.guess ? '  (guess)' : ''}${s.field.note ? '  // ' + s.field.note : ''}` : `  +${hex(s.off).padEnd(7)} ${String(s.size).padStart(4)} B  (padding or unknown)`).join('\n');
+    return typeLayout(d).map((s) => !s.field && s.off === 0 && !(d.bases || []).length && (d.vtable || []).length ? `  +0x0     ${String(s.size).padStart(4)} B  (vtable pointer${s.size > 8 ? ', then unknown' : ''})` : !s.field && s.off === 0 && (d.bases || []).length ? `  +0x0     ${String(s.size).padStart(4)} B  (inherited from ${d.bases[0].name})` : s.field ? `  +${hex(s.off).padEnd(7)} ${String(s.size || '?').padStart(4)} B  ${(s.field.type || '').padEnd(22)} ${s.field.name || '?'}${s.field.guess ? '  (guess)' : ''}${s.field.note ? '  // ' + s.field.note : ''}` : `  +${hex(s.off).padEnd(7)} ${String(s.size).padStart(4)} B  (padding or unknown)`).join('\n');
   }
 
   const tools = {
@@ -196,6 +204,61 @@ export function makeKbTools(env) {
       const acc = db.fields(c).filter((x) => !x.vptr && !(x.off === 0 && c.polymorphic) && !x.sub);
       const proposal = { kind: c.polymorphic ? 'class' : 'struct', bases: c.bases.map((b) => ({ name: b.name, offset: b.offset || 0 })), fields: acc.map((x) => { const sz = Math.max(0, ...x.sizes) || 8; return { off: x.off, size: sz, name: `field_0x${x.off.toString(16)}`, guess: true }; }) };
       return { output: `${c.name} is not documented yet. From the binary: ${c.methods.length} methods, ${acc.length} field offsets accessed${c.polymorphic ? ', polymorphic' : ''}. A starting point for \`type set ${c.name}\` (name and type the fields; drop "guess" once sure):\n=== json\n${JSON.stringify(proposal, null, 1)}`, summary: 'not documented' };
+    },
+
+    async ksy({ args, sections }) {
+      await ensureImported();
+      const kb = KB(); const a = (args || '').trim();
+      const [verb, name, ...rest] = a.split(/\s+/);
+      const lookup = (n) => kb.getKind('format', n)?.data?.ksy || null;
+      const compiler = () => { if (!ctx.kaitai) throw new Error('Kaitai is not available here.'); ctx.onProgress?.('Loading the Kaitai compiler (first use downloads ~6 MB)…', 0.3); return loadCompiler(ctx.kaitai).finally(() => ctx.onProgress?.('', 1)); };
+      if (!verb) { const fs = kb.list('format'); return { output: fs.length ? fs.map((f) => `${f.name}  ${f.confidence}${(f.data.tested || []).length ? `  tested on ${f.data.tested.length} file(s), last ${f.data.tested[0].ok ? 'parsed ' + Math.round(100 * f.data.tested[0].coverage) + '%' : 'failed'}` : '  untested'}`).join('\n') : 'No formats yet. `ksy set <name>` with `=== ksy` (a Kaitai Struct spec), then `ksy test <name> <asset path>`.', summary: `${fs.length} formats` }; }
+      if (verb === 'set') {
+        if (!name) throw new Error('usage: ksy set <name>  + === ksy');
+        const text = sections.ksy || sections.content || '';
+        if (!text.trim()) throw new Error('ksy set needs `=== ksy` with the Kaitai Struct spec (YAML).');
+        const before = kb.getKind('format', name);
+        const warnings = []; const evidence = [];
+        try { const ksc = await compiler(); await compileKsy(ksc, text, lookup); evidence.push({ type: 'compile', ref: 'kaitai ' + name, note: 'compiles with the Kaitai compiler' }); }
+        catch (e) { if (/^(Kaitai|YAML|a \.ksy|import)/.test(e.message)) return { output: `Not saved: ${e.message}`, summary: 'rejected' }; warnings.push('not compiled: ' + e.message); }
+        const data = { ...(before?.data || {}), ksy: text };
+        const readers = (sections.json ? parseJSON(sections.json, '`=== json`').readers : null) || data.readers || [];
+        data.readers = readers;
+        const r = checkRefs({ kind: 'format', name, data });
+        if (r.errors.length) return { output: `Not saved: ${r.errors.join('; ')}.`, summary: 'rejected' };
+        for (const t of (data.tested || []).filter((x) => x.ok)) evidence.push({ type: 'asset', ref: t.asset, note: `parsed ${Math.round(100 * t.coverage)}% (earlier version of the spec)` });
+        const { entity, created } = await kb.put({ kind: 'format', name, data, evidence: [...evidence, ...r.evidence], warnings: [...warnings, ...r.warnings] }, { by: 'agent' });
+        return { output: `${created ? 'Created' : 'Updated'} format ${name} (${entity.confidence}). Test it: \`ksy test ${name} <asset path>\`.`, summary: created ? 'created' : 'updated' };
+      }
+      if (verb === 'test') {
+        const e = kb.getKind('format', name); if (!e) throw new Error(`No format "${name}" (\`ksy set ${name}\` first).`);
+        const path = rest.join(' ') || (e.data.samples || [])[0]; if (!path) throw new Error(`usage: ksy test ${name} <asset path>`);
+        const { f, b, fetched } = await (ctx.getAsset || getAsset)(path);
+        const ksc = await compiler(); const { Parser } = await compileKsy(ksc, e.data.ksy, lookup);
+        const res = runParser(Parser, b);
+        const test = { asset: f.name, ok: res.ok, coverage: res.coverage, error: res.error, fields: res.fields.length, at: Date.now() };
+        const tested = [test, ...(e.data.tested || []).filter((x) => x.asset !== f.name)].slice(0, 10);
+        const samples = [...new Set([f.name, ...(e.data.samples || [])])].slice(0, 20);
+        const evidence = [...(e.evidence || []).filter((x) => !(x.type === 'asset' && x.ref === f.name)), ...(res.ok ? [{ type: 'asset', ref: f.name, note: `parses ${Math.round(100 * res.coverage)}% of ${b.length} bytes` }] : [])];
+        const warnings = [...(e.warnings || []).filter((w) => !w.startsWith(f.name + ':')), ...(!res.ok ? [`${f.name}: ${res.error}`] : res.coverage < 0.98 ? [`${f.name}: ${Math.round(100 * (1 - res.coverage))}% of the bytes are not covered by any field`] : [])];
+        await kb.put({ kind: 'format', name, data: { ...e.data, tested, samples }, evidence, warnings }, { by: 'agent', note: 'tested on ' + f.name });
+        return { output: `${fetched}${name} on ${f.name} (${b.length} bytes): ${res.ok ? 'parsed' : 'FAILED: ' + res.error}; ${Math.round(100 * res.coverage)}% of bytes covered, ${res.fields.length} fields.\n${treeText(res)}`, summary: res.ok ? `parsed ${Math.round(100 * res.coverage)}%` : 'parse error' };
+      }
+      throw new Error('usage: ksy | ksy set <name> (+ === ksy) | ksy test <name> <asset path>');
+    },
+
+    async vtable({ args }) {
+      const a = (args || '').trim(); if (!a) throw new Error('usage: vtable <class>');
+      const db = await CDB(); const c = db.resolve(a); const t = T();
+      const sl = db.slots(c);
+      if (!sl.length) return { output: `${c.name} has no vtable in this binary${c.polymorphic ? ' (polymorphic, but its vtable was not found)' : ' (not polymorphic)'}.`, summary: 'no vtable' };
+      const desc = db.descendants(c).slice(0, 30).map((d) => db.classes.get(d.name)).filter(Boolean);
+      const L = [`${c.name}: ${sl.length} slots in ${c.vtable.symbol}${desc.length ? `; overrides in ${desc.length} derived classes` : ''}`];
+      for (const x of sl) {
+        const over = desc.map((d) => { const ds = db.slots(d)[x.i]; return ds && ds.fn && ds.fn !== x.fn && ds.owner === 'own' ? short(d.name) : null; }).filter(Boolean);
+        L.push(`  [${String(x.i).padStart(2)}] ${x.text}${x.owner && x.owner !== 'own' ? '  — ' + x.owner : ''}${over.length ? `\n        overridden in ${over.slice(0, 8).join(', ')}${over.length > 8 ? ` +${over.length - 8}` : ''}` : ''}`);
+      }
+      return { output: L.join('\n'), summary: `${sl.length} slots` };
     },
 
     async xref({ args }) {

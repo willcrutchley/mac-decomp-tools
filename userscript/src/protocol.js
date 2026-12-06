@@ -27,6 +27,8 @@ export const TOOLS = {
   status: { args: '', about: 'progress: matched / attempted / total' },
   kb: { args: '[search] | get <id> | set <kind> <name> | rm <id> | kinds', about: 'the knowledge store: every documented entity (files, types, components, systems, messages, flows, formats, endpoints, passes, threads, commands, pages) with evidence and confidence; `set` takes `=== json` and is checked before it is saved', sections: ['json'] },
   type: { args: '[name] | set <name> | header <name>', about: 'a documented type with its layout (byte ruler), or what the binary shows for an undocumented one; `set` takes `=== json` {kind, size, bases, fields:[{off,size,type,name,note,guess}]} and checks it against the code\'s field accesses and by compiling a header with offset asserts', sections: ['json'] },
+  ksy: { args: '[set <name> | test <name> <asset path>]', about: 'Kaitai Struct specs for the game\'s binary formats: `set` takes `=== ksy` (YAML) and must compile; `test` parses a game file with it and returns the parse tree, the bytes it covers and the first error', sections: ['ksy', 'json'] },
+  vtable: { args: '<class>', about: 'virtual slots in order, which class each implementation comes from, and which derived classes override each slot' },
   xref: { args: '<Type.field | function | 0xaddr>', about: 'every function that reads or writes a field (C++ or Objective-C ivar), or callers/callees of a function' },
   doc: { args: '[page] | set <page>', about: 'prose pages linking entries with [[kind:name]]; links must resolve', sections: ['text'] },
   todo: { args: '', about: 'what is least documented, ranked by size and how central it is: pick work here when no task is given' },

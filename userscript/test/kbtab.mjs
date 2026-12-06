@@ -19,3 +19,12 @@ ok(/Layout · 176 bytes · Objective-C/.test(text()) && /inherited from NSView/.
 click(/← launcher/); ok(/draws/.test(text()) && /SolidView/.test(text()), 'page with links');
 click(/Overview/); click(/^Revert$/); await new Promise((r) => setTimeout(r, 20)); ok(!kb.getKind('page', 'launcher'), 'revert from activity');
 click(/All changes/); ok(/reverted/.test(text()), 'activity list');
+// a format page parses a sample and draws the hex overlay
+const fs = await import('node:fs');
+const code = fs.readFileSync(process.env.KSC || '/tmp/ks/node_modules/kaitai-struct-compiler/kaitai-struct-compiler.js', 'utf8');
+ctx.kaitai = { fetchText: async () => code };
+ctx.getAsset = async (p) => ({ f: { name: p }, b: new Uint8Array([0x56, 0x5a, 1, 0, 2, 0x68, 0x69, 0xee]) });
+await kb.put({ kind: 'format', name: 'hdr', data: { ksy: 'meta: {id: hdr, endian: le}\nseq:\n  - {id: magic, contents: [0x56, 0x5a]}\n  - {id: count, type: u2}\n  - {id: items, type: item, repeat: expr, repeat-expr: count}\ntypes:\n  item:\n    seq:\n      - {id: len, type: u1}\n      - {id: name, type: str, size: len, encoding: ascii}\n', samples: ['assets/x.bin'] }, evidence: [{ type: 'compile', ref: 'hdr' }] }, { by: 'agent' });
+click(/Overview/); click(/^Data formats 1/); root.filter(Boolean).flatMap((e) => [...e.querySelectorAll('button.item')])[0].click();
+click(/^x\.bin$/); await new Promise((r) => setTimeout(r, 1500));
+ok(/Parsed · 88% of 8 bytes covered/.test(text()) && /000000/.test(text()) && /name = "hi"/.test(text()), 'format page: parse tree and hex overlay');

@@ -6,7 +6,13 @@ import { makeTools } from './tools.js';
 import { loadProject, saveProject, loadSettings, saveSettings, blobGet, blobSet, blobDel, kvGet, kvSet, Project, kbBackend } from './store.js';
 import { KB } from './kb/store.js';
 import { knowledgeTab } from './kbtab.js';
-const KBASE = new KB(kbBackend); // the knowledge store (entities with evidence), shared by tools and the Knowledge tab
+import { getAsset } from './steam/assettools.js';
+const KBASE = new KB(kbBackend);
+// The Kaitai compiler: downloaded on first use (jsDelivr, ~6 MB) and kept on the device.
+const KAITAI = {
+  fetchText: async (url) => { const r = await SteamSession.net.get(url); if (r.status !== 200) throw new Error('HTTP ' + r.status + ' for the Kaitai compiler'); return new TextDecoder().decode(r.data); },
+  cache: { get: () => blobGet('kaitai-compiler-0.11.0'), set: (t) => blobSet('kaitai-compiler-0.11.0', t) },
+}; // the knowledge store (entities with evidence), shared by tools and the Knowledge tab
 import { installEngine, installEngineFromFiles, engineInstalled, loadEngineAssets, extraCompilerAssets } from './assets.js';
 import { Engine } from '../../engine/src/engine.js';
 import { LIBS, libById, classifyAll, libManifest } from './libs.js';
@@ -30,7 +36,7 @@ const S = {
 
 const fnv = (s) => { let x = 2166136261; for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 16777619); } return (x >>> 0).toString(36); };
 const save = () => saveProject(S.project);
-const tools = () => makeTools({ engine: S.engine, project: S.project, kb: KBASE, save, onProgress: (label, f) => { S.progress = f >= 1 ? null : { label, f }; redrawCards(); drawSheet(); } });
+const tools = () => makeTools({ engine: S.engine, project: S.project, kb: KBASE, kaitai: KAITAI, save, onProgress: (label, f) => { S.progress = f >= 1 ? null : { label, f }; redrawCards(); drawSheet(); } });
 
 // ---------- engine & binary ----------
 
@@ -487,7 +493,7 @@ const assetsCtx = {
 };
 
 // Knowledge tab: on first open with the engine ready, import what the harness already knows (source files, Objective-C classes, headers, notes).
-const kbCtx = { kb: KBASE, toast, redraw: () => { if (S.sheet && S.tab === 'kb') drawSheet(); } };
+const kbCtx = { kb: KBASE, kaitai: KAITAI, getAsset: (p) => getAsset(p), toast, redraw: () => { if (S.sheet && S.tab === 'kb') drawSheet(); } };
 let kbImporting = false;
 function kbImportOnce() {
   if (kbImporting || !S.engine?.target) return;

@@ -15,7 +15,11 @@ await eng.loadTarget(new Uint8Array(fs.readFileSync(dylib)), { sha: 'main' });
 await eng.addImage('boundless', new Uint8Array(fs.readFileSync(launcher)), { sha: 'launcher' });
 const project = new Project({ binary: { sha: 'main' } });
 const kb = new KB(memoryBackend());
-const tools = makeTools({ engine: eng, project, kb, save() {}, onProgress() {} });
+const KSC = process.env.KSC || '/tmp/ks/node_modules/kaitai-struct-compiler/kaitai-struct-compiler.js';
+const kaitai = { fetchText: async () => fs.readFileSync(KSC, 'utf8') };
+const sample = new Uint8Array([0x56, 0x5a, 2, 0, 3, 0x61, 0x62, 0x63, 2, 0x78, 0x79, 0xff]);
+const getAsset = async (p) => ({ f: { name: p }, b: sample, fetched: '' });
+const tools = makeTools({ engine: eng, project, kb, kaitai, getAsset, save() {}, onProgress() {} });
 eng.target.buildXrefs();
 let fails = 0;
 const run = async (name, args, sections = {}, expect = null) => {
@@ -29,6 +33,8 @@ await run('type', 'GameWindow', {}, /Objective-C class, 152 bytes[\s\S]*mGameVie
 await run('xref', 'SolidView.hovering', {}, /mouseEntered/);
 await run('todo', '', {}, /Least documented/);
 await run('type', 'turbulenz::WebSocket', {}, /not documented yet|— /);
+await run('vtable', 'turbulenz::boundless::components::Attributes', {}, /slots in/);
+await run('type', 'set turbulenz::WebSocket', { json: '{"kind":"class","fields":[{"off":8,"size":8,"name":"mSocket","guess":true}]}' }, /unexplained access/);
 // a wrong Objective-C layout is refused
 await run('type', 'set SolidView', { json: '{"lang":"objc","kind":"class","size":176,"fields":[{"off":150,"size":1,"type":"BOOL","name":"hovering"}]}' }, /contradicts the binary/);
 // overlapping fields are refused
@@ -45,8 +51,14 @@ await run('doc', 'set launcher', { text: '# The launcher\n[[type:GameWindow]] ho
 await run('doc', 'set launcher', { text: '# The launcher\n[[type:GameWindow]] hosts the engine view and sends [[message:HANDSHAKE]].' }, /Created page launcher/);
 await run('kb', 'get type:GameWindow', {}, /linked from \[launcher\]/);
 await run('kb', '', {}, /Your recent changes/);
+const KSY = 'meta: {id: hdr, endian: le}\nseq:\n  - {id: magic, contents: [0x56, 0x5a]}\n  - {id: count, type: u2}\n  - {id: items, type: item, repeat: expr, repeat-expr: count}\ntypes:\n  item:\n    seq:\n      - {id: len, type: u1}\n      - {id: name, type: str, size: len, encoding: ascii}\n';
+await run('ksy', 'set hdr', { ksy: 'meta: {id: hdr}\nseq:\n  - {id: a, type: nosuchtype}\n' }, /Not saved: Kaitai/);
+await run('ksy', 'set hdr', { ksy: KSY }, /Created format hdr/);
+await run('ksy', 'test hdr assets/test.bin', {}, /parsed; 92% of bytes covered[\s\S]*name = "abc"/);
+await run('ksy', '', {}, /hdr .*tested on 1 file/);
 const files = exportFiles(kb);
+if (!files['formats/hdr.ksy']) { fails++; console.log('!!! no formats/hdr.ksy'); }
 console.log('\nexport:', Object.keys(files).length, 'files;', Object.keys(files).filter((p) => !p.startsWith('docs/file/')).slice(0, 12).join(', '));
 if (!files['types/GameWindow.h'] || !files['protocol/messages.yaml'] || !files['docs/index.md']) { fails++; console.log('!!! export missing files'); }
-const h = kb.history({ by: 'agent' }); await kb.revert(h[0].seq); if (kb.getKind('page', 'launcher')) { fails++; console.log('!!! revert failed'); }
+const h = kb.history({ by: 'agent', id: 'page:launcher' }); await kb.revert(h[0].seq); if (kb.getKind('page', 'launcher')) { fails++; console.log('!!! revert failed'); }
 console.log(fails ? `\n${fails} FAILED` : '\nall passed'); process.exit(fails ? 1 : 0);

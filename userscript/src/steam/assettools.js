@@ -37,6 +37,25 @@ function strings(b, min) {
   return out;
 }
 
+
+/** One game file's bytes by path, downloaded from Steam first if needed: {f, b, fetched}. */
+export async function getAsset(path) {
+  if (!S.manifest) throw new Error('No Steam file list on the device yet (DC → Assets).');
+  const f = resolveFile(path);
+  if (!f) { const near = S.manifest.files.filter((x) => !isDir(x) && x.name.toLowerCase().includes(path.toLowerCase())).slice(0, 8); throw new Error(`No file "${path}" in the file list.` + (near.length ? ' Did you mean:\n  ' + near.map((x) => x.name).join('\n  ') : '')); }
+  if (isDir(f)) throw new Error(f.name + ' is a directory; use `assets ' + f.name + '`.');
+  let b = await readFile(f.name);
+  let fetched = '';
+  if (!b) {
+    if (f.size > MAX_REQUEST) throw new Error(`${f.name} is ${mb(f.size)}; too big to fetch in one go.`);
+    await ensureOnline();
+    const r = await downloadFiles([f.name], { maxBytes: MAX_REQUEST });
+    if (r.failed.length) throw new Error(r.failed.join('\n'));
+    b = await readFile(f.name); fetched = `(downloaded ${mb(f.size)} from Steam)\n`;
+  }
+  return { f, b, fetched };
+}
+
 export function makeAssetTools() {
   return {
     async steam() {
@@ -77,18 +96,7 @@ export function makeAssetTools() {
       const parts = (args || '').trim().split(/\s+/);
       const path = parts.shift();
       if (!path) throw new Error('usage: asset <path> [info|hex <offset> <length>|text <firstLine> <lines>|strings <minLen>|msgpack|json]');
-      const f = resolveFile(path);
-      if (!f) { const near = S.manifest.files.filter((x) => !isDir(x) && x.name.toLowerCase().includes(path.toLowerCase())).slice(0, 8); throw new Error(`No file "${path}" in the file list.` + (near.length ? ' Did you mean:\n  ' + near.map((x) => x.name).join('\n  ') : '')); }
-      if (isDir(f)) throw new Error(f.name + ' is a directory; use `assets ' + f.name + '`.');
-      let b = await readFile(f.name);
-      let fetched = '';
-      if (!b) {
-        if (f.size > MAX_REQUEST) throw new Error(`${f.name} is ${mb(f.size)}; too big to fetch in one go.`);
-        await ensureOnline();
-        const r = await downloadFiles([f.name], { maxBytes: MAX_REQUEST });
-        if (r.failed.length) throw new Error(r.failed.join('\n'));
-        b = await readFile(f.name); fetched = `(downloaded ${mb(f.size)} from Steam)\n`;
-      }
+      const { f, b, fetched } = await getAsset(path);
       const mode = (parts.shift() || '').toLowerCase();
       const head = `${f.name}  ${mb(b.length)}${kind(b) ? '  · ' + kind(b) : ''}\n${fetched}`;
       if (mode === 'info' || (!mode && !isText(b) && !/\.(msgpack|mp)$/i.test(f.name))) {

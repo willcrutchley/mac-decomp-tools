@@ -1,7 +1,7 @@
 // Bundle the userscript (engine included) into one file for the Userscripts app.
 import { build } from 'esbuild';
 import fs from 'node:fs';
-const pkgVersion = '0.7.0';
+const pkgVersion = '0.8.0';
 import zlib from 'node:zlib';
 // Library manifest (which upstream functions were reproduced byte-for-byte), embedded gzip+base64.
 const man = fs.existsSync('../data/lib-manifest.json') ? fs.readFileSync('../data/lib-manifest.json') : Buffer.from('{}');
@@ -42,7 +42,7 @@ fs.mkdirSync('dist', { recursive: true });
 await build({
   entryPoints: ['src/main.js'], bundle: true, format: 'iife', target: ['safari15'],
   outfile: 'dist/mac-decomp.user.js', banner: { js: banner }, legalComments: 'none', minify: true,
-  define: { __VERSION__: JSON.stringify(pkgVersion) }, logLevel: 'info', charset: 'utf8',
+  define: { __VERSION__: JSON.stringify(pkgVersion) }, logLevel: 'info', charset: 'utf8', external: ['iconv-lite', 'zlib'], // KaitaiStream's Node-only paths (legacy encodings; zlib is replaced with fflate)
 });
 let out = fs.readFileSync('dist/mac-decomp.user.js', 'utf8').replace(/"__VERSION__"|'__VERSION__'/g, JSON.stringify(pkgVersion));
 fs.writeFileSync('dist/mac-decomp.user.js', out);
