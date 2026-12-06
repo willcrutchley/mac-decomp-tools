@@ -1,0 +1,84 @@
+name: Old Apple clang vs bundled libraries
+
+# The bundled C libraries (zlib, libpng, LZ4, LMDB...) were prebuilt outside the game with an older
+# Xcode than the game itself (Apple clang 10). This builds the open-source Apple clang of each older
+# Xcode, compiles the pinned library sources at every -O level, and publishes the objects (tar.gz,
+# base64 in the job log between markers, and as an artifact) so they can be scored against the binary.
+#   swift-2.2.1 -> clang-703 (Xcode 7.3)   swift-3.0.2 -> clang-800 (Xcode 8.2)
+#   swift-3.1.1 -> clang-802 (Xcode 8.3)   swift-4.0.3 -> clang-900 (Xcode 9.2)
+#   swift-4.1.2 -> clang-902 (Xcode 9.4)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/old-apple-clang.yml
+      - libs/**
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: [swift-2.2.1-RELEASE, swift-3.0.2-RELEASE, swift-3.1.1-RELEASE, swift-4.0.3-RELEASE, swift-4.1.2-RELEASE]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore compiler
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: out/apple-clang
+          key: apple-clang-${{ matrix.tag }}-v1
+
+      - name: Free disk space
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      - name: Build clang in an Ubuntu 16.04 container (GCC 5 matches this LLVM era)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          docker run --rm -v "$GITHUB_WORKSPACE/out:/out" -e TAG=${{ matrix.tag }} ubuntu:16.04 bash -euxc '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y -qq build-essential cmake ninja-build python git ca-certificates >/dev/null
+            cd /
+            git clone -q --depth 1 --branch "$TAG" https://github.com/apple/swift-llvm.git llvm
+            git clone -q --depth 1 --branch "$TAG" https://github.com/apple/swift-clang.git llvm/tools/clang
+            mkdir build && cd build
+            cmake -G Ninja ../llvm \
+              -DCMAKE_BUILD_TYPE=Release -DLLVM_TARGETS_TO_BUILD=X86 -DLLVM_ENABLE_ASSERTIONS=OFF \
+              -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_DOCS=OFF \
+              -DLLVM_ENABLE_TERMINFO=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_LIBXML2=OFF \
+              -DCLANG_ENABLE_ARCMT=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
+              -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
+            ninja clang
+            mkdir -p /out/apple-clang/bin /out/apple-clang/lib
+            cp -L bin/clang /out/apple-clang/bin/clang
+            strip /out/apple-clang/bin/clang
+            cp -r lib/clang /out/apple-clang/lib/clang
+            ./bin/clang --version > /out/apple-clang/VERSION
+          '
+
+      - name: Compile the bundled libraries
+        run: |
+          cat out/apple-clang/VERSION
+          libs/fetch-sources.sh "$RUNNER_TEMP/src"
+          libs/build-libs.sh "$PWD/out/apple-clang/bin/clang" "$RUNNER_TEMP/src" objs
+          grep -c FAIL objs/errors.txt || true
+          grep -m5 error objs/errors.txt || true
+          cp out/apple-clang/VERSION objs/
+          tar czf objs-${{ matrix.tag }}.tar.gz objs
+          ls -la objs-*.tar.gz
+          echo "=====BEGIN OBJS ${{ matrix.tag }}====="
+          base64 -w 4000 objs-${{ matrix.tag }}.tar.gz
+          echo "=====END OBJS ${{ matrix.tag }}====="
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: objs-${{ matrix.tag }}
+          path: objs-${{ matrix.tag }}.tar.gz
+          retention-days: 30
