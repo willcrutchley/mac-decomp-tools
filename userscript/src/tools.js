@@ -163,6 +163,8 @@ export function makeTools(ctx) {
   async function disasmGrep(t, f, ins, pattern, around) {
     const pm = await demangleSyms(ins.filter((i) => i.ref && !i.ref.norm.startsWith('str:')).map((i) => i.ref.norm));
     const pretty = (i) => (i.ref && pm.get(i.ref.norm) && pm.get(i.ref.norm) !== i.ref.norm.replace(/^_/, '') ? '   ; ' + short(pm.get(i.ref.norm)) : '');
+    // a pattern written "quoted" or /slashed/ means the text inside
+    pattern = pattern.trim().replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1').replace(/^\/(.*)\/i?$/, '$1');
     let re; try { re = new RegExp(pattern, 'i'); } catch { re = new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'); }
     const hits = []; ins.forEach((i, k) => { if (re.test(i.text) || re.test(pretty(i))) hits.push(k); });
     const show = new Set();
@@ -175,6 +177,12 @@ export function makeTools(ctx) {
       if (k !== last + 1) out.push('   …');
       const i = ins[k]; const tag = hits.includes(i === ins[k] ? k : -1) ? (i.ref ? ' <' + useOf(i.text, i.ref.norm) + '>' : ' <match>') : '';
       out.push(`${('+' + i.off.toString(16)).padStart(6)}  ${i.text}${pretty(i)}${tag}`); last = k;
+    }
+    if (!hits.length) {
+      // say what it does call, so the next pattern can be one that is there
+      const calls = new Map(); for (const i of ins) if (/^(call|jmp)\b/.test(i.text) && i.ref) { const n = pm.get(i.ref.norm) || i.ref.norm; calls.set(n, (calls.get(n) || 0) + 1); }
+      const list = [...calls].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([n, k]) => `  ${k}× ${short(n, 160)}`);
+      return { output: `${f.pretty || f.name}  (${ins.length} instructions)\nNo instruction matches /${pattern}/ (tested against each instruction and the demangled name of what it calls or references; case-insensitive regex, written without quotes).${list.length ? `\nWhat it calls (${calls.size} distinct):\n${list.join('\n')}` : ''}`, summary: '0 matches', data: { fn: f.name } };
     }
     return { output: `${f.pretty || f.name}  (${ins.length} instructions)\n${hits.length} instruction${hits.length === 1 ? '' : 's'} match /${pattern}/ (names are matched mangled and demangled); each is shown with the ${around} before it and up to its next call${hits.length > 80 ? '; first 80' : ''}:\n` + (out.join('\n') || '   (none)'), summary: `${hits.length} matches`, data: { fn: f.name } };
   }

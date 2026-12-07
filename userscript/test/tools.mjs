@@ -80,6 +80,10 @@ int GetBackerTierRank(BackerTier t) { return (int)t + 1; }
   ok(c.ok && Buffer.from(c.objBytes).includes('/Users/autobuild/x/macosxentry.mm') && /mov\s+eax, 0x29/.test(c.obj.disasm(c.obj.functionByName('__Z9WhereLinev'), t).map((i) => i.text).join('\n')), '__FILE__ and __LINE__ follow file=/line=');
   const g = await tools.disasm({ args: 'EntityComponents::StaticInitialize grep Health::type' });
   ok(/1 instruction match[\s\S]*Health::type <address>[\s\S]*call/.test(g.output) && g.output.split('\n').length < 20, 'disasm grep: only the match, its lead-up and its call');
+  const gq = await tools.disasm({ args: 'turbulenz::boundless::components::Attributes::Deserialize grep "mpack"' });
+  ok(/3 instructions match \/mpack\//.test(gq.output), 'a quoted grep pattern means the text inside');
+  const g0 = await tools.disasm({ args: 'turbulenz::boundless::components::Attributes::Deserialize grep mpack::Value::find' });
+  ok(/No instruction matches[\s\S]*What it calls[\s\S]*mpack::Value::operator\[\]/.test(g0.output), 'no match: it lists what the function does call');
   const d = await tools.xrefs({ args: 'Health::type' });
   ok(/initial bytes: 15 [\s\S]*referenced by \d+ functions; 0 write it[\s\S]*StaticInitialize/.test(d.output), 'xrefs on a global: its value and who uses it');
   const w = await tools.xrefs({ args: 'data:sComponentMap' });
