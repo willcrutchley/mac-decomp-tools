@@ -546,15 +546,15 @@ export function consoleCatalogue(env) {
 
 // ---------------------------------------------------------------- MORE: hub and assets summary
 export const MORE_ITEMS = [
-  ['search', 'Search everything', 'every documented entry'], ['formats', 'Formats', 'Kaitai specs, msgpack and JSON schemas'], ['gamedata', 'Game data', 'blocks, items, recipes, skill trees'],
+  ['search', 'Search everything', 'every documented entry'], ['network', 'Network', 'messages, flows, state machines'], ['keeprunning', 'Keep running', 'screen, night screen, the night’s timeline'], ['lockstatus', 'Status on the lock screen', 'Hark: Live Activity and questions'], ['checks', 'Device checks', 'what this phone allows'], ['wishes', 'Tool wishes', 'what the agents wish they had'], ['formats', 'Formats', 'Kaitai specs, msgpack and JSON schemas'], ['gamedata', 'Game data', 'blocks, items, recipes, skill trees'],
   ['layouts', 'GUI layouts', 'layouts and their screen classes'], ['render', 'Render', 'frame graph, techniques, voxels'], ['assets', 'Assets', 'Steam builds, binaries, files'],
   ['console', 'Console commands', 'debug console catalogue'], ['strings', 'Strings', 'localised GUI_ ids'], ['sounds', 'Audio events', 'Wwise banks and events'],
   ['endpoints', 'HTTP endpoints', 'account, chunk, planet, sandbox'], ['knowledge', 'Knowledge', 'all entries, export'], ['headers', 'Headers', 'project headers used by check'], ['settings', 'Settings', 'engine, compilers, loop, export, status'],
 ];
 export function moreHub(env) {
   const kb = env.kb; const n = (k) => (kb.ready ? kb.list(k).length : 0);
-  const count = { formats: n('format') + n('schema') + n('layout'), gamedata: n('schema'), layouts: n('layout'), render: n('pass') + n('technique'), console: n('command'), strings: n('string'), sounds: n('sound'), endpoints: n('endpoint'), knowledge: kb.ready ? kb.size : 0 };
-  const groups = [['Explore', ['search', 'formats', 'gamedata', 'layouts', 'render', 'assets']], ['Catalogues', ['console', 'strings', 'sounds', 'endpoints', 'knowledge']], ['', ['headers', 'settings']]];
+  const count = { wishes: env.AG?.wishes?.length || 0, formats: n('format') + n('schema') + n('layout'), gamedata: n('schema'), layouts: n('layout'), render: n('pass') + n('technique'), console: n('command'), strings: n('string'), sounds: n('sound'), endpoints: n('endpoint'), knowledge: kb.ready ? kb.size : 0 };
+  const groups = [['Explore', ['search', 'network', 'formats', 'gamedata', 'layouts', 'render', 'assets']], ['Catalogues', ['console', 'strings', 'sounds', 'endpoints', 'knowledge']], ['Agents', ['keeprunning', 'lockstatus', 'checks', 'wishes']], ['', ['headers', 'settings']]];
   return [head('More', null), ...groups.map(([title, ids]) => h('div', title ? sec(title) : null, card(h('div.x-list', ids.map((id) => { const [, label, about] = MORE_ITEMS.find((m) => m[0] === id); return h('button', { onclick: () => env.go('more', id) }, h('div.x-row', h('div.x-grow', h('div', { style: { fontSize: '14px', fontWeight: 600 } }, label), h('div.x-m12', { style: { fontSize: '11px', fontFamily: 'inherit' } }, about)), count[id] ? h('span.x-m12', fmt(count[id])) : null, h('span.t-muted', '›'))); })))))];
 }
 

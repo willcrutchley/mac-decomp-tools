@@ -53,3 +53,12 @@ node test/objc.mjs <dylib> <launcher> <libsteam_api.dylib> <clang.wasm> <cxxfilt
 ```
 
 Licences: iced-x86 (MIT), Khronos glcorearb.h and khrplatform.h (MIT), browser_wasi_shim (MIT/Apache-2.0), LLVM/clang/libc++ (Apache-2.0 with LLVM exception), macOS headers (APSL 2.0). The userscript adapts LearnHarness for Arena's Arena integration and is therefore AGPL-3.0-or-later; the engine is MIT.
+
+
+## Several agents, keeping them running, lock screen status (0.14)
+
+- **Agents** (bottom bar): the page you open is the lead's chat; *Add an agent* opens another Arena chat in a frame on the same page (Network, Render, ECS, Formats, Types, Code or General). Every agent's commands run in the one engine as that agent. Agents coordinate with `task`, `claim`, `tell @name` and `agents`; writing an entry claims it for 20 minutes so two agents never overwrite each other.
+- **ask / wish**: agents can `ask yes|text <question>` (answered on the phone through Hark, or on Home) and `wish <title>` for tooling that would have helped. More → Tool wishes collects them, with Copy all.
+- **Keep running** (More): holds the screen on while agents work, a black night screen after two minutes, stop after N hours, and a 12-hour timeline of when the agents ran or were asleep. iOS stops page scripts when the phone locks; nothing here pretends otherwise.
+- **Status on the lock screen** (More): paste a Hark webhook (`https://hark.fyi/hooks/whk_…`) to get a Live Activity with the agents' state, notifications when something needs you, and questions you can answer from the notification.
+- **Device checks** (More): whether Arena opens in a frame on this device, how long the page sleeps when locked (with and without a silent sound), whether a second tab keeps running, and a Hark test.

@@ -32,6 +32,12 @@ export const TOOLS = {
   vtable: { args: '<class>', about: 'virtual slots in order, which class each implementation comes from, and which derived classes override each slot' },
   xref: { args: '<Type.field | function | 0xaddr>', about: 'every function that reads or writes a field (C++ or Objective-C ivar), or callers/callees of a function' },
   doc: { args: '[page] | set <page>', about: 'prose pages linking entries with [[kind:name]]; links must resolve', sections: ['text'] },
+  wish: { args: '[<title>]', about: 'record tooling that would have made your job easier (a missing tool, a better output, a check that would have caught a mistake); `=== text` for details; no title lists the wishes', sections: ['text'] },
+  ask: { args: 'yes|text|approve <question>', about: 'ask the user (on their phone when set up); the answer arrives with a later result, so keep working', sections: ['text'] },
+  agents: { args: '', about: 'when several agents work on this binary: who they are, their parts and what each is doing' },
+  task: { args: '[list] | add <title> [@agent] [kind:name] | take <n> | done <n> [note] | drop <n> | assign <n> @agent', about: 'the shared plan between agents', sections: ['text'] },
+  claim: { args: '[<id> [minutes] [note] | release <id>…]', about: 'hold an entry while you work on it (writing one claims it for 20 minutes); no argument lists claims' },
+  tell: { args: '@agent|@all <message>', about: 'a short note to another agent, delivered with their next results', sections: ['text'] },
   todo: { args: '', about: 'what is least documented, ranked by size and how central it is: pick work here when no task is given' },
   export: { args: '', about: 'list the files the store exports (headers, Kaitai specs, protocol YAML, Markdown pages)' },
   steam: { args: '', about: 'Steam sign-in state, the chosen app/branch/depot/manifest and how many game files are on the device' },
@@ -179,6 +185,8 @@ You produce two things, and both must be work a team could keep and build on:
 | make code that matches | \`type header <name>\` (headers from the store), then \`check\` + \`=== source\`; \`header\` for hand-written headers |
 | look at the game's files | \`assets\`, \`asset <path> [hex|text|json|msgpack|strings]\`, \`assetfetch\` |
 | correct anything already recorded | \`kb set\` (merges), \`kb mv\`, \`kb rm\`; see your changes with \`kb\` |
+| say a tool was missing or got in your way | \`wish <title>\` + \`=== text\`: what you needed, what you did instead, what it cost |
+| a decision only the user can make | \`ask yes|text <question>\`, then carry on |
 
 Words mean one thing here: a **technique** is a rendering effect (\`.tzfx.json\`), a **pass** is a step of the frame, a **format** is a byte layout with a KSY spec, a **schema** is the structure of JSON/msgpack data, a **type** is a memory layout, a **layout** is a GUI layout file, a **message** is a network message, a **command** is a debug console command. Do not use a kind for something else because its name fits loosely.
 

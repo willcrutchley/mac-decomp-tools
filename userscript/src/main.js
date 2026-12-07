@@ -25,6 +25,11 @@ import { parseFunctionName } from '../../engine/src/classes.js';
 import { assetsTab } from './assetstab.js';
 import * as SteamSession from './steam/session.js';
 import { bootBridge } from './steam/bridge.js';
+import { AG, loadAgents, saveAgents, makeAgentTools, guardWrite, takeInbox, deliver, roleBrief, agentById, workers, addAgent, removeAgent, pollAsks, answerAsk, pendingAsks } from './agents.js';
+import * as KA from './keepalive.js';
+import { makeHark } from './hark.js';
+import * as WA from './wsagents.js';
+import { PAGER } from './protocol.js';
 
 const VERSION = '__VERSION__';
 const S = {
@@ -37,8 +42,27 @@ const S = {
 };
 
 const fnv = (s) => { let x = 2166136261; for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 16777619); } return (x >>> 0).toString(36); };
-const save = () => saveProject(S.project);
-const tools = () => makeTools({ engine: S.engine, project: S.project, kb: KBASE, kaitai: KAITAI, save, onProgress: (label, f) => { S.progress = f >= 1 ? null : { label, f }; redrawCards(); drawSheet(); } });
+const save = () => (S.worker ? kvSet('agentstate:' + S.worker.id, workerState()) : saveProject(S.project));
+const tools = () => {
+  const t = makeTools({ engine: S.engine, project: S.project, kb: KBASE, kaitai: KAITAI, save, onProgress: (label, f) => { S.progress = f >= 1 ? null : { label, f }; redrawCards(); drawSheet(); } });
+  return Object.assign(t, makeAgentTools({ actor: () => CUR_ACTOR, hark: () => (S.settings.harkUrl && S.settings.harkOn?.asks !== false ? HARK : null), needYou }));
+};
+// ---- several agents: commands run one at a time, each as the agent that sent it (claims, attribution) ----
+let CUR_ACTOR = 'lead';
+KBASE.guard = (actor, id) => guardWrite(actor, id);
+KBASE.actor = 'lead';
+let actorQ = Promise.resolve();
+function asActor(actor, fn) {
+  const run = actorQ.then(async () => { CUR_ACTOR = actor; KBASE.actor = actor; try { return await fn(); } finally { CUR_ACTOR = 'lead'; KBASE.actor = 'lead'; } });
+  actorQ = run.catch(() => {});
+  return run;
+}
+const HARK = makeHark({ net: SteamSession.net, getUrl: () => S.settings?.harkUrl, store: { get: () => kvGet('hark:activity'), set: (v) => kvSet('hark:activity', v) } });
+/** Something needs the user: a notification on the phone when Hark is set up (questions send their own). */
+function needYou(text, { notify = false } = {}) {
+  toast(text, null, 8000);
+  if (notify && S.settings.harkUrl && S.settings.harkOn?.needs !== false) HARK.notify({ title: 'Boundless decomp needs you', body: text }).catch(() => {});
+}
 
 // ---------- engine & binary ----------
 
@@ -150,6 +174,7 @@ function nudgeMessage(n) {
 /** Run blocks whose commands haven't run yet, then send the results back. */
 async function runBlocks(cards, { auto }) {
   if (S.running) return;
+  if (S.worker) return workerRunBlocks(cards, { auto });
   if (!S.engine) {
     await startEngine();
     if (!S.engine) { toast('The engine isn’t ready. Open the DC panel → Setup.', { label: 'Open', fn: () => openSheet('setup') }); return; }
@@ -170,7 +195,7 @@ async function runBlocks(cards, { auto }) {
         try {
           // a tool that never settles (a stalled download, a hung compile) must not stop the loop
           let timer;
-          const r = await Promise.race([t[c.tool]({ args: c.args, sections: c.sections }),
+          const r = await Promise.race([asActor('lead', () => t[c.tool]({ args: c.args, sections: c.sections })),
             new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`${c.tool} did not finish within ${TOOL_TIMEOUT / 60000} minutes; it was abandoned`)), TOOL_TIMEOUT); })])
             .finally(() => clearTimeout(timer));
           out.push({ tool: c.tool, args: c.args, output: r.output, summary: r.summary, data: r.data });
@@ -191,6 +216,7 @@ async function runBlocks(cards, { auto }) {
     S.running = false;
   }
   if (!results.length) results.push({ tool: 'parse', args: '', error: 'The tool block contained no commands. Put one command per line (see the brief).' });
+  const notes = takeInbox('lead'); if (notes) results.unshift({ tool: 'messages', args: '', output: notes, summary: 'notes' });
   const msg = resultsMessage(S.project.id, results, S.settings.resultBudget === 14000 ? 40000 : S.settings.resultBudget);
   if (auto) {
     S.project.autoSteps = (S.project.autoSteps || 0) + 1;
@@ -281,15 +307,9 @@ async function pumpOutbox() {
 let scanning = false;
 // ---- keep the screen on while the loop is working (iOS suspends a page as soon as the screen locks) ----
 let wakeLock = null, lastActivity = 0;
-async function keepAwake(active) {
-  if (active) lastActivity = Date.now();
-  const want = S.settings.keepAwake && S.settings.autoRun && document.visibilityState === 'visible' && Date.now() - lastActivity < 10 * 60e3;
-  try {
-    if (want && !wakeLock && navigator.wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener?.('release', () => { wakeLock = null; }); }
-    else if (!want && wakeLock) { const w = wakeLock; wakeLock = null; await w.release(); }
-  } catch { wakeLock = null; }
-}
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { wakeLock = null; scan(); } });
+// the wake lock itself is held by the hub's tick (keepalive.js), which also counts the frames' agents
+function keepAwake(active) { if (active) lastActivity = Date.now(); }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { wakeLock = null; scan(); if (!S.worker && S.settings) hubTick(); } });
 
 async function scan() {
   if (scanning) return;
@@ -397,7 +417,7 @@ function autoRespond(last, all, now) {
   if (!S.settings.nudge) { S.diag.auto = 'reply has no tool block (automatic nudges are off)'; return; }
   if (quiet < 4000 || justAnswered) { S.diag.auto = 'reply still settling'; return; }
   if (st.nudged) { S.diag.auto = 'nudged; waiting'; return; }
-  if ((S.nudges || 0) >= MAX_NUDGES) { S.diag.auto = `stopped after ${MAX_NUDGES} replies without a tool block`; return; }
+  if ((S.nudges || 0) >= MAX_NUDGES) { if (!S.diag.auto?.startsWith('stopped') && !S.worker) needYou('The agent stopped: ' + MAX_NUDGES + ' replies in a row without a tool block.', { notify: true }); S.diag.auto = `stopped after ${MAX_NUDGES} replies without a tool block`; return; }
   S.nudges = (S.nudges || 0) + 1; st.nudged = true; st.at = now; save();
   sendLog('reply had no tool block; nudging (' + S.nudges + ')');
   enqueue(nudgeMessage(S.nudges));
@@ -520,6 +540,10 @@ function wsEnv() {
     asked: () => SteamSession.S.asked || [],
     storage: () => { if (!wsState.storage && navigator.storage?.estimate) { wsState.storage = {}; navigator.storage.estimate().then((x) => { wsState.storage = x; drawSheet(); }).catch(() => {}); } return wsState.storage && wsState.storage.quota ? wsState.storage : null; },
     classesTab: () => classesTab(S, classCtx),
+    AG, agents: agentsApi, push, back: () => { S.stack[S.tab]?.pop(); drawSheet(); },
+    ka: { timeline: KA.timeline, totals: KA.totals, dur: KA.dur, screenHeld: KA.screenHeld },
+    tests: { T: KA.T, TESTS: KA.TESTS, run: (id) => KA.runTest(id, { hark: HARK }) },
+    hark: HARK, saveSettings: () => saveSettings(S.settings),
   };
   return env;
 }
@@ -528,16 +552,17 @@ let wsEnvCache = null;
 function drawSheet() {
   if (!S.sheet) return;
   if (LEGACY[S.tab]) { const [tb, sub] = LEGACY[S.tab]; S.tab = tb; S.stack[tb] = sub ? [{ kind: 'sub', id: sub }] : []; }
-  if (!['home', 'code', 'types', 'net', 'more'].includes(S.tab)) S.tab = 'home';
+  if (S.tab === 'net') { S.tab = 'more'; S.stack.more = [{ kind: 'sub', id: 'network' }]; }
+  if (!['home', 'agents', 'code', 'types', 'more'].includes(S.tab)) S.tab = 'home';
   if (!KBASE.ready) KBASE.load().then(() => drawSheet());
   kbImportOnce();
   const env = (wsEnvCache ||= wsEnv());
   const p = page();
   let body;
-  try { body = p ? pageBody(env, p) : S.tab === 'code' ? WS.code(env) : S.tab === 'types' ? WS.types(env) : S.tab === 'net' ? WS.network(env) : S.tab === 'more' ? WS.moreHub(env) : WS.home(env); }
+  try { body = p ? pageBody(env, p) : S.tab === 'code' ? WS.code(env) : S.tab === 'types' ? WS.types(env) : S.tab === 'agents' ? WA.agentsScreen(env) : S.tab === 'more' ? WS.moreHub(env) : homeWithAgents(env); }
   catch (e) { console.error('[DC] screen', e); body = [h('div', { style: { color: 'var(--red)', padding: '12px' } }, 'This screen hit an error: ' + e.message)]; }
   const back = p ? h('button.x-link', { style: { fontSize: '14px', margin: '0 4px 10px' }, onclick: () => { S.stack[S.tab].pop(); drawSheet(); } }, '‹ Back') : null;
-  const nav = [['home', 'Home', '⌂'], ['code', 'Code', '{ }'], ['types', 'Types', '▤'], ['net', 'Network', '⇄'], ['more', 'More', '⋯']];
+  const nav = [['home', 'Home', '⌂'], ['agents', 'Agents', '⚇'], ['code', 'Code', '{ }'], ['types', 'Types', '▤'], ['more', 'More', '⋯']];
   S.sheet.box.replaceChildren(h('div.ws.wsx',
     h('div.wsbar', h('span.x-m12.x-grow', S.engine?.target && S.engine.target.imageName && S.engine.target.imageName !== 'main' ? 'image: ' + S.engine.target.imageName : ''), h('button.x-link', { style: { fontSize: '14px' }, onclick: closeSheet }, 'Close')),
     h('div.body', back, body),
@@ -548,6 +573,7 @@ function drawSheet() {
 /** A page opened from a section: an entry (specialised by kind), a function, a class, or a More sub-page. */
 function pageBody(env, p) {
   if (p.kind === 'fn') return WS.functionPage(env, p.id);
+  if (p.kind === 'agent') return WA.agentPage(env, p.id);
   if (p.kind === 'class') return WS.classPage(env, p.id);
   if (p.kind === 'entity') {
     const e = KBASE.get(p.id); if (!e) return [h('div.x-t2', 'That entry no longer exists.')];
@@ -562,6 +588,12 @@ function pageBody(env, p) {
   if (p.kind === 'sub') {
     const id = p.id;
     if (id === 'activity') return WS.activity(env);
+    if (id === 'network') return WS.network(env);
+    if (id === 'tasks') return WA.tasksScreen(env);
+    if (id === 'wishes') return WA.wishesScreen(env);
+    if (id === 'keeprunning') return WA.keepRunning(env);
+    if (id === 'checks') return WA.deviceChecks(env);
+    if (id === 'lockstatus') return WA.lockStatus(env);
     if (id === 'formats') return WS.formats(env);
     if (id === 'gamedata') return listOf(env, 'schema', 'Game data', 'JSON and msgpack data the game reads');
     if (id === 'layouts') return listOf(env, 'layout', 'GUI layouts', 'layouts and the screen classes that load them');
@@ -578,6 +610,8 @@ function pageBody(env, p) {
   }
   return [h('div.x-t2', 'Unknown page.')];
 }
+/** Home, with the agents strip and anything that needs the user right under the status card. */
+function homeWithAgents(env) { const out = WS.home(env); const extra = WA.homeAgents(env); if (extra.length && out.length > 1) out.splice(2, 0, ...extra); return out; }
 function listOf(env, kind, title, sub) {
   const items = KBASE.ready ? KBASE.list(kind).sort((a, b) => a.name.localeCompare(b.name)) : [];
   return [h('div.x-head', h('div.x-grow', h('div.x-title', title), h('div.x-sub', `${items.length} · ${sub}`))),
@@ -823,6 +857,229 @@ function headersTab() {
 
 // ---------- boot ----------
 
+
+// =============================================================== several agents
+// The hub (the page you opened) runs the engine and the lead's chat; every other agent is an Arena chat in a frame
+// on this page, running this same script in "worker" mode: it watches its own chat, sends its commands to the hub,
+// and sends the results back into its chat.
+
+// ---------------- worker (inside a frame)
+const workerState = () => ({ ran: S.project.ran, auto: S.project.auto, outbox: S.project.outbox, autoSteps: S.project.autoSteps, briefed: S.project.briefed, log: (S.project.log || []).slice(-40) });
+const rpcWait = new Map(); let rpcSeq = 0;
+function rpc(type, payload, ms = TOOL_TIMEOUT + 60e3) {
+  const rid = ++rpcSeq;
+  return new Promise((res, rej) => {
+    const timer = setTimeout(() => { rpcWait.delete(rid); rej(new Error('the workspace page did not answer')); }, ms);
+    rpcWait.set(rid, (v) => { clearTimeout(timer); rpcWait.delete(rid); v && v.error && !v.result ? rej(new Error(v.error)) : res(v.result); });
+    parent.postMessage({ dc: type, rid, ...payload }, location.origin);
+  });
+}
+async function workerRunBlocks(cards, { auto }) {
+  S.running = true;
+  const results = [];
+  try {
+    for (const card of cards) {
+      card.state = 'running'; card.startedAt = Date.now(); drawCard(card);
+      const out = [];
+      for (const e of card.parsed.errors) out.push({ tool: 'parse', args: '', error: e });
+      for (const c of card.parsed.cmds) {
+        card.current = `${c.tool} ${c.args}`.trim(); drawCard(card); workerStatus(true);
+        if (c.tool === 'more') { const pg = PAGER.shift(); out.push({ tool: 'more', args: '', output: pg ? `(continued from: ${pg.tool})\n` + pg.rest : 'Nothing more is waiting.', summary: pg ? 'next part' : 'nothing pending' }); continue; }
+        try { const r = await rpc('run', { cmd: { tool: c.tool, args: c.args, sections: c.sections } }); out.push({ tool: c.tool, args: c.args, output: r.output, summary: r.summary, error: r.error }); }
+        catch (e) { out.push({ tool: c.tool, args: c.args, error: String(e.message || e) }); }
+      }
+      card.results = out; card.state = 'done'; card.current = null; card.ms = Date.now() - card.startedAt;
+      (S.project.log ||= []).push({ at: Date.now(), ms: card.ms, cmds: out.map((r) => ({ tool: r.tool, args: (r.args || '').slice(0, 80), summary: r.summary || '', error: r.error ? String(r.error).slice(0, 160) : '' })) });
+      S.project.ran[card.key] = { at: Date.now(), results: out.map((r) => ({ tool: r.tool, args: r.args, summary: r.summary, error: r.error, output: (r.output || '').slice(0, 20000) })) };
+      results.push(...out); drawCard(card);
+    }
+    save();
+  } finally { S.running = false; }
+  if (!results.length) results.push({ tool: 'parse', args: '', error: 'The tool block contained no commands. Put one command per line (see the brief).' });
+  const notes = await rpc('inbox', {}, 10000).catch(() => ''); if (notes) results.unshift({ tool: 'messages', args: '', output: notes, summary: 'notes' });
+  if (auto) S.project.autoSteps = (S.project.autoSteps || 0) + 1;
+  for (const c of cards) { c.sent = true; c.sig = null; drawCard(c); }
+  enqueue(resultsMessage(S.project.id, results, S.settings.resultBudget === 14000 ? 40000 : S.settings.resultBudget));
+}
+let wsT = 0;
+function workerStatus(force = false) {
+  if (!S.worker || (!force && Date.now() - wsT < 2000)) return;
+  wsT = Date.now();
+  const busy = A.isBusy(); const d = S.diag?.auto || '';
+  const state = S.paused ? 'paused' : S.running ? 'running' : S.sending || S.project.outbox ? 'sending' : busy ? 'thinking' : /^stopped/.test(d) ? 'idle' : 'waiting';
+  const cur = [...S.cards.values()].find((c) => c.current)?.current || (S.project.log || []).slice(-1)[0]?.cmds.map((c) => `${c.tool} ${c.args}`.trim()).join(' · ') || '';
+  parent.postMessage({ dc: 'status', state, current: cur.slice(0, 120), round: S.project.autoSteps || 0, path: A.isConversation() ? A.chatPath() : null }, location.origin);
+}
+addEventListener('message', (ev) => {
+  if (!S.worker || ev.source !== parent || ev.origin !== location.origin) return;
+  const m = ev.data || {};
+  if (m.dc === 'reply' && rpcWait.has(m.rid)) rpcWait.get(m.rid)(m);
+  else if (m.dc === 'pause') { S.paused = !!m.on; workerStatus(true); }
+  else if (m.dc === 'say' && m.text) { S.nudges = 0; enqueue(m.text); }
+});
+async function framedBoot() {
+  const params = new URLSearchParams(location.search);
+  if (params.has('dcprobe')) { // the device check: say hello once Arena's message box shows (or after 8 s)
+    const t0 = Date.now(); const iv = setInterval(() => { const ed = A.findEditor(); if (ed || Date.now() - t0 > 8000) { clearInterval(iv); parent.postMessage({ dc: 'probe-hello', editor: !!ed }, location.origin); } }, 400);
+    return;
+  }
+  const role = await new Promise((res) => {
+    const on = (ev) => { if (ev.source === parent && ev.data?.dc === 'waiting') framedBoot.heard = true; if (ev.source === parent && ev.data?.dc === 'role') { removeEventListener('message', on); clearInterval(iv); res(ev.data); } };
+    addEventListener('message', on);
+    const hello = () => { try { parent.postMessage({ dc: 'hello', path: A.chatPath() }, location.origin); } catch {} };
+    const iv = setInterval(hello, 3000); hello();
+    // a frame nobody answers within a minute isn't one of ours (the workspace answers once its binary is loaded)
+    setTimeout(() => { if (!framedBoot.heard) { clearInterval(iv); removeEventListener('message', on); res(null); } }, 60000);
+  });
+  if (!role) return; // a frame that isn't one of ours
+  S.worker = role.agent;
+  const style = document.createElement('style'); style.textContent = '[data-dc-hidden]{display:none!important}'; document.head.append(style);
+  S.settings = await loadSettings();
+  const st = (await kvGet('agentstate:' + S.worker.id).catch(() => null)) || {};
+  S.project = { id: role.projectId, ran: st.ran || {}, auto: st.auto || {}, outbox: st.outbox || null, autoSteps: st.autoSteps || 0, briefed: !!st.briefed, log: st.log || [], fns: {}, headers: {} };
+  S.paused = !!role.paused;
+  new MutationObserver(() => { clearTimeout(framedBoot.t); framedBoot.t = setTimeout(scan, 250); }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  setInterval(() => { scan(); workerStatus(); }, 900);
+  // a new chat gets the brief and its part, once
+  if (!S.project.briefed && role.brief) {
+    for (let i = 0; i < 60 && !A.findEditor(); i++) await A.sleep(500);
+    if (!A.transcriptMessages().length) enqueue(role.brief);
+    S.project.briefed = true; save();
+  }
+  scan();
+}
+
+// ---------------- hub: the frames, their messages, status
+const frames = new Map(); let framesHost = null, shownChat = null;
+const framesOn = () => S.settings.agentsOn !== false && workers().length > 0 && T_FRAME_OK();
+const T_FRAME_OK = () => KA.T.results.frame?.ok !== false;
+function syncFrames() {
+  if (S.worker || !S.settings) return;
+  if (!framesHost) { framesHost = document.createElement('div'); framesHost.setAttribute('data-dc-host', 'frames'); }
+  if (!framesHost.isConnected) document.body.append(framesHost);
+  const want = framesOn() ? workers() : [];
+  for (const a of want) if (!frames.has(a.id)) {
+    const f = document.createElement('iframe');
+    f.src = location.origin + (a.path || '/');
+    f.setAttribute('allow', 'clipboard-read; clipboard-write');
+    frames.set(a.id, f); framesHost.append(f);
+  }
+  for (const [id, f] of frames) if (!want.some((a) => a.id === id)) { f.remove(); frames.delete(id); if (shownChat === id) shownChat = null; }
+  layoutFrames();
+}
+function layoutFrames() {
+  if (!framesHost) return;
+  framesHost.style.cssText = shownChat ? 'position:fixed;inset:0;z-index:2147483646;background:#0D1015;' : 'position:fixed;left:-12000px;top:0;width:430px;height:900px;overflow:hidden;';
+  let bar = framesHost.querySelector('[data-dc-bar]');
+  if (shownChat) {
+    if (!bar) { bar = document.createElement('div'); bar.setAttribute('data-dc-bar', ''); framesHost.prepend(bar); }
+    const a = agentById(shownChat);
+    bar.style.cssText = 'position:absolute;top:0;left:0;right:0;height:48px;display:flex;align-items:center;gap:12px;padding:0 14px;padding-top:env(safe-area-inset-top);background:#151A21;color:#E7ECF2;font:600 15px -apple-system,system-ui;border-bottom:1px solid #262E39;z-index:2';
+    bar.replaceChildren(Object.assign(document.createElement('button'), { textContent: '‹ Workspace', style: 'background:none;border:0;color:#43C6AC;font:inherit;padding:8px 0', onclick: () => { shownChat = null; layoutFrames(); openSheet('agents'); } }), Object.assign(document.createElement('span'), { textContent: (a?.name || '') + '’s chat' }));
+  } else if (bar) bar.remove();
+  for (const [id, f] of frames) f.style.cssText = shownChat === id ? 'position:absolute;top:48px;left:0;width:100%;height:calc(100% - 48px);border:0;background:#fff' : shownChat ? 'position:absolute;left:-12000px;top:0;width:430px;height:900px;border:0' : 'position:absolute;left:0;top:0;width:430px;height:900px;border:0';
+}
+const frameAgent = (src) => { for (const [id, f] of frames) if (f.contentWindow === src) return agentById(id); return null; };
+addEventListener('message', async (ev) => {
+  if (S.worker || ev.origin !== location.origin) return;
+  const m = ev.data || {}; if (!m.dc) return;
+  const a = frameAgent(ev.source); if (!a) return;
+  const reply = (v) => ev.source.postMessage({ dc: 'reply', rid: m.rid, ...v }, location.origin);
+  if (m.dc === 'hello') {
+    if (!S.engine?.target) { ev.source.postMessage({ dc: 'waiting' }, location.origin); return; } // it keeps saying hello; it gets its part once the binary is loaded
+    if (m.path && /^\/(c|agent)\//.test(m.path)) a.path = m.path;
+    let briefText = null;
+    if (!a.briefed) { const t = S.engine?.target; briefText = brief({ projectId: S.project.id, info: t.info(), progress: S.project.progress(gameTotal(t)), headers: Object.keys(S.project.headers), focus: '' }) + roleBrief(a); a.briefed = true; saveAgents(); }
+    ev.source.postMessage({ dc: 'role', agent: { id: a.id, name: a.name, role: a.role }, projectId: S.project.id, brief: briefText, paused: !!a.paused || S.paused }, location.origin);
+  } else if (m.dc === 'status') {
+    a.status = { state: m.state, current: m.current, round: m.round, at: Date.now() };
+    if (m.path && m.path !== a.path) { a.path = m.path; saveAgents(); }
+    agentsRedraw();
+  } else if (m.dc === 'run') {
+    if (!S.engine?.target) { reply({ result: { error: 'The binary is not loaded in the workspace yet.' } }); return; }
+    try {
+      const t = tools(); const c = m.cmd;
+      if (!t[c.tool]) throw new Error(`Unknown tool "${c.tool}".`);
+      const r = await asActor(a.id, () => t[c.tool]({ args: c.args, sections: c.sections }));
+      (S.project.log ||= []).push({ at: Date.now(), ms: 0, agent: a.id, cmds: [{ tool: c.tool, args: (c.args || '').slice(0, 80), summary: r.summary || '' }] });
+      if (S.project.log.length > 300) S.project.log.splice(0, S.project.log.length - 300);
+      reply({ result: { output: r.output, summary: r.summary } });
+    } catch (e) { reply({ result: { error: String(e.message || e) } }); }
+  } else if (m.dc === 'inbox') reply({ result: takeInbox(a.id) });
+});
+let agentsT = null;
+function agentsRedraw() { if (S.sheet && (S.tab === 'agents' || S.tab === 'home') && !agentsT) agentsT = setTimeout(() => { agentsT = null; if (!(S.sheet?.host.shadowRoot && /INPUT|TEXTAREA/.test(S.sheet.host.shadowRoot.activeElement?.tagName || ''))) drawSheet(); }, 600); }
+const toFrame = (id, msg) => frames.get(id)?.contentWindow?.postMessage(msg, location.origin);
+const agentsApi = {
+  framesOn,
+  add: (role) => { if (KA.T.results.frame?.ok === false) return toast('Arena doesn’t open in a frame on this device (More → Device checks).'); const a = addAgent(role); syncFrames(); toast(`${a.name} is starting in a new Arena chat.`); drawSheet(); },
+  remove: (id) => { removeAgent(id); syncFrames(); drawSheet(); },
+  setRole: (id, role) => { const a = agentById(id); if (!a) return; a.role = role; saveAgents(); deliver(id, `**Your part changed.**${roleBrief(a)}`); drawSheet(); },
+  pause: (id, on) => { if (id === 'lead') S.paused = on; else { const a = agentById(id); a.paused = on; saveAgents(); toFrame(id, { dc: 'pause', on }); } drawAll(); },
+  pauseAll: (on) => { S.paused = on; for (const a of workers()) { a.paused = on; toFrame(a.id, { dc: 'pause', on }); } saveAgents(); drawAll(); },
+  say: (id, text) => deliver(id, `**Note from the user:** ${text}`),
+  openChat: (id) => { shownChat = id; syncFrames(); closeSheet(); layoutFrames(); },
+  answer: (qid, status, text) => { answerAsk(qid, status, text); saveAgents(); drawSheet(); },
+  addTask: (title) => { const n = AG.tasks.reduce((x, y) => Math.max(x, y.n), 0) + 1; AG.tasks.push({ n, title, entity: null, agent: null, state: 'open', by: 'user', at: Date.now() }); deliver('lead', `**The user added task #${n}:** ${title}`); saveAgents(); drawSheet(); },
+  removeWish: (id) => { AG.wishes = AG.wishes.filter((w) => w.id !== id); saveAgents(); drawSheet(); },
+};
+
+// ---------------- hub tick: keep running, deliveries to idle agents, the lock screen status
+let harkLast = { key: '', at: 0 };
+function workingNow() { return S.settings.autoRun && !S.paused && (S.running || A.isBusy() || Date.now() - lastActivity < 10 * 60e3 || workers().some((a) => !a.paused && a.status?.at > Date.now() - 30000 && ['thinking', 'running', 'sending', 'waiting'].includes(a.status.state))); }
+function overall() {
+  const asks = pendingAsks().length;
+  const idle = workers().filter((a) => a.status?.state === 'idle').length + (/^stopped/.test(S.diag?.auto || '') ? 1 : 0);
+  if (asks || idle) return { state: 'you', status: asks ? `${asks} question${asks > 1 ? 's' : ''} for you` : `${idle} agent${idle > 1 ? 's' : ''} waiting on you` };
+  if (S.paused) return { state: 'pause', status: 'Paused' };
+  return { state: 'run', status: workingNow() ? `${AG.list.length > 1 ? AG.list.length + ' agents' : 'Agent'} working` : 'Idle' };
+}
+function hubTick() {
+  if (S.worker || !S.settings) return;
+  const work = workingNow();
+  KA.beat(work ? (/limit|too many|rate/i.test(S.sendLog?.slice(-1)[0] || '') ? 'limit' : 'run') : 'idle');
+  // stop after N hours of running
+  if (S.settings.stopAfterHours && KA.KA.runSince && Date.now() - KA.KA.runSince > S.settings.stopAfterHours * 3600e3 && !S.paused) {
+    agentsApi.pauseAll(true); needYou(`Paused every agent after ${S.settings.stopAfterHours} hours, as set in Keep running.`, { notify: true });
+    if (S.settings.harkUrl) HARK.status({ state: 'stop', status: 'Stopped after ' + S.settings.stopAfterHours + ' h', detail: dayLine() }).catch(() => {});
+  }
+  KA.holdScreen(S.settings.keepAwake && work && document.visibilityState === 'visible');
+  KA.nightTick({ enabled: S.settings.nightScreen !== false, after: 2, working: work, lines: nightLines });
+  // notes for an agent that is waiting with nothing to do: send them now instead of with the next results
+  for (const a of AG.list) {
+    if (!(AG.inbox[a.id] || []).length) continue;
+    const idle = a.id === 'lead' ? !S.running && !S.sending && !A.isBusy() && !S.project.outbox && /^stopped|reply has no tool block/.test(S.diag?.auto || '') : a.status?.state === 'idle';
+    if (!idle) continue;
+    const text = [marker(S.project.id, 'results'), '### messages', takeInbox(a.id)].join('\n');
+    if (a.id === 'lead') { S.nudges = 0; enqueue(text); } else toFrame(a.id, { dc: 'say', text });
+  }
+  pollAsks(S.settings.harkUrl ? HARK : null).then((n) => { if (n) { saveAgents(); drawSheet(); } });
+  // the lock screen
+  if (S.settings.harkUrl && document.visibilityState === 'visible') {
+    const o = overall(); const key = o.state + '|' + o.status; const every = (S.settings.harkEvery || 5) * 60e3; const on = S.settings.harkOn || {};
+    const due = (key !== harkLast.key && (o.state !== 'you' || on.needs !== false) && Date.now() - harkLast.at > 20000) || (on.every !== false && Date.now() - harkLast.at > every);
+    if (due) { harkLast = { key, at: Date.now() }; HARK.status({ ...o, detail: dayLine(), progress: progressNow() }).catch(() => {}); }
+  }
+}
+function progressNow() { const t = S.engine?.target; if (!t || !KBASE.ready) return null; const st = KBASE.stats?.(); return st && st.total ? Math.min(1, (st.verified || 0) / Math.max(1, st.total)) : null; }
+function dayLine() {
+  const since = Date.now() - 12 * 3600e3; const n = KBASE.ready ? KBASE.history({ by: 'agent', limit: 2000 }).filter((l) => l.after && l.at > since).length : 0;
+  return `${AG.list.length > 1 ? AG.list.length + ' agents · ' : ''}round ${S.project.autoSteps || 0} · ${n} entries in 12 h`;
+}
+function nightLines() {
+  const rows = [{ text: `${AG.list.length > 1 ? AG.list.length + ' agents working' : 'Agent working'} · round ${S.project.autoSteps || 0}`, big: true }];
+  for (const a of AG.list) { const [label] = WA.agentState(wsEnvCache || wsEnv(), a); rows.push({ text: `${a.name} · ${a.status?.current && label !== 'paused' && a.id !== 'lead' ? a.status.current.slice(0, 48) : a.id === 'lead' ? ((S.project.log || []).filter((l) => !l.agent).slice(-1)[0]?.cmds.map((c) => `${c.tool} ${c.args}`.trim()).join(' · ').slice(0, 48) || label) : label}`, warn: label === 'waiting on you' }); }
+  const asks = pendingAsks().length; if (asks) rows.push({ text: `${asks} question${asks > 1 ? 's' : ''} for you`, warn: true });
+  return { rows, foot: dayLine() + (KA.screenHeld() ? ' · screen held on' : '') };
+}
+document.addEventListener('visibilitychange', () => {
+  if (S.worker || !S.settings) return;
+  if (document.visibilityState === 'hidden' && S.settings.harkUrl && (S.settings.harkOn || {}).paused !== false && workingNow()) {
+    harkLast = { key: 'pause|asleep', at: Date.now() };
+    HARK.status({ state: 'pause', status: 'Paused: phone locked', detail: 'since ' + new Date().toTimeString().slice(0, 5) + ' · ' + dayLine() }).catch(() => {});
+  }
+});
+
 async function boot() {
   const style = document.createElement('style');
   style.textContent = '[data-dc-hidden]{display:none!important}';
@@ -832,15 +1089,21 @@ async function boot() {
   S.project = await loadProject();
   SteamSession.init().catch((e) => console.error('[DC] steam init', e));
   S.project.autoSteps = 0;
+  await Promise.all([loadAgents(S.project.id), KA.loadBeats(), KA.loadTests()]).catch((e) => console.warn('[DC] agents', e));
+  KA.T.onChange = () => drawSheet();
+  AG.onChange = agentsRedraw;
   drawLauncher();
   startEngine();
   new MutationObserver(() => { clearTimeout(boot.t); boot.t = setTimeout(scan, 250); }).observe(document.body, { childList: true, subtree: true, characterData: true });
   setInterval(() => { scan(); if (!launcher?.host.isConnected) drawLauncher(); }, 900);
-  scan();
+  setInterval(() => { try { hubTick(); syncFrames(); } catch (e) { console.error('[DC] tick', e); } }, 5000);
+  scan(); syncFrames();
 }
 
 if (!window.__macDecomp) {
   window.__macDecomp = true;
-  if (/(^|\.)steamcommunity\.com$|(^|\.)steampowered\.com$/.test(location.hostname)) bootBridge().catch((e) => console.error('[DC] bridge', e));
+  if (/(^|\.)steamcommunity\.com$|(^|\.)steampowered\.com$/.test(location.hostname)) { if (window.top === window) bootBridge().catch((e) => console.error('[DC] bridge', e)); }
+  else if (window.top !== window) framedBoot().catch((e) => console.error('[DC] frame', e));
+  else if (new URLSearchParams(location.search).get('dctab')) KA.runTabProbe(new URLSearchParams(location.search).get('dctab'));
   else boot().catch((e) => console.error('[DC] boot', e));
 }

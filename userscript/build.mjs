@@ -1,7 +1,7 @@
 // Bundle the userscript (engine included) into one file for the Userscripts app.
 import { build } from 'esbuild';
 import fs from 'node:fs';
-const pkgVersion = '0.13.0';
+const pkgVersion = '0.14.0';
 import zlib from 'node:zlib';
 // Library manifest (which upstream functions were reproduced byte-for-byte), embedded gzip+base64.
 const man = fs.existsSync('../data/lib-manifest.json') ? fs.readFileSync('../data/lib-manifest.json') : Buffer.from('{}');
@@ -20,10 +20,10 @@ const banner = `// ==UserScript==
 // @match        https://steamcommunity.com/*
 // @run-at       document-idle
 // @inject-into  content
-// @noframes
 // @grant        GM.xmlHttpRequest
 // @grant        GM.getValue
 // @grant        GM.setValue
+// @connect      hark.fyi
 // @connect      willcrutchley.github.io
 // @connect      codeload.github.com
 // @connect      github.com

@@ -76,6 +76,7 @@ export class KB {
     if (!name || typeof name !== 'string') throw new Error('An entity needs a name.');
     await this.load();
     const id = entityId(kind, name);
+    if (by === 'agent' && this.guard) this.guard(this.actor, id); // several agents: another agent's claim refuses the write
     const before = this.map.get(id) || null;
     const e = {
       id, kind, name, title: title ?? before?.title ?? null, image: image ?? before?.image ?? null,
@@ -94,6 +95,7 @@ export class KB {
   async remove(id, { by = 'agent', note = '' } = {}) {
     await this.load();
     const before = this.map.get(id); if (!before) return false;
+    if (by === 'agent' && this.guard) this.guard(this.actor, id);
     this.map.delete(id);
     await this.backend.del(id);
     await this._log({ by, id, before, after: null, note });
@@ -102,7 +104,7 @@ export class KB {
   }
 
   async _log({ by, id, before, after, note, cmd = null }) {
-    const entry = { seq: ++this.seq, at: Date.now(), by, id, before, after, note, cmd, reverted: false };
+    const entry = { seq: ++this.seq, at: Date.now(), by, id, before, after, note, cmd, reverted: false, ...(by === 'agent' && this.actor ? { agent: this.actor } : {}) };
     this.logEntries.push(entry);
     await this.backend.log(entry);
     return entry;
@@ -111,7 +113,7 @@ export class KB {
   /** A write the checks refused: kept in the log (no entity changes) so the user sees what the agent tried. */
   async logRejected({ cmd, id = null, reason }) {
     await this.load();
-    const entry = { seq: ++this.seq, at: Date.now(), by: 'agent', id, before: null, after: null, rejected: true, cmd, note: String(reason || '').slice(0, 600) };
+    const entry = { seq: ++this.seq, at: Date.now(), by: 'agent', id, before: null, after: null, rejected: true, cmd, note: String(reason || '').slice(0, 600), ...(this.actor ? { agent: this.actor } : {}) };
     this.logEntries.push(entry);
     await this.backend.log(entry);
     this._changed();
