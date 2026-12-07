@@ -34,6 +34,11 @@ export function saveAgents() { clearTimeout(saveT); saveT = setTimeout(() => { c
 export const agentById = (id) => AG.list.find((a) => a.id === id) || null;
 export const agentByName = (n) => { const s = String(n || '').replace(/^@/, '').toLowerCase(); return AG.list.find((a) => a.name.toLowerCase() === s || a.id === s) || null; };
 export const workers = () => AG.list.filter((a) => a.id !== 'lead');
+/** Agents on the same part; the team lead is the one marked, else the oldest. */
+export const teamOf = (role) => AG.list.filter((a) => a.id !== 'lead' && a.role === role);
+export const teamLead = (role) => { const t = teamOf(role); return t.length < 2 ? null : t.find((a) => a.teamLead) || t[0]; };
+export const isTeamLead = (a) => !!a && teamLead(a.role)?.id === a.id;
+export function setTeamLead(id) { const a = agentById(id); if (!a) return; for (const x of teamOf(a.role)) x.teamLead = x.id === id; saveAgents(); }
 export function addAgent(role = 'free', name = null) {
   const base = name || ROLES[role]?.label || 'Agent';
   let n = base, i = 2; while (AG.list.some((a) => a.name.toLowerCase() === n.toLowerCase())) n = base + ' ' + i++;
@@ -165,8 +170,12 @@ export const pendingAsks = () => AG.asks.filter((a) => a.status === 'pending');
 /** What an agent is told about its part, appended to the brief. */
 export function roleBrief(a) {
   const r = ROLES[a.role] || ROLES.free;
-  const others = AG.list.filter((x) => x.id !== a.id).map((x) => `${x.name} (${ROLES[x.role]?.label || x.role})`).join(', ');
+  const others = AG.list.filter((x) => x.id !== a.id).map((x) => `${x.name} (${ROLES[x.role]?.label || x.role}${isTeamLead(x) ? ' team lead' : ''})`).join(', ');
   const common = `\n\n## You are one of several agents\nYou are **${a.name}**${a.role === 'lead' ? ', the lead' : ''}. ${others ? `Working alongside you: ${others}.` : ''} You share one binary and one knowledge store.\n- \`agents\` shows who is doing what; \`task\` lists the plan; \`task take <n>\` / \`task done <n> <note>\` keep it current.\n- Writing an entry claims it for 20 minutes; an entry another agent holds is refused until they finish. \`claim <id> [minutes]\` before longer work.\n- \`tell @name <message>\` reaches another agent with their next results; \`tell @all …\` reaches everyone.\n- \`ask yes|text <question>\` asks the user (on their phone when set up); the answer arrives later — keep working meanwhile.\n- \`wish <title>\` with \`=== text\` records tooling that would have made this job easier (a missing tool, a better output, a check that would have caught a mistake). Be specific; the list goes to the people who build these tools.`;
-  if (a.role === 'lead') return common + `\n\n## As the lead\nPlan the work as tasks (\`task add <title> @name [kind:name]\`), one clear outcome each, sized for an hour or less. Read what finished tasks produced (\`kb get\`, \`activity\` in results), send back what is wrong with \`tell\`, and settle overlaps. Keep everyone busy: when someone finishes, give them the next task.`;
-  return common + `\n\n## Your part\n${r.label}: ${r.about}.${r.area.length ? ` Your entries are mainly ${r.area.join(', ')}; you may read anything, and write elsewhere when a task needs it.` : ''} Start with \`task\`: take what is assigned to you, else the next open task in your area, else ask the lead with \`tell @Lead\`.`;
+  if (a.role === 'lead') return common + `\n\n## As the lead\nPlan the work as tasks (\`task add <title> @name [kind:name]\`), one clear outcome each, sized for an hour or less. Where several agents share a part, the first of them is its **team lead**: give that part's larger pieces of work to the team lead, who splits them for the team. Read what finished tasks produced (\`kb get\`, \`activity\` in results), send back what is wrong with \`tell\`, and settle overlaps. Keep everyone busy: when someone finishes, give them the next task.`;
+  const team = teamOf(a.role); const tl = teamLead(a.role);
+  const teamText = team.length < 2 ? '' : isTeamLead(a)
+    ? `\n\n## You lead the ${r.label} team\nYour team: ${team.filter((x) => x.id !== a.id).map((x) => x.name).join(', ')}. When you get a larger piece of work, split it into subtasks with one clear outcome each and hand them out (\`task add <subtask> @name [kind:name]\`), keep a share for yourself, review what they record, and report to the lead with \`task done\` when the whole piece is finished. When a teammate is idle, give them the next subtask.`
+    : `\n\n## Your team\n${tl.name} leads the ${r.label} team and hands you subtasks: take what they assign, report with \`task done <n> <note>\`, and ask them (\`tell @${tl.name}\`) rather than the lead when you need the next one.`;
+  return common + teamText + `\n\n## Your part\n${r.label}: ${r.about}.${r.area.length ? ` Your entries are mainly ${r.area.join(', ')}; you may read anything, and write elsewhere when a task needs it.` : ''} Start with \`task\`: take what is assigned to you, else the next open task in your area, else ask ${team.length > 1 && !isTeamLead(a) ? `your team lead with \`tell @${tl.name}\`` : 'the lead with \`tell @Lead\`'}.`;
 }

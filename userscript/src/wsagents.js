@@ -2,7 +2,7 @@
 // and the agents' tool wishes. Built to the "Several agents · keep running" and "Status on the lock screen" rows
 // of the design canvas.
 import { h } from './ui.js';
-import { ROLES, claimsOf, pendingAsks } from './agents.js';
+import { ROLES, claimsOf, pendingAsks, isTeamLead, teamOf } from './agents.js';
 
 const head = (title, sub, right = null) => h('div.x-head', h('div.x-grow', h('div.x-title', title), sub ? h('div.x-sub', sub) : null), right);
 const card = (...kids) => h('div.x-card', ...kids);
@@ -66,7 +66,7 @@ export function agentsScreen(env) {
     out.push(h('div.x-card.tight', { style: { cursor: 'pointer', borderColor: col === 'var(--amber)' ? '#4A3A1E' : 'var(--line)' }, onclick: () => env.push({ kind: 'agent', id: a.id }) },
       h('div.x-row', dot(col), h('span', { style: { fontSize: '15px', fontWeight: 600 } }, a.name), h('span', { style: { fontSize: '12px', color: 'var(--muted)' } }, ROLES[a.role]?.label === a.name ? (ROLES[a.role]?.about || '').split(',')[0] : ROLES[a.role]?.label || a.role), h('span.x-grow'), h('span', { style: { fontSize: '12.5px', color: col } }, label)),
       a.status?.current ? h('div.x-m13', { style: { color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, a.status.current) : null,
-      h('div.x-row', { style: { gap: '6px' } }, tag(`holds ${cl.length}`), tag(`round ${a.status?.round || 0}`), (env.AG.inbox[a.id] || []).length ? tag(`${env.AG.inbox[a.id].length} notes waiting`, 't-blue') : null)));
+      h('div.x-row', { style: { gap: '6px' } }, isTeamLead(a) ? tag('team lead', 't-teal') : null, tag(`holds ${cl.length}`), tag(`round ${a.status?.round || 0}`), (env.AG.inbox[a.id] || []).length ? tag(`${env.AG.inbox[a.id].length} notes waiting`, 't-blue') : null)));
   }
   out.push(h('div', sec('Add an agent'), h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '14px' } }, Object.entries(ROLES).filter(([k]) => k !== 'lead').map(([k, r]) => h('button.x-btn.sm', { style: { flex: '0 0 auto' }, onclick: () => ag.add(k) }, '+ ' + r.label)))));
   out.push(h('div.x-row', { style: { margin: '0 4px 14px' } }, h('button.x-link', { onclick: () => env.push({ kind: 'sub', id: 'tasks' }) }, `Tasks (${AG.tasks.filter((t) => t.state !== 'done').length} open)`), h('span.x-grow'), h('button.x-link', { onclick: () => env.push({ kind: 'sub', id: 'wishes' }) }, `Tool wishes (${AG.wishes.length})`)));
@@ -84,6 +84,7 @@ export function agentPage(env, id) {
     card(h('div.x-row', dot(col), h('span', { style: { fontSize: '13px', color: col } }, label), a.status?.at ? h('span.x-m12', '· ' + ago(a.status.at)) : null, h('span.x-grow'), a.id !== 'lead' ? h('button.x-link', { style: { fontSize: '13px' }, onclick: () => ag.openChat(a.id) }, 'Open its chat') : null),
       a.status?.current ? h('div.x-m13', a.status.current) : null),
     card(sec('Its part'), h('div', { style: { fontSize: '13px', color: 'var(--text2)' } }, r.about + '.'), a.id !== 'lead' ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px' } }, Object.entries(ROLES).filter(([k]) => k !== 'lead').map(([k, rr]) => h('button.x-btn.sm' + (k === a.role ? '.teal' : ''), { style: { flex: '0 0 auto', height: '32px' }, onclick: () => ag.setRole(a.id, k) }, rr.label))) : null),
+    teamOf(a.role).length > 1 ? card(sec(`${r.label} team`, isTeamLead(a) ? tag('team lead', 't-teal') : h('button.x-link', { onclick: () => ag.makeTeamLead(a.id) }, 'Make team lead')), h('div', { style: { fontSize: '13px', color: 'var(--text2)' } }, teamOf(a.role).map((x) => x.name + (isTeamLead(x) ? ' (leads)' : '')).join(', ') + '. The team lead splits larger work into subtasks for the others.')) : null,
     card(sec('Holding', chip(String(cl.length))), cl.length ? cl.map((c) => h('div.x-row', h('span.x-mono.x-grow', { style: { fontSize: '12.5px' } }, c.id), h('span.x-m12', 'until ' + hhmm(c.until)))) : empty('Nothing at the moment.')),
     tasks.length ? card(sec('Its tasks'), tasks.map((t) => h('div', { style: { fontSize: '13px' } }, `#${t.n} ${t.title}`))) : null,
     card(sec('Last entries it wrote'), recent.length ? recent.map((l) => h('div.x-row', h('span.x-mono.x-grow', { style: { fontSize: '12px', cursor: 'pointer' }, onclick: () => env.openEntity(l.id) }, l.id || l.cmd || ''), h('span.x-m12', l.rejected ? 'refused' : ago(l.at)))) : empty('None yet.')),

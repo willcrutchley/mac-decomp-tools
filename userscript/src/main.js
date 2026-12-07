@@ -25,7 +25,7 @@ import { parseFunctionName } from '../../engine/src/classes.js';
 import { assetsTab } from './assetstab.js';
 import * as SteamSession from './steam/session.js';
 import { bootBridge } from './steam/bridge.js';
-import { AG, loadAgents, saveAgents, makeAgentTools, guardWrite, takeInbox, deliver, roleBrief, agentById, workers, addAgent, removeAgent, pollAsks, answerAsk, pendingAsks } from './agents.js';
+import { setTeamLead, teamOf, teamLead, AG, loadAgents, saveAgents, makeAgentTools, guardWrite, takeInbox, deliver, roleBrief, agentById, workers, addAgent, removeAgent, pollAsks, answerAsk, pendingAsks } from './agents.js';
 import * as KA from './keepalive.js';
 import { makeHark } from './hark.js';
 import * as WA from './wsagents.js';
@@ -1013,12 +1013,19 @@ addEventListener('message', async (ev) => {
 });
 let agentsT = null;
 function agentsRedraw() { if (S.sheet && (S.tab === 'agents' || S.tab === 'home') && !agentsT) agentsT = setTimeout(() => { agentsT = null; if (!(S.sheet?.host.shadowRoot && /INPUT|TEXTAREA/.test(S.sheet.host.shadowRoot.activeElement?.tagName || ''))) drawSheet(); }, 600); }
+/** A team gained, lost or changed its lead: tell its members (and the lead) how it is organised now. */
+function teamChanged(role, skip = null) {
+  const team = teamOf(role); const tl = teamLead(role);
+  for (const x of team) if (x.id !== skip && x.briefed) deliver(x.id, `**Your team changed.**${roleBrief(x)}`);
+  if (tl && team.length === 2) deliver('lead', `**${tl.name} now leads a team of ${team.length}** (${team.map((x) => x.name).join(', ')}). Give that part's larger work to ${tl.name}; they split it for the team.`);
+}
 const toFrame = (id, msg) => frames.get(id)?.contentWindow?.postMessage(msg, location.origin);
 const agentsApi = {
   framesOn,
-  add: (role) => { if (KA.T.results.frame?.ok === false) return toast('Arena doesn’t open in a frame on this device (More → Device checks).'); const a = addAgent(role); syncFrames(); toast(`${a.name} is starting in a new Arena chat.`); drawSheet(); },
-  remove: (id) => { removeAgent(id); syncFrames(); drawSheet(); },
-  setRole: (id, role) => { const a = agentById(id); if (!a) return; a.role = role; saveAgents(); deliver(id, `**Your part changed.**${roleBrief(a)}`); drawSheet(); },
+  add: (role) => { if (KA.T.results.frame?.ok === false) return toast('Arena doesn’t open in a frame on this device (More → Device checks).'); const a = addAgent(role); teamChanged(role, a.id); syncFrames(); toast(`${a.name} is starting in a new Arena chat.`); drawSheet(); },
+  makeTeamLead: (id) => { setTeamLead(id); const a = agentById(id); teamChanged(a.role); drawSheet(); },
+  remove: (id) => { const role = agentById(id)?.role; removeAgent(id); if (role) teamChanged(role); syncFrames(); drawSheet(); },
+  setRole: (id, role) => { const a = agentById(id); if (!a) return; const old = a.role; a.role = role; a.teamLead = false; saveAgents(); deliver(id, `**Your part changed.**${roleBrief(a)}`); teamChanged(old, id); teamChanged(role, id); drawSheet(); },
   pause: (id, on) => { if (id === 'lead') S.paused = on; else { const a = agentById(id); a.paused = on; saveAgents(); toFrame(id, { dc: 'pause', on }); } drawAll(); },
   pauseAll: (on) => { S.paused = on; for (const a of workers()) { a.paused = on; toFrame(a.id, { dc: 'pause', on }); } saveAgents(); drawAll(); },
   say: (id, text) => deliver(id, `**Note from the user:** ${text}`),

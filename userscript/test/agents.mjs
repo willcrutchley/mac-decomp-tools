@@ -41,6 +41,14 @@ ok(/a tool that lists every caller/.test((await T.wish({ args: '' })).output), '
 ok(/You are \*\*Network\*\*[\s\S]*Your part/.test(roleBrief(net)) && /As the lead/.test(roleBrief(AG.list[0])), 'role briefs');
 ok(/3 agents/.test((await T.agents({})).output), 'agents tool');
 
+// teams: a second agent on a part makes the first its team lead
+const net2 = addAgent('network');
+ok(net2.name === 'Network 2', 'a second agent on the same part');
+ok(AGm.isTeamLead(net) && !AGm.isTeamLead(net2), 'the first is the team lead');
+ok(/You lead the Network team[\s\S]*Network 2/.test(roleBrief(net)) && /Network leads the Network team[\s\S]*tell @Network/.test(roleBrief(net2)), 'team briefs');
+AGm.setTeamLead(net2.id); ok(AGm.isTeamLead(net2), 'the team lead can be changed');
+actor = net2.id; const sub = await T.task({ args: 'add Decode the chunk header @Network message:CHUNK' });
+ok(/assigned · Network\]/.test(sub.output) && /gave you task/.test(takeInbox(net.id)), 'the team lead hands out a subtask');
 // Hark client
 const { makeHark } = await import('../src/hark.js');
 const reqs = []; let act = null;
