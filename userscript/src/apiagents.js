@@ -120,22 +120,36 @@ export async function newestId(chatId) { const j = await api(`/api/chat/${chatId
  */
 export function feedStream(st, text) {
   st.msgs ||= {}; st.events = (st.events || 0);
-  const unwrap = (o) => { for (let i = 0; i < 3 && o && typeof o === 'object' && !o.type; i++) o = o.chunk || o.data || o.payload || o.event || o.part || null; return o; };
-  for (const line of String(text || '').split('\n')) {
-    const m = /^data:\s?(.*)$/.exec(line); if (!m) continue;
-    if (m[1].trim() === '[DONE]') { if (st.cur && st.msgs[st.cur]) st.msgs[st.cur].done = true; continue; }
-    let o; try { o = unwrap(JSON.parse(m[1])); } catch { continue; }
-    if (!o || !o.type) continue;
+  const msg = (id) => (st.msgs[id] ||= { parts: {}, order: [], done: false, at: Date.now() });
+  // one AI SDK chunk ({type, …}); `meta` carries the record's sequence number
+  const chunk = (o) => {
+    if (!o || !o.type) return;
     st.events++; st.types ||= {}; st.types[o.type] = (st.types[o.type] || 0) + 1;
-    const msg = (id) => (st.msgs[id] ||= { parts: {}, order: [], done: false, at: Date.now() });
-    if (o.type === 'start' && o.messageId) { st.cur = o.messageId; msg(o.messageId); continue; }
-    const id = o.messageId || st.cur; if (!id) continue;
+    if (o.type === 'start' && o.messageId) { st.cur = o.messageId; msg(o.messageId); return; }
+    const id = o.messageId || st.cur; if (!id) return;
     const M = msg(id);
-    if (o.type === 'text-start') { if (!M.parts[o.id]) { M.parts[o.id] = ''; M.order.push(o.id); } }
+    if (o.type === 'text-start') { if (M.parts[o.id] == null) { M.parts[o.id] = ''; M.order.push(o.id); } }
     else if (o.type === 'text-delta') { const k = o.id ?? '_'; if (M.parts[k] == null) { M.parts[k] = ''; M.order.push(k); } M.parts[k] += o.delta ?? o.textDelta ?? ''; }
     else if (o.type === 'text') { const k = o.id ?? '_t' + M.order.length; M.parts[k] = o.text || ''; if (!M.order.includes(k)) M.order.push(k); }
-    else if (o.type === 'finish' || o.type === 'finish-message') M.done = true;
+    else if (o.type === 'finish' || o.type === 'finish-message') { M.done = true; const md = o.messageMetadata || {}; if (md.requiresReview) M.review = true; if (md.nodeId) M.nodeId = md.nodeId; }
     else if (o.type === 'error' || o.type === 'abort') { M.done = true; M.error = o.errorText || o.error || o.type; }
+  };
+  const unwrap = (o) => { for (let i = 0; i < 4 && o && typeof o === 'object' && !o.type; i++) o = o.data || o.chunk || o.payload || o.part || null; return o; };
+  for (const line of String(text || '').split('\n')) {
+    const m = /^data:\s?(.*)$/.exec(line); if (!m) continue;
+    if (m[1].trim() === '[DONE]') { if (st.cur && st.msgs[st.cur]) st.msgs[st.cur].ended = true; continue; }
+    let o; try { o = JSON.parse(m[1]); } catch { continue; }
+    if (Array.isArray(o?.records)) {
+      // Arena's stream: batches of records; each body is JSON text {"data": <AI SDK chunk>, "id"}; a header
+      // ["trigger-control","turn-complete"] ends the turn
+      for (const r of o.records) {
+        if (r.seq_num != null) st.seq = Math.max(st.seq || 0, r.seq_num);
+        if ((r.headers || []).some((h) => h[0] === 'trigger-control' && h[1] === 'turn-complete')) { st.turns = (st.turns || 0) + 1; if (st.cur && st.msgs[st.cur]) st.msgs[st.cur].ended = true; }
+        if (typeof r.body === 'string' && r.body.startsWith('{')) { try { chunk(unwrap(JSON.parse(r.body))); } catch {} }
+      }
+      continue;
+    }
+    chunk(unwrap(o));
   }
   return st;
 }
@@ -145,7 +159,7 @@ export function streamedReply(st, since = 0) {
   const id = ids.sort().pop(); const M = st.msgs[id];
   if (!M.done || M.error) return null;
   const text = M.order.map((k) => M.parts[k]).join('\n\n');
-  return text.trim() ? { id, text } : null;
+  return text.trim() ? { id: M.nodeId || id, text, review: !!M.review } : null;
 }
 /** A short fingerprint of a reply's text, so a reply handled from the live updates isn't run again from a read. */
 export const textKey = (t) => { const x = String(t || '').replace(/\s+/g, ' ').trim(); return x.length + ':' + x.slice(0, 120) + '|' + x.slice(-120); };
@@ -156,7 +170,7 @@ export const textKey = (t) => { const x = String(t || '').replace(/\s+/g, ' ').t
 export async function listen(chatId, lastEventId, seconds = 45) {
   const t0 = Date.now();
   const r = await api(`/api/chat/${chatId}/events`, { headers: { accept: 'text/event-stream', 'timeout-seconds': String(seconds), ...(lastEventId ? { 'last-event-id': String(lastEventId) } : {}) } });
-  const text = String(r.text || ''); const ids = [...text.matchAll(/^id:\s*(\S+)/gm)].map((m) => m[1]);
+  const text = String(r.text || ''); const ids = [...text.matchAll(/^id:\s*(\d+)/gm)].map((m) => m[1]); // "id: 760,2,83": the first number is the record's sequence
   const ms = Date.now() - t0;
   return { ms, text, early: ms < (seconds - 5) * 1000, events: (text.match(/^data:/gm) || []).length, lastId: ids[ids.length - 1] || null, finished: /"(finish|done|complete|completed|run[-_]?(end|finished))"|finish-step|"state":"done"/i.test(text) };
 }
@@ -252,7 +266,7 @@ export function makeRunner(deps) {
       if (a.streamed && a.streamed.id !== a.handled) {
         const got = a.streamed; a.streamed = null; a.signal = false; a.slowReads = 0;
         a.seen = { ...(a.seen || {}), at: Date.now(), last: `assistant ${got.id.slice(-6)} finished (from live updates)`, blocks: fences(got.text).filter((b) => deps.isDc(b.text, b.lang)).length, handled: a.handled ? a.handled.slice(-6) : null };
-        return await act(a, { id: got.id, text: got.text, review: false, fromStream: true });
+        return await act(a, { id: got.id, text: got.text, review: got.review, fromStream: true });
       }
       STATS.reads++;
       const chat = await readChat(a.chatId, a.cursor ? { cursor: a.cursor } : null);

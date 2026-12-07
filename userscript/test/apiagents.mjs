@@ -22,7 +22,12 @@ document.addEventListener('dc-page-req', (e) => {
     else if (kind === 'prewarm') result = { status: 200, text: '{"ok":true}' };
     else if (kind === 'events') { const c = chats[id] || []; const last = c.at(-1); const lastId = Number((req.args.headers?.['last-event-id']) || 0);
       if (STREAM && last?.role === 'assistant' && !streamedIds.has(last.id)) { streamedIds.add(last.id); const t = last.parts.find((p) => p.type === 'text').text; const half = Math.floor(t.length / 2); const ev = [{ type: 'start', messageId: last.id }, { type: 'text-start', id: 'p1' }, { type: 'text-delta', id: 'p1', delta: t.slice(0, half) }, { type: 'text-delta', id: 'p1', delta: t.slice(half) }, { type: 'text-end', id: 'p1' }, { type: 'finish' }];
-        result = { status: 200, text: ev.map((x, i) => `id: ${lastId + i + 1}\ndata: ${JSON.stringify(STREAM === 'wrapped' ? { chunk: x } : x)}\n\n`).join('') }; }
+        if (STREAM === 'arena') { // Arena's real shape: batches of records whose body is JSON text {data: chunk}, then turn-complete
+          let seq = lastId; const rec = (x) => ({ seq_num: ++seq, timestamp: Date.now(), body: JSON.stringify({ data: x, id: 'r' + seq }) });
+          ev[ev.length - 1] = { type: 'finish', messageMetadata: { nodeId: last.id, requiresReview: true, pending: false } };
+          const batches = [ev.slice(0, 3).map(rec), ev.slice(3).map(rec), [{ seq_num: ++seq, timestamp: Date.now(), headers: [['trigger-control', 'turn-complete']] }]];
+          result = { status: 200, text: batches.map((b) => `event: batch\nid: ${b.at(-1).seq_num},${b.length},123\ndata: ${JSON.stringify({ records: b, tail: { seq_num: seq + 1 } })}\n\n`).join('') + 'data: [DONE]\n\n' };
+        } else result = { status: 200, text: ev.map((x, i) => `id: ${lastId + i + 1}\ndata: ${JSON.stringify(STREAM === 'wrapped' ? { chunk: x } : x)}\n\n`).join('') }; }
       else result = { status: 200, text: '' }; }
     else if (kind === 'leaf') result = { status: 200, text: JSON.stringify({ leafMessageId: chats[id]?.at(-1)?.id || null }), rl: { limit: 1200, remaining: 1100, reset: Math.round(Date.now() / 1000) + 3000 } };
     else if (kind === 'review') { posted.push({ review: JSON.parse(body) }); result = { status: 200, text: '{"success":true}' }; }
@@ -82,7 +87,7 @@ ok(localStorage.getItem('dc:arenaFirstPage') === 'newest' && count.chat - reads0
   const { feedStream, streamedReply } = Q;
   const st = feedStream({}, 'id: 1\ndata: {"type":"start","messageId":"m1"}\n\ndata: {"type":"text-start","id":"t"}\ndata: {"type":"text-delta","id":"t","delta":"Hello "}\ndata: {"chunk":{"type":"text-delta","id":"t","delta":"world"}}\ndata: {"type":"finish"}\n');
   ok(streamedReply(st)?.text === 'Hello world', 'a reply is rebuilt from AI SDK stream chunks, wrapped or not');
-  BUDGET.interval = () => 0; STREAM = 'wrapped';
+  BUDGET.interval = () => 0; STREAM = 'arena';
   const b = AGm.addAgent('render'); script = (n) => '```dc\nagents\n```';
   const R2 = makeRunner({ paused: () => false, runCmd: async (id, c) => { ran.push([id, c.tool]); return T[c.tool]({ args: c.args }); }, results: (id, list) => P.resultsMessage('pa', list), parse: P.parseBlock, isDc: P.isDcBlock, brief: (x) => 'BRIEF', nudge: (n) => 'nudge ' + n, onChange: () => {} });
   await R2.tick([b]); await sleep(20); // create
@@ -91,6 +96,8 @@ ok(localStorage.getItem('dc:arenaFirstPage') === 'newest' && count.chat - reads0
   const n1 = ran.filter((r) => r[0] === b.id).length;
   ok(n1 - n0 >= 3 && (count.chat || 0) === reads, `${n1 - n0} rounds ran from the live updates with ${(count.chat || 0) - reads} chat reads`);
   ok(Q.STATS.streamed >= 3, 'counted as streamed');
+  ok(/^\d+$/.test(String(b.lastEventId)), 'resumes from the record sequence number: ' + b.lastEventId);
+  ok(posted.some((p) => p.review), 'the check-in flag from the finish chunk is answered');
   STREAM = null; BUDGET.interval = realInterval; BUDGET.last = {}; Q.STATS.streamed = 0; Q.STATS.reads = 0;
 }
 // a 429 holds that kind for everyone, and the share halves
