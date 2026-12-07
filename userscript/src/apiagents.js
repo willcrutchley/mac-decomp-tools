@@ -5,6 +5,7 @@
 // Arena wants a reCAPTCHA token with every message, which only its own page code can make; the page helper
 // userscript (tools/mac-decomp-page.user.js) answers token and request calls over DOM events.
 import { AG, agentById, saveAgents, takeInbox } from './agents.js';
+const takeInboxPeek = (id) => (AG.inbox[id] || []).length > 0;
 
 // ---------------------------------------------------------------- the page helper
 let reqSeq = 0; const waiting = new Map();
@@ -20,6 +21,19 @@ export function pageCall(op, args = {}, ms = 30000) {
 export const helperReady = () => pageCall('ping', {}, 2500).then(() => true, () => false);
 
 // ---------------------------------------------------------------- Arena's chat requests
+/** The newest message's id: a cheap request with a larger quota than reading the chat. */
+export async function newestId(chatId) { const j = await api(`/api/chat/${chatId}/workspace/latest?includeManifest=true`); return j.leafMessageId || null; }
+/**
+ * How long to wait between requests of one kind so `n` agents stay inside Arena's quota for it: the remaining
+ * requests spread over the time left in the window, with a floor; `fallback` when Arena hasn't said.
+ */
+export function spacing(route, n, { floor, fallback }) {
+  const q = QUOTA[route];
+  if (!q || q.reset <= Date.now()) return Math.max(floor, fallback * Math.max(1, n) / 3);
+  const left = q.reset - Date.now();
+  if (q.remaining <= 2) return left + 1000;
+  return Math.max(floor, (left / (q.remaining - 2)) * Math.max(1, n) * 1.25);
+}
 /** A time-ordered id like Arena's (UUID v7). */
 export function uuid7(now = Date.now()) {
   const b = new Uint8Array(16); crypto.getRandomValues(b);
@@ -29,8 +43,12 @@ export function uuid7(now = Date.now()) {
   return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
 }
 class HttpError extends Error { constructor(status, text, retryAfter) { super(`Arena answered HTTP ${status}${text ? ': ' + String(text).slice(0, 160) : ''}`); this.status = status; this.retryAfter = retryAfter; } }
+// what Arena last said about its quotas, per kind of request: {remaining, reset (epoch ms), at}
+export const QUOTA = {};
+const routeOf = (url) => /\/workspace\/latest/.test(url) ? 'leaf' : /\/api\/chat\/[^/?]+\?/.test(url) ? 'chat' : /\/input$/.test(url) ? 'input' : 'other';
 async function api(url, { method = 'GET', body = null, headers = {} } = {}) {
   const r = await pageCall('fetch', { url, method, headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...headers }, body: body ? JSON.stringify(body) : null }, 60000);
+  if (r.rl && r.rl.remaining != null && r.rl.reset) QUOTA[routeOf(url)] = { limit: r.rl.limit, remaining: r.rl.remaining, reset: r.rl.reset * 1000, at: Date.now() };
   if (r.status >= 300 || r.status === 0) throw new HttpError(r.status, r.text, r.retryAfter);
   try { return JSON.parse(r.text || '{}'); } catch { return {}; }
 }
@@ -120,13 +138,25 @@ export function makeRunner(deps) {
         set(a, { state: 'thinking', current: 'reading the brief' });
         return;
       }
+      // cheap check first: has the newest message changed since the last full read? Read the whole chat only then,
+      // or every so often while a reply is still being written (and when the cheap check isn't available)
+      const now = Date.now(); const n = deps.count?.() || 1;
+      let changed = true;
+      if (a.readAt && !a.leafBroken) {
+        try { const leaf = await newestId(a.chatId); changed = leaf !== a.leaf; a.leaf = leaf; } catch (e) { if (e.status === 404 || e.status === 400) a.leafBroken = true; else throw e; }
+      }
+      const due = now - (a.readAt || 0) > (a.unfinished ? spacing('chat', n, { floor: 15000, fallback: 20000 }) : 120000);
+      if (!changed && !due && !takeInboxPeek(a.id)) { a.seen = { ...(a.seen || {}), at: now, check: 'no change' }; if (a.status) a.status.at = now; return; }
+      if (now - (a.readAt || 0) < spacing('chat', n, { floor: 4000, fallback: 12000 }) && !(changed && now - (a.readAt || 0) > 4000)) { if (a.status) a.status.at = now; return; }
       const chat = await readChat(a.chatId, a.cursorHint ? { cursor: a.cursorHint } : null);
+      a.readAt = Date.now();
       if (chat.cursorHint !== undefined && chat.cursorHint !== a.cursorHint) a.cursorHint = chat.cursorHint;
       const msgs = chat.messages || [];
       const last = msgs[msgs.length - 1];
       a.seen = { at: Date.now(), count: msgs.length, pages: chat.pages, last: last ? `${last.role} ${last.id.slice(-6)}${last.role === 'assistant' ? (replyDone(last) ? ' finished' : ' unfinished') : ''}` : 'none', handled: a.handled ? a.handled.slice(-6) : null, blocks: last && last.role === 'assistant' ? fences(replyText(last)).filter((b) => deps.isDc(b.text, b.lang)).length : null };
       if (!last) { if (Date.now() - (a.sentAt || 0) > 120e3) { a.chatId = null; saveAgents(); } return; }
       a.path = '/agent/' + a.chatId;
+      a.leaf = last.id; a.unfinished = last.role === 'user' || !replyDone(last);
       if (last.role === 'user' || !replyDone(last)) { set(a, { state: 'thinking' }); if (Date.now() - (a.sentAt || 0) > 20 * 60e3 && last.role === 'user') { set(a, { state: 'stopped', current: 'no reply for 20 minutes', err: 'no reply' }); } return; }
       if (a.handled === last.id) { // answered already; deliver notes when idle
         const notes = takeInbox(a.id);
@@ -173,9 +203,10 @@ export function makeRunner(deps) {
   }
   R.tick = async (agents) => {
     if (!agents.length) return;
-    if (Date.now() - R.helperAt > 30000 || !R.helper) { R.helper = await helperReady(); R.helperAt = Date.now(); }
+    if (Date.now() - R.helperAt > 30000 || !R.helper) { if (R.checking) return; R.checking = true; try { R.helper = await helperReady(); R.helperAt = Date.now(); } finally { R.checking = false; } }
     if (!R.helper) { for (const a of agents) if (a.status?.state !== 'nohelper') set(a, { state: 'nohelper', current: 'install the page helper script (More → Settings)' }); return; }
-    await Promise.all(agents.map((a) => step(a).catch((e) => console.error('[DC] agent', e))));
+    // each agent on its own: a long tool run for one never holds up checks for the others
+    return Promise.all(agents.filter((a) => !R.busy.has(a.id)).map((a) => step(a).catch((e) => console.error('[DC] agent', e))));
   };
   return R;
 }

@@ -1051,13 +1051,13 @@ const RUNNER = makeRunner({
   parse: (t) => parseB(t), isDc: (t, l) => isDcB(t, l),
   brief: (a) => { const t = S.engine?.target; return brief({ projectId: S.project.id, info: t.info(), progress: S.project.progress(gameTotal(t)), headers: Object.keys(S.project.headers), focus: '' }) + roleBrief(a); },
   nudge: (n) => nudgeMessage(n),
+  count: () => workers().filter((a) => !a.paused).length,
   onChange: () => agentsRedraw(),
 });
-let runnerBusy = false;
 function runAgents() {
-  if (S.worker || runnerBusy || S.settings.agentFrames || !S.engine?.target) return;
+  if (S.worker || S.settings.agentFrames || !S.engine?.target || document.visibilityState !== 'visible') return;
   const list = workers(); if (!list.length) return;
-  runnerBusy = true; RUNNER.tick(list).finally(() => { runnerBusy = false; });
+  RUNNER.tick(list); // not awaited: agents already being handled are skipped, the rest start now
 }
 const chatView = {};
 function loadChatView(id) { const a = agentById(id); if (!a?.chatId) return; chatView[id] = chatView[id] || { loading: true }; readChat(a.chatId).then((c) => { chatView[id] = { at: Date.now(), messages: c.messages || [] }; }).catch((e) => { chatView[id] = { err: e.message }; }).finally(() => drawSheet()); }
@@ -1136,7 +1136,9 @@ async function boot() {
   startEngine();
   new MutationObserver(() => { clearTimeout(boot.t); boot.t = setTimeout(scan, 250); }).observe(document.body, { childList: true, subtree: true, characterData: true });
   setInterval(() => { scan(); if (!launcher?.host.isConnected) drawLauncher(); }, 900);
-  setInterval(() => { try { hubTick(); syncFrames(); runAgents(); } catch (e) { console.error('[DC] tick', e); } }, 5000);
+  setInterval(() => { try { hubTick(); syncFrames(); } catch (e) { console.error('[DC] tick', e); } }, 5000);
+  setInterval(() => { try { runAgents(); } catch (e) { console.error('[DC] agents', e); } }, 2500); // each agent is checked on its own; see apiagents.js for the pacing
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(runAgents, 500); });
   scan(); syncFrames();
 }
 
