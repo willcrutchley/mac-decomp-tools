@@ -27,6 +27,7 @@ for (const label of ['Network', 'Keep running', 'Status on the lock screen', 'De
 }
 // agents: add one, open its page, open Tasks
 find('.bnav button', /Agents/)?.click(); await new Promise((r) => setTimeout(r, 200));
+find('.ws button', /frames anyway/)?.click(); await new Promise((r) => setTimeout(r, 200));
 find('.ws button', /\+ Network/)?.click(); await new Promise((r) => setTimeout(r, 400));
 ok(/Network[\s\S]*(starting|not open)/.test(find('.ws').textContent), 'adding an agent lists it');
 ok(!!w.document.querySelector('[data-dc-host=frames] iframe'), 'its chat opens in a frame');

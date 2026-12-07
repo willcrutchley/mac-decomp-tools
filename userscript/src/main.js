@@ -955,7 +955,8 @@ async function framedBoot() {
 
 // ---------------- hub: the frames, their messages, status
 const frames = new Map(); let framesHost = null, shownChat = null;
-const framesOn = () => S.settings.agentsOn !== false && workers().length > 0 && T_FRAME_OK();
+// frames are paused while the agents are redesigned (they doubled Arena's load and stalled in Safari): opt-in only
+const framesOn = () => S.settings.agentFrames === true && workers().length > 0 && T_FRAME_OK();
 const T_FRAME_OK = () => KA.T.results.frame?.ok !== false;
 function syncFrames() {
   if (S.worker || !S.settings) return;
