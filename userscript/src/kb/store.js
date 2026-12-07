@@ -130,6 +130,29 @@ export class KB {
     this._changed();
   }
 
+  /**
+   * Undo everything the agent and the user wrote, keeping the baseline from the import and the catalogue
+   * scan: imported entries the agent edited, renamed or deleted get their imported version back; entries
+   * the agent created are removed; the change log starts over.
+   */
+  async resetToBaseline() {
+    await this.load();
+    const base = new Map(); // id -> latest imported version
+    for (const l of this.logEntries) {
+      if (l.after && l.after.by === 'import') base.set(l.id, l.after);
+      else if (!l.after && l.by === 'import') base.delete(l.id); // the scan itself removed it
+    }
+    for (const e of this.map.values()) if (e.by === 'import') base.set(e.id, e);
+    const counts = { kept: 0, restored: 0, removed: 0 };
+    for (const e of this.map.values()) { if (e.by === 'import') counts.kept++; else if (base.has(e.id)) counts.restored++; else counts.removed++; }
+    for (const [id, e] of base) if (!this.map.has(id)) counts.restored++;
+    await this.backend.clear();
+    this.map.clear(); this.logEntries = []; this.seq = 0;
+    for (const e of base.values()) { this.map.set(e.id, e); await this.backend.put(e); }
+    this._changed();
+    return counts;
+  }
+
   /** Remove every entry and the change log. */
   async reset() {
     await this.load();

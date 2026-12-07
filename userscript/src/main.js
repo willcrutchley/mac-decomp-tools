@@ -525,14 +525,12 @@ function drawSheet() {
  * Steam sign-in and downloads, and settings. Source files and Objective-C classes are re-imported afterwards.
  */
 async function resetAgentWork() {
-  await KBASE.reset();
+  const n = await KBASE.resetToBaseline();
   const p = S.project;
   p.fns = {}; p.headers = {}; p.imageFlags = {}; p.log = []; p.autoSteps = 0;
-  delete p.kbImported; delete p.kbCatalogues;
   saveProject(p, true);
-  if (S.engine?.images) for (const t of S.engine.images.values()) { t.tuCache = null; }
-  homeTodo = null; homeTodoAt = 0; kbImporting = false;
-  toast('Agent work removed. Source files and Objective-C classes will be re-imported.');
+  homeTodo = null; homeTodoAt = 0;
+  toast(`Agent work removed: ${n.removed} entries deleted, ${n.restored} restored to the first scan; ${n.kept + n.restored} baseline entries kept.`);
   drawAll();
 }
 let resetArmed = 0;
@@ -541,7 +539,7 @@ function resetSection() {
   const st = KBASE.ready ? KBASE.stats() : null;
   const fnN = Object.keys(S.project.fns || {}).length, hN = Object.keys(S.project.headers || {}).length;
   return h('div.section', h('h3', 'Reset'),
-    h('div.small.muted', `Removes everything the agent has written: ${st ? st.total + ' knowledge entries and their history, ' : ''}${fnN} functions' sources, matches and notes, ${hN} headers. Keeps the binaries, engine, Steam sign-in, downloaded game files and settings. Export first (More → Knowledge) if you want a copy.`),
+    h('div.small.muted', `Removes everything the agent has written: the knowledge entries it created and its change history, ${fnN} functions' sources, matches and notes, ${hN} headers. Keeps the baseline from the first scan and import (source files, Objective-C classes, catalogues), putting back the original of any entry the agent changed or deleted, and keeps the binaries, engine, Steam sign-in, downloaded game files and settings. Export first (More → Knowledge) if you want a copy.`),
     h('div.row', { style: { marginTop: '8px' } },
       h('button' + (armed ? '.primary' : ''), { style: armed ? { background: 'var(--bad)' } : {}, onclick: () => { if (armed) { resetArmed = 0; resetAgentWork(); } else { resetArmed = Date.now(); drawSheet(); setTimeout(drawSheet, 8100); } } }, armed ? 'Tap again to remove it all' : 'Reset agent work'),
       armed ? h('button.small.ghost', { onclick: () => { resetArmed = 0; drawSheet(); } }, 'Cancel') : null));
