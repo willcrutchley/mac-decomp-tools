@@ -266,6 +266,11 @@ const outerPre = (pre) => { let o = pre; for (let p = pre.parentElement?.closest
 /** True for elements in a user's own message (code there is never executed). */
 export function inUserMessage(el) {
   if (el.closest('.bg-surface-raised,[data-user-message-layout]')) return true;
+  // The message container decides when there is one: Arena marks every message with data-chat-message-id and
+  // user messages with data-user-message-layout inside it. (A collapsible "thinking" toggle in the AI's reply
+  // must not make its blocks look like the user's.)
+  const msg = el.closest('[data-chat-message-id],[data-agent-transcript-message]');
+  if (msg) return !!msg.querySelector('[data-user-message-layout]') || msg.matches('[data-user-message-layout]');
   let n = 0;
   for (let p = el.parentElement; p && n < 12 && !p.matches('[data-perf-target="transcript"],[data-agent-transcript-message],main,body'); p = p.parentElement, n++) {
     for (const c of p.children) if (c.tagName === 'BUTTON' && c.hasAttribute('aria-expanded') && !c.contains(el)) return true;
