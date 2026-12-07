@@ -541,7 +541,7 @@ function wsEnv() {
     storage: () => { if (!wsState.storage && navigator.storage?.estimate) { wsState.storage = {}; navigator.storage.estimate().then((x) => { wsState.storage = x; drawSheet(); }).catch(() => {}); } return wsState.storage && wsState.storage.quota ? wsState.storage : null; },
     classesTab: () => classesTab(S, classCtx),
     AG, agents: agentsApi, push, back: () => { S.stack[S.tab]?.pop(); drawSheet(); },
-    ka: { timeline: KA.timeline, totals: KA.totals, dur: KA.dur, screenHeld: KA.screenHeld },
+    lockRefused: () => !!S.lockRefused, ka: { timeline: KA.timeline, totals: KA.totals, dur: KA.dur, screenHeld: KA.screenHeld },
     tests: { T: KA.T, TESTS: KA.TESTS, run: (id) => KA.runTest(id, { hark: HARK }) },
     hark: HARK, saveSettings: () => saveSettings(S.settings),
   };
@@ -1054,7 +1054,7 @@ function hubTick() {
     agentsApi.pauseAll(true); needYou(`Paused every agent after ${S.settings.stopAfterHours} hours, as set in Keep running.`, { notify: true });
     if (S.settings.harkUrl) HARK.status({ state: 'stop', status: 'Stopped after ' + S.settings.stopAfterHours + ' h', detail: dayLine() }).catch(() => {});
   }
-  KA.holdScreen(S.settings.keepAwake && work && document.visibilityState === 'visible');
+  KA.holdScreen(S.settings.keepAwake && work && document.visibilityState === 'visible').then((held) => { S.lockRefused = S.settings.keepAwake && work && document.visibilityState === 'visible' && !held; });
   KA.nightTick({ enabled: S.settings.nightScreen !== false, after: 2, working: work, lines: nightLines });
   // notes for an agent that is waiting with nothing to do: send them now instead of with the next results
   for (const a of AG.list) {
@@ -1087,8 +1087,10 @@ document.addEventListener('visibilitychange', () => {
   if (S.worker || !S.settings) return;
   if (document.visibilityState === 'hidden' && S.settings.harkUrl && (S.settings.harkOn || {}).paused !== false && workingNow()) {
     harkLast = { key: 'pause|asleep', at: Date.now() };
-    HARK.status({ state: 'pause', status: 'Paused: phone locked', detail: 'since ' + new Date().toTimeString().slice(0, 5) + ' · ' + dayLine() }).catch(() => {});
+    HARK.status({ state: 'pause', status: 'Paused: Safari not in front', detail: 'since ' + new Date().toTimeString().slice(0, 5) + ' · open the Arena tab to resume · ' + dayLine() }).catch(() => {});
   }
+  // back in front: say so straight away, then carry on
+  if (document.visibilityState === 'visible' && harkLast.key === 'pause|asleep') { harkLast = { key: '', at: 0 }; setTimeout(hubTick, 1500); }
 });
 
 async function boot() {
