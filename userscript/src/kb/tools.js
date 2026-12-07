@@ -124,6 +124,18 @@ export function makeKbTools(env) {
     return { errors, warnings, evidence };
   }
 
+  /** Hard rules per kind (null = fine). */
+  function kindRule(kind, data, before) {
+    if (kind === 'format' && !data.ksy) return 'a format is documented as a Kaitai spec. Write it with `ksy set <name>` and `=== ksy` (YAML), test it with `ksy test <name> <asset path>`, then add readers and notes here with `kb set format`.';
+    if (kind === 'format' && before?.data?.ksy && data.ksy !== before.data.ksy) return 'change the spec with `ksy set`, which compiles it; `kb set format` is for the other fields (readers, samples, notes).';
+    if (kind === 'schema' && data.schema != null) {
+      let sc = data.schema; if (typeof sc === 'string') { try { sc = JSON.parse(sc); } catch { return '"schema" must be a JSON Schema (an object, or a string of JSON).'; } }
+      if (!sc || typeof sc !== 'object' || (!sc.type && !sc.properties && !sc.$ref && !sc.oneOf && !sc.anyOf)) return '"schema" must be a JSON Schema object (with "type", "properties", "$ref" or "oneOf").';
+    }
+    if (kind === 'type') return 'types are written with `type set <name>` (it checks the layout against the binary).';
+    return null;
+  }
+
   /** A type's header and those of the documented types it uses, recursively: {path: text}. */
   function headerTree(name, d, out = {}) {
     const deps = typeDeps(d, name, (id) => KB().resolve(id, 'type'));
@@ -169,7 +181,7 @@ export function makeKbTools(env) {
           `Kinds: ${Object.entries(KINDS).map(([k, v]) => `${k} (${v.about})`).join('; ')}.`,
           '`kb <search>`, `kb get <id>`, `kb set <kind> <name>` + `=== json` (merges into an existing entry; "replace": true starts over, "remove": [fields] deletes), `kb mv <id> <new name>`, `kb rm <id>`, `kb kinds` (data shapes), `type`, `xref`, `doc`, `todo`, `export`, `catalogue`.'].filter(Boolean).join('\n\n'), summary: `${st.total} entries` };
       }
-      if (verb === 'kinds') return { output: Object.entries(KINDS).map(([k, v]) => `${k}: ${v.about}\n  data ${v.fields}`).join('\n'), summary: 'kinds' };
+      if (verb === 'kinds') return { output: Object.entries(KINDS).map(([k, v]) => `${k} — ${v.label}\n  use for: ${v.use}\n  not for: ${v.notFor}\n  data: ${v.fields}`).join('\n\n'), summary: 'kinds' };
       if (verb === 'get') {
         const e = kb.resolve(rest.join(' ')); if (!e) throw new Error(`Nothing in the store matches "${rest.join(' ')}" (try \`kb <search>\`).`);
         return { output: entityMarkdown(kb, e), summary: `${e.kind} ${e.confidence}` };
@@ -190,8 +202,13 @@ export function makeKbTools(env) {
         for (const k of [].concat(body.remove || [])) delete data[k];
         const title = body.title ?? before?.title ?? null;
         const e = { kind, name, data };
+        // kind rules: each kind documents one thing, in its proper form
+        const rule = kindRule(kind, data, before);
+        if (rule) return { output: `Not saved: ${rule}`, summary: 'rejected' };
         const r = checkRefs(e);
         if (r.errors.length) return { output: `Not saved: ${r.errors.join('; ')}.`, summary: 'rejected' };
+        if (kind === 'message' && data.payload && !kb.getKind('format', data.payload)) r.warnings.push(`payload: no format "${data.payload}" yet (document it with \`ksy set ${data.payload}\`)`);
+        if (kind === 'technique' && data.asset && !/\.tzfx(\.json)?$/i.test(data.asset)) r.warnings.push(`asset ${data.asset} is not a .tzfx.json effect file: a technique is a rendering effect; is this the right kind?`);
         const own = (body.evidence || []).map((x) => (typeof x === 'string' ? { type: 'note', ref: x } : x));
         const kept = before && !body.replace ? (before.evidence || []).filter((x) => !r.evidence.some((y) => y.ref === x.ref)) : [];
         const ev = [...r.evidence, ...kept, ...own];
@@ -302,7 +319,7 @@ export function makeKbTools(env) {
       await ensureImported();
       const t = ctx.engine.images?.get('main') || T();
       const x = env.xrefIndex ? await env.xrefIndex() : t.xrefs;
-      const n = await buildCatalogues(KB(), t, { onProgress: (l, f) => ctx.onProgress?.(l, f), strings: x?.strings });
+      const n = await buildCatalogues(KB(), t, { onProgress: (l, f) => ctx.onProgress?.(l, f), strings: x?.strings, isLibrary: (f) => !isGame(f) });
       ctx.project.kbCatalogues = Date.now(); ctx.save?.();
       return { output: `Catalogues built from the binary's names: ${n.components} ECS components, ${n.systems} systems (with the components their methods touch), ${n.messages} network messages (handlers and senders), ${n.endpoints} HTTP endpoints, ${n.passes} render passes, ${n.commands} console commands. Each has open questions (packed fields, message ids and payloads, read vs write, update order): fill them with \`kb set\`. Entries you have edited are never overwritten.`, summary: `${n.components} components, ${n.systems} systems, ${n.messages} messages` };
     },

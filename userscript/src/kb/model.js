@@ -4,27 +4,27 @@
 /** Entity kinds. `fields` documents the data shape the agent writes as JSON; `refs` names data fields that point
  * at other entities (by kind) or at functions in the binary ('fn'), so links can be checked and shown both ways. */
 export const KINDS = {
-  file: { label: 'Source file', about: 'a .cpp/.mm of the original tree', fields: '{path, dir, layer, image, start, end, initialiser, includes:[header], notes}', refs: { includes: 'header' } },
-  header: { label: 'Header', about: 'a reconstructed header (the text `check` compiles)', fields: '{path, text, types:[type]}', refs: { types: 'type' } },
-  type: { label: 'Type', about: 'class, struct, union or enum (C++ or Objective-C)', fields: '{lang:"c++"|"objc", kind:"class"|"struct"|"union"|"enum", size, bases:[{name, offset}], fields:[{off, size, type, name, note, guess}], vtable:[{slot, fn, name}], values:[{name, value}], header}', refs: { bases: 'type', header: 'header' } },
-  function: { label: 'Function', about: 'one function: what it does, signature, notes', fields: '{fn, signature, summary, notes}', refs: { fn: 'fn' } },
-  component: { label: 'ECS component', about: 'a components:: type: packed fields, persistence, visibility', fields: '{type, packed:[{name, bits, type}], version, visibility, systems:[system], functions:[fn]}', refs: { type: 'type', systems: 'system', functions: 'fn' } },
-  system: { label: 'ECS system', about: 'update order, components read/written, thread', fields: '{order, thread, reads:[component], writes:[component], update:fn}', refs: { reads: 'component', writes: 'component', update: 'fn' } },
-  format: { label: 'Data format', about: 'a Kaitai spec (or JSON schema) and the files it parses', fields: '{ksy, schema, samples:[asset path], readers:[fn], tested}', refs: { readers: 'fn' } },
-  message: { label: 'Network message', about: 'id, name, direction, transport, payload, handler', fields: '{id, direction:"c2s"|"s2c"|"both", transport:"websocket"|"udp"|"http", payload:format, handler:fn, sender:fn, compression, carries:[component]}', refs: { payload: 'format', handler: 'fn', sender: 'fn', carries: 'component' } },
-  flow: { label: 'Flow', about: 'an ordered sequence of messages and states', fields: '{steps:[{from, to, message, state, note}]}', refs: {} },
-  endpoint: { label: 'HTTP endpoint', about: 'method, path, request and response, caller', fields: '{method, path, host, request, response, callers:[fn]}', refs: { callers: 'fn' } },
-  pass: { label: 'Render pass', about: 'order in the frame, inputs, outputs, technique', fields: '{order, inputs:[target], outputs:[target], technique, functions:[fn]}', refs: { functions: 'fn' } },
-  thread: { label: 'Thread', about: 'a thread or worker pool and what runs on it', fields: '{create:fn, runs:[fn|system]}', refs: { create: 'fn' } },
-  command: { label: 'Console command', about: 'a debug console command', fields: '{help, args, handler:fn, file, users:[fn]}', refs: { handler: 'fn', users: 'fn', file: 'file' } },
-  layout: { label: 'GUI layout', about: 'a GUI layout (assets/gui/layouts/*.json) and the screen class that loads it', fields: '{asset, screen:type, loader:fn, elements:[{id, kind, binding}], notes}', refs: { screen: 'type', loader: 'fn' } },
-  string: { label: 'Localised string', about: 'a GUI_ string id, its text and the code that shows it', fields: '{text, users:[fn], context}', refs: { users: 'fn' } },
-  sound: { label: 'Audio event', about: 'a Wwise event, its bank and the code that posts it', fields: '{bank, rtpcs:[name], posters:[fn]}', refs: { posters: 'fn' } },
-  schema: { label: 'Data schema', about: 'a JSON Schema over msgpack/JSON game data (archetypes, settings) and the code that reads it', fields: '{asset, schema, readers:[fn], references:[schema]}', refs: { readers: 'fn', references: 'schema' } },
-  technique: { label: 'Render technique', about: 'a .tzfx.json effect: parameters, passes and the code that uses it', fields: '{asset, parameters:[{name, type}], passes:[pass], users:[fn]}', refs: { passes: 'pass', users: 'fn' } },
-  setting: { label: 'Setting', about: 'a jsonsettings value: name, type, default, where it is read', fields: '{group, type, default, readers:[fn]}', refs: { readers: 'fn' } },
-  library: { label: 'Library', about: 'third-party code linked into a binary', fields: '{version, source, functions}', refs: {} },
-  page: { label: 'Page', about: 'prose that links entities with [[kind:name]]', fields: '{text}', refs: {} },
+  file: { use: 'one source file of the original tree (.cpp/.mm): its layer, purpose, includes', notFor: 'a game data file or asset: that is a format, schema or layout', label: 'Source file', about: 'a .cpp/.mm of the original tree', fields: '{path, dir, layer, image, start, end, initialiser, includes:[header], notes}', refs: { includes: 'header' } },
+  header: { use: "a reconstructed header's text (what check compiles)", notFor: 'type layouts: write those with type set; it generates the header', label: 'Header', about: 'a reconstructed header (the text `check` compiles)', fields: '{path, text, types:[type]}', refs: { types: 'type' } },
+  type: { use: "a C, C++ or Objective-C type's memory layout: fields with offsets, bases, vtable, enum values", notFor: 'a file or packet byte layout (format) or JSON data (schema)', label: 'Type', about: 'class, struct, union or enum (C++ or Objective-C)', fields: '{lang:"c++"|"objc", kind:"class"|"struct"|"union"|"enum", size, bases:[{name, offset}], fields:[{off, size, type, name, note, guess}], vtable:[{slot, fn, name}], values:[{name, value}], header}', refs: { bases: 'type', header: 'header' } },
+  function: { use: 'what one function does, its role and caveats, when that does not fit a note', notFor: 'anything a type, message or component entry can hold', label: 'Function', about: 'one function: what it does, signature, notes', fields: '{fn, signature, summary, notes}', refs: { fn: 'fn' } },
+  component: { use: 'one ECS component (turbulenz::boundless::components::X): its packed (network) and persisted fields, versions, which systems use it', notFor: 'the C++ layout of the class (that is its type entry, linked by "type")', label: 'ECS component', about: 'a components:: type: packed fields, persistence, visibility', fields: '{type, packed:[{name, bits, type}], version, visibility, systems:[system], functions:[fn]}', refs: { type: 'type', systems: 'system', functions: 'fn' } },
+  system: { use: 'one ECS system (a class registered with EntitySystems): update order, thread, the components it reads and writes', notFor: 'free functions or managers that are not systems', label: 'ECS system', about: 'update order, components read/written, thread', fields: '{order, thread, reads:[component], writes:[component], update:fn}', refs: { reads: 'component', writes: 'component', update: 'fn' } },
+  format: { use: 'a binary byte layout: a game file format or a network payload. MUST carry a Kaitai spec (ksy set) tested on a real file (ksy test)', notFor: 'JSON or msgpack data with known framing (that is a schema), or a C++ struct in memory (that is a type)', label: 'Data format', about: 'a Kaitai spec (or JSON schema) and the files it parses', fields: '{ksy, schema, samples:[asset path], readers:[fn], tested}', refs: { readers: 'fn' } },
+  message: { use: 'one network message: id, direction, transport, handler and sender, payload (the name of a format with its KSY)', notFor: 'HTTP calls (endpoint)', label: 'Network message', about: 'id, name, direction, transport, payload, handler', fields: '{id, direction:"c2s"|"s2c"|"both", transport:"websocket"|"udp"|"http", payload:format, handler:fn, sender:fn, compression, carries:[component]}', refs: { payload: 'format', handler: 'fn', sender: 'fn', carries: 'component' } },
+  flow: { use: 'an ordered exchange of messages and states between participants: login, join, chunk streaming', notFor: 'a single message', label: 'Flow', about: 'an ordered sequence of messages and states', fields: '{steps:[{from, to, message, state, note}]}', refs: {} },
+  endpoint: { use: 'one HTTP endpoint: method, host, path, request and response, the code that calls it', notFor: 'WebSocket messages (message)', label: 'HTTP endpoint', about: 'method, path, request and response, caller', fields: '{method, path, host, request, response, callers:[fn]}', refs: { callers: 'fn' } },
+  pass: { use: 'one render pass in the frame: its order, the render targets it reads and writes, the technique it draws with', notFor: 'a technique (the effect file) or a C++ class (type)', label: 'Render pass', about: 'order in the frame, inputs, outputs, technique', fields: '{order, inputs:[target], outputs:[target], technique, functions:[fn]}', refs: { functions: 'fn' } },
+  thread: { use: 'a thread or worker pool: who creates it, what runs on it', notFor: 'a system or a job type', label: 'Thread', about: 'a thread or worker pool and what runs on it', fields: '{create:fn, runs:[fn|system]}', refs: { create: 'fn' } },
+  command: { use: 'one debug console command: help text, arguments, handler, source file', notFor: 'client commands sent to the server (those are messages)', label: 'Console command', about: 'a debug console command', fields: '{help, args, handler:fn, file, users:[fn]}', refs: { handler: 'fn', users: 'fn', file: 'file' } },
+  layout: { use: 'one GUI layout JSON file and the screen class that loads it', notFor: 'a byte layout (format) or memory layout (type)', label: 'GUI layout', about: 'a GUI layout (assets/gui/layouts/*.json) and the screen class that loads it', fields: '{asset, screen:type, loader:fn, elements:[{id, kind, binding}], notes}', refs: { screen: 'type', loader: 'fn' } },
+  string: { use: 'one localised string id (GUI_…), its text and the code that shows it', notFor: 'C string literals in general', label: 'Localised string', about: 'a GUI_ string id, its text and the code that shows it', fields: '{text, users:[fn], context}', refs: { users: 'fn' } },
+  sound: { use: 'one Wwise audio event: bank, RTPCs, the code that posts it', notFor: 'the Wwise engine itself (closed library, excluded)', label: 'Audio event', about: 'a Wwise event, its bank and the code that posts it', fields: '{bank, rtpcs:[name], posters:[fn]}', refs: { posters: 'fn' } },
+  schema: { use: 'the structure of JSON or msgpack game data (archetypes, settings, GUI): a JSON Schema in "schema", validated against an asset', notFor: 'binary layouts (format)', label: 'Data schema', about: 'a JSON Schema over msgpack/JSON game data (archetypes, settings) and the code that reads it', fields: '{asset, schema, readers:[fn], references:[schema]}', refs: { readers: 'fn', references: 'schema' } },
+  technique: { use: 'a RENDERING technique: one .tzfx.json effect (shader programs plus render states): its parameters and the passes that use it', notFor: 'a general method or approach: this word is a rendering term here', label: 'Render technique', about: 'a .tzfx.json effect: parameters, passes and the code that uses it', fields: '{asset, parameters:[{name, type}], passes:[pass], users:[fn]}', refs: { passes: 'pass', users: 'fn' } },
+  setting: { use: 'one jsonsettings value: group, type, default, where it is read', notFor: 'game data records (schema)', label: 'Setting', about: 'a jsonsettings value: name, type, default, where it is read', fields: '{group, type, default, readers:[fn]}', refs: { readers: 'fn' } },
+  library: { use: 'a third-party library linked in', notFor: 'game code', label: 'Library', about: 'third-party code linked into a binary', fields: '{version, source, functions}', refs: {} },
+  page: { use: 'prose that explains behaviour and ties entries together with [[kind:name]] links', notFor: 'facts that fit a structured entry: put those in the entry and link it', label: 'Page', about: 'prose that links entities with [[kind:name]]', fields: '{text}', refs: {} },
 };
 
 export const entityId = (kind, name) => `${kind}:${name}`;
@@ -178,6 +178,18 @@ export function openQuestions(kind, d = {}) {
     if (empty(d.inputs) && empty(d.outputs)) q.push('render targets: not documented yet');
   } else if (kind === 'command') {
     if (empty(d.handler)) q.push('handler: not identified yet');
+  } else if (kind === 'format') {
+    if (empty(d.ksy)) q.push('no Kaitai spec: `ksy set <name>` with `=== ksy`');
+    else if (empty(d.tested)) q.push('not tested on a real file yet: `ksy test <name> <asset path>`');
+    if (empty(d.readers)) q.push('readers: the functions that parse it are not linked yet');
+  } else if (kind === 'schema') {
+    if (empty(d.schema)) q.push('no JSON Schema yet ("schema")');
+    if (empty(d.asset)) q.push('asset: the file(s) it describes are not named yet');
+  } else if (kind === 'technique') {
+    if (empty(d.asset)) q.push('asset: the .tzfx.json effect file is not named yet');
+    if (empty(d.passes)) q.push('passes: which render passes use it is not documented yet');
+  } else if (kind === 'layout') {
+    if (empty(d.screen)) q.push('screen: the class that loads this layout is not identified yet');
   }
   return q;
 }

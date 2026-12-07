@@ -57,6 +57,7 @@ await run('kb', 'get component:Position', {}, /\*\*persisted\*\*: true/);
 await run('kb', 'get system:AttributeSystem', {}, /uses/);
 await run('kb', 'get message:HANDSHAKE', {}, /Created|both|websocket/);
 await run('kb', 'get command:bind', {}, /bind --list/);
+if (kb.getKind('command', 'forcing')) { fails++; console.log('!!! libpng string catalogued as a console command'); }
 await run('kb', 'get command:bind', {}, /file → \[duicommand_bind\.cpp\]/);
 // correcting catalogue estimates
 await run('kb', 'set message HANDSHAKE', { json: '{"id": 3}' }, /Updated message:HANDSHAKE[\s\S]*changed id[\s\S]*Still open: payload layout/);
@@ -71,12 +72,16 @@ await run('kb', 'rm command:bindings', {}, /Removed command:bindings/);
 // every kind can be created and then patched field by field
 const { KINDS } = await import('../src/kb/model.js');
 for (const k of Object.keys(KINDS)) {
-  if (k === 'type' || k === 'page') continue;
+  if (k === 'type' || k === 'page' || k === 'format') continue;
   const r1 = await tools.kb({ args: `set ${k} dc_patch_${k}`, sections: { json: '{"notes": "first", "evidence": ["test"]}' } });
   const r2 = await tools.kb({ args: `set ${k} dc_patch_${k}`, sections: { json: '{"extra": 1}' } });
   const e = kb.getKind(k, `dc_patch_${k}`);
   if (!/Created/.test(r1.output) || !/changed extra/.test(r2.output) || e.data.notes !== 'first' || e.data.extra !== 1) { fails++; console.log('!!! patch failed for kind', k, r1.output, r2.output); }
 }
+await run('kb', 'set format dc_nospec', { json: '{"readers": []}' }, /Not saved: a format is documented as a Kaitai spec/);
+await run('kb', 'set schema dc_badschema', { json: '{"schema": 5}' }, /must be a JSON Schema/);
+await run('kb', 'set technique dc_tech', { json: '{"asset": "notes.txt"}' }, /not a \.tzfx\.json effect file/);
+await run('kb', 'kinds', {}, /technique — Render technique\n  use for: a RENDERING technique/);
 await run('kb', 'set header dc_patch.h', { json: '{"path": "dc_patch.h", "text": "#define DC 1\\n"}' }, /Created header:dc_patch.h/);
 if (project.headers['dc_patch.h'] !== '#define DC 1\n') { fails++; console.log('!!! header not synced to the project'); }
 await run('type', 'set GameWindow', { json: '{"notes": "the launcher window controller"}' }, /Updated type GameWindow/);

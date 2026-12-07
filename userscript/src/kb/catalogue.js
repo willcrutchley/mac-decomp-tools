@@ -51,7 +51,7 @@ function touched(t, fns, compNames) {
  * Build the catalogues into the store. onProgress(label, f). Returns counts.
  * Existing entries written by the agent are left alone; imported ones are refreshed.
  */
-export async function buildCatalogues(kb, t, { onProgress = () => {}, strings = null } = {}) {
+export async function buildCatalogues(kb, t, { onProgress = () => {}, strings = null, isLibrary = (f) => !/^(__Z|-\[|\+\[|_main$)/.test(f.name) && !/turbulenz/.test(f.pretty || '') } = {}) {
   await kb.load();
   const { comps, systems, parse, send, sysMethods } = scanNames(t);
   const keep = (kind, name) => { const e = kb.getKind(kind, name); return e && e.by !== 'import'; };
@@ -124,9 +124,15 @@ export async function buildCatalogues(kb, t, { onProgress = () => {}, strings = 
     for (const [s, users] of Object.entries(strings)) {
       const m = /^([a-z][\w]{2,30})((?: +(?:--[\w=.\[\]|-]+|\[[^\]]+\]|[\w|.]+))*) *(?:;|\s-\s) *(.{6,})$/.exec(s);
       if (!m || s.length > 300) continue;
+      // only help text that the debug console's code uses (DUIConsole handlers, Help()); library strings such as
+      // libpng's "forcing save of an unhandled chunk; …" match the pattern but are not commands
+      const fns = users.map((k) => t.functions[k]).filter(Boolean);
+      if (!fns.some((f) => /DUIConsole|DuiCommand/.test(f.pretty || '')) || fns.some((f) => isLibrary(f))) continue;
       const c = cmds.get(m[1]) || cmds.set(m[1], { help: [], users: new Set() }).get(m[1]);
       c.help.push(s.trim()); for (const u of users) c.users.add(u);
     }
+    // a first-scan entry that a later (stricter) scan no longer finds is removed; the agent's own entries stay
+    for (const e of kb.list('command')) if (e.by === 'import' && !cmds.has(e.name)) await kb.remove(e.id, { by: 'import', note: 'not a console command (rescan)' });
     for (const [name, c] of cmds) {
       if (keep('command', name)) continue;
       const users = [...c.users].slice(0, 4).map((k) => t.functions[k]?.name).filter(Boolean);

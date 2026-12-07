@@ -38532,6 +38532,18 @@ function openQuestions(kind2, d = {}) {
     if (empty(d.inputs) && empty(d.outputs)) q.push("render targets: not documented yet");
   } else if (kind2 === "command") {
     if (empty(d.handler)) q.push("handler: not identified yet");
+  } else if (kind2 === "format") {
+    if (empty(d.ksy)) q.push("no Kaitai spec: `ksy set <name>` with `=== ksy`");
+    else if (empty(d.tested)) q.push("not tested on a real file yet: `ksy test <name> <asset path>`");
+    if (empty(d.readers)) q.push("readers: the functions that parse it are not linked yet");
+  } else if (kind2 === "schema") {
+    if (empty(d.schema)) q.push('no JSON Schema yet ("schema")');
+    if (empty(d.asset)) q.push("asset: the file(s) it describes are not named yet");
+  } else if (kind2 === "technique") {
+    if (empty(d.asset)) q.push("asset: the .tzfx.json effect file is not named yet");
+    if (empty(d.passes)) q.push("passes: which render passes use it is not documented yet");
+  } else if (kind2 === "layout") {
+    if (empty(d.screen)) q.push("screen: the class that loads this layout is not identified yet");
   }
   return q;
 }
@@ -38539,27 +38551,27 @@ var KINDS, entityId, parseId, STD_HEADERS, typeHeaderPath, CTYPE, ident;
 var init_model = __esm({
   "src/kb/model.js"() {
     KINDS = {
-      file: { label: "Source file", about: "a .cpp/.mm of the original tree", fields: "{path, dir, layer, image, start, end, initialiser, includes:[header], notes}", refs: { includes: "header" } },
-      header: { label: "Header", about: "a reconstructed header (the text `check` compiles)", fields: "{path, text, types:[type]}", refs: { types: "type" } },
-      type: { label: "Type", about: "class, struct, union or enum (C++ or Objective-C)", fields: '{lang:"c++"|"objc", kind:"class"|"struct"|"union"|"enum", size, bases:[{name, offset}], fields:[{off, size, type, name, note, guess}], vtable:[{slot, fn, name}], values:[{name, value}], header}', refs: { bases: "type", header: "header" } },
-      function: { label: "Function", about: "one function: what it does, signature, notes", fields: "{fn, signature, summary, notes}", refs: { fn: "fn" } },
-      component: { label: "ECS component", about: "a components:: type: packed fields, persistence, visibility", fields: "{type, packed:[{name, bits, type}], version, visibility, systems:[system], functions:[fn]}", refs: { type: "type", systems: "system", functions: "fn" } },
-      system: { label: "ECS system", about: "update order, components read/written, thread", fields: "{order, thread, reads:[component], writes:[component], update:fn}", refs: { reads: "component", writes: "component", update: "fn" } },
-      format: { label: "Data format", about: "a Kaitai spec (or JSON schema) and the files it parses", fields: "{ksy, schema, samples:[asset path], readers:[fn], tested}", refs: { readers: "fn" } },
-      message: { label: "Network message", about: "id, name, direction, transport, payload, handler", fields: '{id, direction:"c2s"|"s2c"|"both", transport:"websocket"|"udp"|"http", payload:format, handler:fn, sender:fn, compression, carries:[component]}', refs: { payload: "format", handler: "fn", sender: "fn", carries: "component" } },
-      flow: { label: "Flow", about: "an ordered sequence of messages and states", fields: "{steps:[{from, to, message, state, note}]}", refs: {} },
-      endpoint: { label: "HTTP endpoint", about: "method, path, request and response, caller", fields: "{method, path, host, request, response, callers:[fn]}", refs: { callers: "fn" } },
-      pass: { label: "Render pass", about: "order in the frame, inputs, outputs, technique", fields: "{order, inputs:[target], outputs:[target], technique, functions:[fn]}", refs: { functions: "fn" } },
-      thread: { label: "Thread", about: "a thread or worker pool and what runs on it", fields: "{create:fn, runs:[fn|system]}", refs: { create: "fn" } },
-      command: { label: "Console command", about: "a debug console command", fields: "{help, args, handler:fn, file, users:[fn]}", refs: { handler: "fn", users: "fn", file: "file" } },
-      layout: { label: "GUI layout", about: "a GUI layout (assets/gui/layouts/*.json) and the screen class that loads it", fields: "{asset, screen:type, loader:fn, elements:[{id, kind, binding}], notes}", refs: { screen: "type", loader: "fn" } },
-      string: { label: "Localised string", about: "a GUI_ string id, its text and the code that shows it", fields: "{text, users:[fn], context}", refs: { users: "fn" } },
-      sound: { label: "Audio event", about: "a Wwise event, its bank and the code that posts it", fields: "{bank, rtpcs:[name], posters:[fn]}", refs: { posters: "fn" } },
-      schema: { label: "Data schema", about: "a JSON Schema over msgpack/JSON game data (archetypes, settings) and the code that reads it", fields: "{asset, schema, readers:[fn], references:[schema]}", refs: { readers: "fn", references: "schema" } },
-      technique: { label: "Render technique", about: "a .tzfx.json effect: parameters, passes and the code that uses it", fields: "{asset, parameters:[{name, type}], passes:[pass], users:[fn]}", refs: { passes: "pass", users: "fn" } },
-      setting: { label: "Setting", about: "a jsonsettings value: name, type, default, where it is read", fields: "{group, type, default, readers:[fn]}", refs: { readers: "fn" } },
-      library: { label: "Library", about: "third-party code linked into a binary", fields: "{version, source, functions}", refs: {} },
-      page: { label: "Page", about: "prose that links entities with [[kind:name]]", fields: "{text}", refs: {} }
+      file: { use: "one source file of the original tree (.cpp/.mm): its layer, purpose, includes", notFor: "a game data file or asset: that is a format, schema or layout", label: "Source file", about: "a .cpp/.mm of the original tree", fields: "{path, dir, layer, image, start, end, initialiser, includes:[header], notes}", refs: { includes: "header" } },
+      header: { use: "a reconstructed header's text (what check compiles)", notFor: "type layouts: write those with type set; it generates the header", label: "Header", about: "a reconstructed header (the text `check` compiles)", fields: "{path, text, types:[type]}", refs: { types: "type" } },
+      type: { use: "a C, C++ or Objective-C type's memory layout: fields with offsets, bases, vtable, enum values", notFor: "a file or packet byte layout (format) or JSON data (schema)", label: "Type", about: "class, struct, union or enum (C++ or Objective-C)", fields: '{lang:"c++"|"objc", kind:"class"|"struct"|"union"|"enum", size, bases:[{name, offset}], fields:[{off, size, type, name, note, guess}], vtable:[{slot, fn, name}], values:[{name, value}], header}', refs: { bases: "type", header: "header" } },
+      function: { use: "what one function does, its role and caveats, when that does not fit a note", notFor: "anything a type, message or component entry can hold", label: "Function", about: "one function: what it does, signature, notes", fields: "{fn, signature, summary, notes}", refs: { fn: "fn" } },
+      component: { use: "one ECS component (turbulenz::boundless::components::X): its packed (network) and persisted fields, versions, which systems use it", notFor: 'the C++ layout of the class (that is its type entry, linked by "type")', label: "ECS component", about: "a components:: type: packed fields, persistence, visibility", fields: "{type, packed:[{name, bits, type}], version, visibility, systems:[system], functions:[fn]}", refs: { type: "type", systems: "system", functions: "fn" } },
+      system: { use: "one ECS system (a class registered with EntitySystems): update order, thread, the components it reads and writes", notFor: "free functions or managers that are not systems", label: "ECS system", about: "update order, components read/written, thread", fields: "{order, thread, reads:[component], writes:[component], update:fn}", refs: { reads: "component", writes: "component", update: "fn" } },
+      format: { use: "a binary byte layout: a game file format or a network payload. MUST carry a Kaitai spec (ksy set) tested on a real file (ksy test)", notFor: "JSON or msgpack data with known framing (that is a schema), or a C++ struct in memory (that is a type)", label: "Data format", about: "a Kaitai spec (or JSON schema) and the files it parses", fields: "{ksy, schema, samples:[asset path], readers:[fn], tested}", refs: { readers: "fn" } },
+      message: { use: "one network message: id, direction, transport, handler and sender, payload (the name of a format with its KSY)", notFor: "HTTP calls (endpoint)", label: "Network message", about: "id, name, direction, transport, payload, handler", fields: '{id, direction:"c2s"|"s2c"|"both", transport:"websocket"|"udp"|"http", payload:format, handler:fn, sender:fn, compression, carries:[component]}', refs: { payload: "format", handler: "fn", sender: "fn", carries: "component" } },
+      flow: { use: "an ordered exchange of messages and states between participants: login, join, chunk streaming", notFor: "a single message", label: "Flow", about: "an ordered sequence of messages and states", fields: "{steps:[{from, to, message, state, note}]}", refs: {} },
+      endpoint: { use: "one HTTP endpoint: method, host, path, request and response, the code that calls it", notFor: "WebSocket messages (message)", label: "HTTP endpoint", about: "method, path, request and response, caller", fields: "{method, path, host, request, response, callers:[fn]}", refs: { callers: "fn" } },
+      pass: { use: "one render pass in the frame: its order, the render targets it reads and writes, the technique it draws with", notFor: "a technique (the effect file) or a C++ class (type)", label: "Render pass", about: "order in the frame, inputs, outputs, technique", fields: "{order, inputs:[target], outputs:[target], technique, functions:[fn]}", refs: { functions: "fn" } },
+      thread: { use: "a thread or worker pool: who creates it, what runs on it", notFor: "a system or a job type", label: "Thread", about: "a thread or worker pool and what runs on it", fields: "{create:fn, runs:[fn|system]}", refs: { create: "fn" } },
+      command: { use: "one debug console command: help text, arguments, handler, source file", notFor: "client commands sent to the server (those are messages)", label: "Console command", about: "a debug console command", fields: "{help, args, handler:fn, file, users:[fn]}", refs: { handler: "fn", users: "fn", file: "file" } },
+      layout: { use: "one GUI layout JSON file and the screen class that loads it", notFor: "a byte layout (format) or memory layout (type)", label: "GUI layout", about: "a GUI layout (assets/gui/layouts/*.json) and the screen class that loads it", fields: "{asset, screen:type, loader:fn, elements:[{id, kind, binding}], notes}", refs: { screen: "type", loader: "fn" } },
+      string: { use: "one localised string id (GUI_\u2026), its text and the code that shows it", notFor: "C string literals in general", label: "Localised string", about: "a GUI_ string id, its text and the code that shows it", fields: "{text, users:[fn], context}", refs: { users: "fn" } },
+      sound: { use: "one Wwise audio event: bank, RTPCs, the code that posts it", notFor: "the Wwise engine itself (closed library, excluded)", label: "Audio event", about: "a Wwise event, its bank and the code that posts it", fields: "{bank, rtpcs:[name], posters:[fn]}", refs: { posters: "fn" } },
+      schema: { use: 'the structure of JSON or msgpack game data (archetypes, settings, GUI): a JSON Schema in "schema", validated against an asset', notFor: "binary layouts (format)", label: "Data schema", about: "a JSON Schema over msgpack/JSON game data (archetypes, settings) and the code that reads it", fields: "{asset, schema, readers:[fn], references:[schema]}", refs: { readers: "fn", references: "schema" } },
+      technique: { use: "a RENDERING technique: one .tzfx.json effect (shader programs plus render states): its parameters and the passes that use it", notFor: "a general method or approach: this word is a rendering term here", label: "Render technique", about: "a .tzfx.json effect: parameters, passes and the code that uses it", fields: "{asset, parameters:[{name, type}], passes:[pass], users:[fn]}", refs: { passes: "pass", users: "fn" } },
+      setting: { use: "one jsonsettings value: group, type, default, where it is read", notFor: "game data records (schema)", label: "Setting", about: "a jsonsettings value: name, type, default, where it is read", fields: "{group, type, default, readers:[fn]}", refs: { readers: "fn" } },
+      library: { use: "a third-party library linked in", notFor: "game code", label: "Library", about: "third-party code linked into a binary", fields: "{version, source, functions}", refs: {} },
+      page: { use: "prose that explains behaviour and ties entries together with [[kind:name]] links", notFor: "facts that fit a structured entry: put those in the entry and link it", label: "Page", about: "prose that links entities with [[kind:name]]", fields: "{text}", refs: {} }
     };
     entityId = (kind2, name) => `${kind2}:${name}`;
     parseId = (id) => {
@@ -52858,7 +52870,7 @@ function touched(t, fns, compNames) {
   return [...out].sort();
 }
 async function buildCatalogues(kb2, t, { onProgress = () => {
-}, strings: strings2 = null } = {}) {
+}, strings: strings2 = null, isLibrary = (f) => !/^(__Z|-\[|\+\[|_main$)/.test(f.name) && !/turbulenz/.test(f.pretty || "") } = {}) {
   await kb2.load();
   const { comps, systems, parse: parse2, send, sysMethods } = scanNames(t);
   const keep = (kind2, name) => {
@@ -52947,10 +52959,13 @@ async function buildCatalogues(kb2, t, { onProgress = () => {
     for (const [s, users] of Object.entries(strings2)) {
       const m = /^([a-z][\w]{2,30})((?: +(?:--[\w=.\[\]|-]+|\[[^\]]+\]|[\w|.]+))*) *(?:;|\s-\s) *(.{6,})$/.exec(s);
       if (!m || s.length > 300) continue;
+      const fns = users.map((k) => t.functions[k]).filter(Boolean);
+      if (!fns.some((f) => /DUIConsole|DuiCommand/.test(f.pretty || "")) || fns.some((f) => isLibrary(f))) continue;
       const c = cmds.get(m[1]) || cmds.set(m[1], { help: [], users: /* @__PURE__ */ new Set() }).get(m[1]);
       c.help.push(s.trim());
       for (const u of users) c.users.add(u);
     }
+    for (const e of kb2.list("command")) if (e.by === "import" && !cmds.has(e.name)) await kb2.remove(e.id, { by: "import", note: "not a console command (rescan)" });
     for (const [name, c] of cmds) {
       if (keep("command", name)) continue;
       const users = [...c.users].slice(0, 4).map((k) => t.functions[k]?.name).filter(Boolean);
@@ -53135,6 +53150,23 @@ function makeKbTools(env) {
     for (const fn of [...byFns].slice(0, 12)) evidence.push({ type: "fn", ref: fn, note: "accesses its fields" });
     return { errors, warnings, evidence };
   }
+  function kindRule(kind2, data, before) {
+    if (kind2 === "format" && !data.ksy) return "a format is documented as a Kaitai spec. Write it with `ksy set <name>` and `=== ksy` (YAML), test it with `ksy test <name> <asset path>`, then add readers and notes here with `kb set format`.";
+    if (kind2 === "format" && before?.data?.ksy && data.ksy !== before.data.ksy) return "change the spec with `ksy set`, which compiles it; `kb set format` is for the other fields (readers, samples, notes).";
+    if (kind2 === "schema" && data.schema != null) {
+      let sc = data.schema;
+      if (typeof sc === "string") {
+        try {
+          sc = JSON.parse(sc);
+        } catch {
+          return '"schema" must be a JSON Schema (an object, or a string of JSON).';
+        }
+      }
+      if (!sc || typeof sc !== "object" || !sc.type && !sc.properties && !sc.$ref && !sc.oneOf && !sc.anyOf) return '"schema" must be a JSON Schema object (with "type", "properties", "$ref" or "oneOf").';
+    }
+    if (kind2 === "type") return "types are written with `type set <name>` (it checks the layout against the binary).";
+    return null;
+  }
   function headerTree(name, d, out = {}) {
     const deps = typeDeps(d, name, (id) => KB2().resolve(id, "type"));
     const path2 = typeHeaderPath(name);
@@ -53191,8 +53223,10 @@ function makeKbTools(env) {
           '`kb <search>`, `kb get <id>`, `kb set <kind> <name>` + `=== json` (merges into an existing entry; "replace": true starts over, "remove": [fields] deletes), `kb mv <id> <new name>`, `kb rm <id>`, `kb kinds` (data shapes), `type`, `xref`, `doc`, `todo`, `export`, `catalogue`.'
         ].filter(Boolean).join("\n\n"), summary: `${st.total} entries` };
       }
-      if (verb === "kinds") return { output: Object.entries(KINDS).map(([k, v]) => `${k}: ${v.about}
-  data ${v.fields}`).join("\n"), summary: "kinds" };
+      if (verb === "kinds") return { output: Object.entries(KINDS).map(([k, v]) => `${k} \u2014 ${v.label}
+  use for: ${v.use}
+  not for: ${v.notFor}
+  data: ${v.fields}`).join("\n\n"), summary: "kinds" };
       if (verb === "get") {
         const e = kb2.resolve(rest.join(" "));
         if (!e) throw new Error(`Nothing in the store matches "${rest.join(" ")}" (try \`kb <search>\`).`);
@@ -53217,8 +53251,12 @@ function makeKbTools(env) {
         for (const k of [].concat(body.remove || [])) delete data[k];
         const title = body.title ?? before?.title ?? null;
         const e = { kind: kind2, name, data };
+        const rule = kindRule(kind2, data, before);
+        if (rule) return { output: `Not saved: ${rule}`, summary: "rejected" };
         const r = checkRefs(e);
         if (r.errors.length) return { output: `Not saved: ${r.errors.join("; ")}.`, summary: "rejected" };
+        if (kind2 === "message" && data.payload && !kb2.getKind("format", data.payload)) r.warnings.push(`payload: no format "${data.payload}" yet (document it with \`ksy set ${data.payload}\`)`);
+        if (kind2 === "technique" && data.asset && !/\.tzfx(\.json)?$/i.test(data.asset)) r.warnings.push(`asset ${data.asset} is not a .tzfx.json effect file: a technique is a rendering effect; is this the right kind?`);
         const own = (body.evidence || []).map((x) => typeof x === "string" ? { type: "note", ref: x } : x);
         const kept = before && !body.replace ? (before.evidence || []).filter((x) => !r.evidence.some((y) => y.ref === x.ref)) : [];
         const ev = [...r.evidence, ...kept, ...own];
@@ -53367,7 +53405,7 @@ ${treeText(res)}`, summary: res.ok ? `parsed ${Math.round(100 * res.coverage)}%`
       await ensureImported();
       const t = ctx.engine.images?.get("main") || T2();
       const x = env.xrefIndex ? await env.xrefIndex() : t.xrefs;
-      const n = await buildCatalogues(KB2(), t, { onProgress: (l, f) => ctx.onProgress?.(l, f), strings: x?.strings });
+      const n = await buildCatalogues(KB2(), t, { onProgress: (l, f) => ctx.onProgress?.(l, f), strings: x?.strings, isLibrary: (f) => !isGame(f) });
       ctx.project.kbCatalogues = Date.now();
       ctx.save?.();
       return { output: `Catalogues built from the binary's names: ${n.components} ECS components, ${n.systems} systems (with the components their methods touch), ${n.messages} network messages (handlers and senders), ${n.endpoints} HTTP endpoints, ${n.passes} render passes, ${n.commands} console commands. Each has open questions (packed fields, message ids and payloads, read vs write, update order): fill them with \`kb set\`. Entries you have edited are never overwritten.`, summary: `${n.components} components, ${n.systems} systems, ${n.messages} messages` };
@@ -54428,6 +54466,10 @@ await run2("kb", "get component:Position", {}, /\*\*persisted\*\*: true/);
 await run2("kb", "get system:AttributeSystem", {}, /uses/);
 await run2("kb", "get message:HANDSHAKE", {}, /Created|both|websocket/);
 await run2("kb", "get command:bind", {}, /bind --list/);
+if (kb.getKind("command", "forcing")) {
+  fails++;
+  console.log("!!! libpng string catalogued as a console command");
+}
 await run2("kb", "get command:bind", {}, /file → \[duicommand_bind\.cpp\]/);
 await run2("kb", "set message HANDSHAKE", { json: '{"id": 3}' }, /Updated message:HANDSHAKE[\s\S]*changed id[\s\S]*Still open: payload layout/);
 await run2("kb", "get message:HANDSHAKE", {}, /\*\*handler\*\*: __ZN/);
@@ -54440,7 +54482,7 @@ await run2("kb", "mv command:bind bindings", {}, /Renamed command:bind to comman
 await run2("kb", "rm command:bindings", {}, /Removed command:bindings/);
 var { KINDS: KINDS2 } = await Promise.resolve().then(() => (init_model(), model_exports));
 for (const k of Object.keys(KINDS2)) {
-  if (k === "type" || k === "page") continue;
+  if (k === "type" || k === "page" || k === "format") continue;
   const r1 = await tools.kb({ args: `set ${k} dc_patch_${k}`, sections: { json: '{"notes": "first", "evidence": ["test"]}' } });
   const r2 = await tools.kb({ args: `set ${k} dc_patch_${k}`, sections: { json: '{"extra": 1}' } });
   const e = kb.getKind(k, `dc_patch_${k}`);
@@ -54449,6 +54491,10 @@ for (const k of Object.keys(KINDS2)) {
     console.log("!!! patch failed for kind", k, r1.output, r2.output);
   }
 }
+await run2("kb", "set format dc_nospec", { json: '{"readers": []}' }, /Not saved: a format is documented as a Kaitai spec/);
+await run2("kb", "set schema dc_badschema", { json: '{"schema": 5}' }, /must be a JSON Schema/);
+await run2("kb", "set technique dc_tech", { json: '{"asset": "notes.txt"}' }, /not a \.tzfx\.json effect file/);
+await run2("kb", "kinds", {}, /technique — Render technique\n  use for: a RENDERING technique/);
 await run2("kb", "set header dc_patch.h", { json: '{"path": "dc_patch.h", "text": "#define DC 1\\n"}' }, /Created header:dc_patch.h/);
 if (project.headers["dc_patch.h"] !== "#define DC 1\n") {
   fails++;
