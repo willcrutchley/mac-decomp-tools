@@ -38,11 +38,14 @@ export async function newestId(chatId) { const j = await api(`/api/chat/${chatId
  */
 export function spacing(route, n, { floor, fallback }) {
   const q = QUOTA[route];
-  if (!q || q.reset <= Date.now()) return Math.max(floor, fallback * Math.max(1, n) / 3);
+  if (!q || q.reset <= Date.now()) return Math.max(floor, fallback * Math.max(1, n));
   const left = q.reset - Date.now();
-  if (q.remaining <= 2) return left + 1000;
-  return Math.max(floor, (left / (q.remaining - 2)) * Math.max(1, n) * 1.25);
+  // the page itself and the lead's chat use the same quotas: plan on 60% of what is left, keep 10 in reserve
+  const usable = Math.floor((q.remaining - 10) * 0.6);
+  if (usable <= 0) return left + 1000;
+  return Math.max(floor, (left / usable) * Math.max(1, n));
 }
+const held = (route) => (HOLD[route] || 0) > Date.now();
 /** A time-ordered id like Arena's (UUID v7). */
 export function uuid7(now = Date.now()) {
   const b = new Uint8Array(16); crypto.getRandomValues(b);
@@ -54,10 +57,14 @@ export function uuid7(now = Date.now()) {
 class HttpError extends Error { constructor(status, text, retryAfter) { super(`Arena answered HTTP ${status}${text ? ': ' + String(text).slice(0, 160) : ''}`); this.status = status; this.retryAfter = retryAfter; } }
 // what Arena last said about its quotas, per kind of request: {remaining, reset (epoch ms), at}
 export const QUOTA = {};
-const routeOf = (url) => /\/workspace\/latest/.test(url) ? 'leaf' : /\/api\/chat\/[^/?]+\?/.test(url) ? 'chat' : /\/input$/.test(url) ? 'input' : 'other';
+const routeOf = (url) => /\/workspace\/latest/.test(url) ? 'leaf' : /\/api\/chat\/[^/?]+\?/.test(url) ? 'chat' : /\/input$/.test(url) ? 'input' : /\/events$/.test(url) ? 'events' : /prewarm/.test(url) ? 'prewarm' : /create-chat/.test(url) ? 'create' : 'other';
+const ROUTE_NAME = { leaf: 'newest-message check', chat: 'chat read', input: 'send', events: 'live updates', prewarm: 'prewarm', create: 'new chat', other: 'request' };
+/** After a 429 on any request, every agent holds off that kind of request until then. */
+export const HOLD = {};
 async function api(url, { method = 'GET', body = null, headers = {} } = {}) {
   const r = await pageCall('fetch', { url, method, headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...headers }, body: body ? JSON.stringify(body) : null }, 60000);
   if (r.rl && r.rl.remaining != null && r.rl.reset) QUOTA[routeOf(url)] = { limit: r.rl.limit, remaining: r.rl.remaining, reset: r.rl.reset * 1000, at: Date.now() };
+  if (r.status === 429) { const route = routeOf(url); const ms = Math.max(30, r.retryAfter || 60) * 1000; HOLD[route] = Date.now() + ms; const e = new HttpError(429, `too many ${ROUTE_NAME[route]} requests; waiting ${Math.round(ms / 1000)} s`, r.retryAfter); e.route = route; throw e; }
   if (r.status >= 300 || r.status === 0) throw new HttpError(r.status, r.text, r.retryAfter);
   try { return JSON.parse(r.text || '{}'); } catch { return {}; }
 }
@@ -90,7 +97,7 @@ export async function readChat(chatId, hint = null) {
 }
 export async function sendText(chatId, text, { lastUserMessageId = null, first = false } = {}) {
   const info = await pageCall('ping', {}, 3000);
-  try { await api(`/api/chat/${chatId}/prewarm`, { method: 'POST' }); } catch {} // as the page does before each message
+  if (Date.now() - (PREWARMED[chatId] || 0) > 120e3) { PREWARMED[chatId] = Date.now(); try { await api(`/api/chat/${chatId}/prewarm`, { method: 'POST' }); } catch (e) { if (e.status === 429) throw e; } } // as the page does before a message
   const { token } = await pageCall('token', { action: 'chat_submit' }, 30000);
   const id = uuid7();
   const meta = info.meta || {};
@@ -101,6 +108,7 @@ export async function sendText(chatId, text, { lastUserMessageId = null, first =
   await api(`/api/chat/${chatId}/input`, { method: 'POST', body, headers: { 'x-part-id': crypto.randomUUID ? crypto.randomUUID() : uuid7() } });
   return id;
 }
+const PREWARMED = {};
 /**
  * A new Agent chat, as Arena's home page starts one: POST /nextjs-api/stream/create-chat with the first message and a
  * token for 'agentic_chat_submit'; Arena answers with the chat's id. Returns {chatId, messageId}.
@@ -153,11 +161,15 @@ export function makeRunner(deps) {
       const now = Date.now(); const n = deps.count?.() || 1;
       let changed = true;
       if (a.readAt && !a.leafBroken) {
+        // the cheap check, spaced so all agents together stay inside its quota (about one every 2 s in all)
+        if (held('leaf') || now - (a.leafAt || 0) < spacing('leaf', n, { floor: 5000, fallback: 6000 })) { if (a.status) a.status.at = now; return; }
+        a.leafAt = now;
         try { const leaf = await newestId(a.chatId); changed = leaf !== a.leaf; a.leaf = leaf; } catch (e) { if (e.status === 404 || e.status === 400) a.leafBroken = true; else throw e; }
       }
-      const due = now - (a.readAt || 0) > (a.unfinished ? spacing('chat', n, { floor: 15000, fallback: 20000 }) : 120000);
+      if (held('chat')) { if (a.status) a.status.at = now; return; }
+      const due = now - (a.readAt || 0) > (a.unfinished ? spacing('chat', n, { floor: 15000, fallback: 15000 }) : 180000);
       if (!changed && !due && !takeInboxPeek(a.id)) { a.seen = { ...(a.seen || {}), at: now, check: 'no change' }; if (a.status) a.status.at = now; return; }
-      if (now - (a.readAt || 0) < spacing('chat', n, { floor: 4000, fallback: 12000 }) && !(changed && now - (a.readAt || 0) > 4000)) { if (a.status) a.status.at = now; return; }
+      if (now - (a.readAt || 0) < spacing('chat', n, { floor: 6000, fallback: 12000 }) && !(changed && now - (a.readAt || 0) > 6000)) { if (a.status) a.status.at = now; return; }
       const chat = await readChat(a.chatId, a.cursorHint ? { cursor: a.cursorHint } : null);
       a.readAt = Date.now();
       if (chat.cursorHint !== undefined && chat.cursorHint !== a.cursorHint) a.cursorHint = chat.cursorHint;
@@ -168,7 +180,7 @@ export function makeRunner(deps) {
       a.path = '/agent/' + a.chatId;
       a.leaf = last.id; a.unfinished = last.role === 'user' || !replyDone(last);
       if (chat.lastEventId) a.lastEventId = chat.lastEventId;
-      if (a.unfinished) { try { const ev = await attach(a.chatId, a.lastEventId, 5); if (ev.lastId) a.lastEventId = ev.lastId; a.seen.events = `${ev.events} live update${ev.events === 1 ? '' : 's'} (HTTP ${ev.status})`; } catch (e) { a.seen.events = 'live updates: ' + e.message; } }
+      if (a.unfinished && !held('events') && now - (a.attachAt || 0) > 45000) { a.attachAt = now; try { const ev = await attach(a.chatId, a.lastEventId, 5); if (ev.lastId) a.lastEventId = ev.lastId; a.seen.events = `${ev.events} live update${ev.events === 1 ? '' : 's'} (HTTP ${ev.status})`; } catch (e) { a.seen.events = 'live updates: ' + e.message; } }
       if (last.role === 'user' || !replyDone(last)) { set(a, { state: 'thinking' }); if (Date.now() - (a.sentAt || 0) > 20 * 60e3 && last.role === 'user') { set(a, { state: 'stopped', current: 'no reply for 20 minutes', err: 'no reply' }); } return; }
       if (a.handled === last.id) { // answered already; deliver notes when idle
         const notes = takeInbox(a.id);
@@ -201,12 +213,13 @@ export function makeRunner(deps) {
         else if ((a.nudges || 0) < 5) { a.nudges = (a.nudges || 0) + 1; msg = deps.nudge(a.nudges); }
         else { a.handled = last.id; saveAgents(); set(a, { state: 'idle', current: 'replied without a tool block five times; waiting for you' }); return; }
       }
+      if (held('input') || held('prewarm')) { set(a, { state: 'limit', current: 'results ready; waiting out Arena’s limit' }); return; }
       set(a, { state: 'sending', current: 'sending results' });
       a.lastSent = await sendText(a.chatId, msg, { lastUserMessageId: a.lastSent });
       a.handled = last.id; a.sentAt = Date.now(); a.err = null; saveAgents();
       set(a, { state: 'thinking', current: '', round: a.round || 0, err: null });
     } catch (e) {
-      const wait = e.status === 429 ? (e.retryAfter || 60) * 1000 : Math.min(5 * 60e3, 15000 * 2 ** Math.min(4, a.fails || 0));
+      const wait = e.status === 429 ? Math.max(30, e.retryAfter || 60) * 1000 : Math.min(5 * 60e3, 15000 * 2 ** Math.min(4, a.fails || 0));
       a.fails = (a.fails || 0) + 1; a.backoffUntil = Date.now() + wait;
       set(a, { state: e.status === 429 ? 'limit' : 'error', err: e.message, current: (e.status === 429 ? 'Arena limit: ' : '') + e.message.slice(0, 100) });
       return;

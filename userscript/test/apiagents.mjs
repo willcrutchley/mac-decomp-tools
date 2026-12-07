@@ -5,7 +5,7 @@ import { JSDOM } from 'jsdom';
 const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://arena.ai/agent/x' });
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, CustomEvent: dom.window.CustomEvent, addEventListener: dom.window.addEventListener.bind(dom.window), location: dom.window.location });
 const ok = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) process.exitCode = 1; };
-const chats = {}; const posted = []; let leafCalls = 0;
+const chats = {}; const posted = []; let leafCalls = 0; let leaf429 = false;
 let script = (n) => n === 1 ? 'Taking on the network.\n\n```dc\nagents\ntask\n```' : 'All done, no tools this time.';
 document.addEventListener('dc-page-req', (e) => {
   const req = JSON.parse(e.detail); let result;
@@ -16,6 +16,7 @@ document.addEventListener('dc-page-req', (e) => {
     if (url.endsWith('/input') && !/^[0-9a-f-]{36}$/.test(headers?.['x-part-id'] || '')) { result = { status: 400, text: '{"error":"The input has no valid part ID."}' }; setTimeout(() => document.dispatchEvent(new dom.window.CustomEvent('dc-page-res', { detail: JSON.stringify({ id: req.id, ok: true, result }) })), 5); return; } const id = url.split('/')[3].split('?')[0];
     const c = (chats[id] ||= []);
     if (url.endsWith('/create-chat')) { const b = JSON.parse(body); const nid = 'chat-0'; posted.push({ create: b }); chats[nid] = [{ id: b.message.id, role: 'user', parts: b.message.parts, metadata: {} }, { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: script(1), state: 'done' }], metadata: { timing: { completedAt: Date.now() }, requiresReview: true } }]; result = { status: 200, text: JSON.stringify({ id: nid }) }; }
+    else if (/\/workspace\/latest/.test(url) && leaf429) { leaf429 = false; result = { status: 429, text: 'Too Many Requests', retryAfter: 40 }; }
     else if (/\/workspace\/latest/.test(url)) { const cc = chats[url.split('/')[3]] || []; leafCalls++; result = { status: 200, text: JSON.stringify({ leafMessageId: cc.at(-1)?.id || null }), rl: { limit: 1200, remaining: 1100, reset: Math.round(Date.now() / 1000) + 2000 } }; }
     else if (url.endsWith('/prewarm')) result = { status: 200, text: '{"ok":true}' };
     else if (method === 'POST' && url.endsWith('/input')) { const b = JSON.parse(body); posted.push(b); c.push({ id: b.payload.messageId, role: 'user', parts: b.payload.message.parts, metadata: {} });
@@ -54,11 +55,15 @@ script = () => 'ok';
 for (let i = 0; i < 6; i++) { a.readAt = 0; await R.tick([a]); }
 ok(a.status.state === 'idle' || posted.some((p) => p.payload?.message.parts[0].text.includes('try CHUNK')), 'notes reach it; after five nudges it waits');
 // pacing: with nothing new, the cheap check answers and the chat isn't read again
-{ const reads = posted.length; a.readAt = Date.now(); a.unfinished = false; const lc = leafCalls; const seenBefore = a.seen?.count;
+{ const reads = posted.length; a.readAt = Date.now(); a.leafAt = 0; a.unfinished = false; const lc = leafCalls; const seenBefore = a.seen?.count;
   await R.tick([a]); ok(leafCalls === lc + 1 && a.seen.check === 'no change', 'a quiet agent costs one cheap check, not a full read'); }
 const Q = await import('../src/apiagents.js');
+leaf429 = true; a.leafAt = 0; a.backoffUntil = 0; await R.tick([a]);
+ok(a.status.state === 'limit' && Q.HOLD.leaf > Date.now() + 30000 && /newest-message check/.test(a.status.err), 'a 429 holds that kind of request for every agent: ' + a.status.err);
+const lc2 = leafCalls; a.backoffUntil = 0; a.leafAt = 0; await R.tick([a]); ok(leafCalls === lc2, 'nobody checks again until the hold ends');
+delete Q.HOLD.leaf; a.backoffUntil = 0;
 Q.QUOTA.chat = { remaining: 50, reset: Date.now() + 1000e3, at: Date.now() };
-ok(Math.round(Q.spacing('chat', 3, { floor: 4000, fallback: 12000 }) / 1000) === Math.round(1000 / 48 * 3 * 1.25), 'reads are spaced to fit Arena’s quota for 3 agents');
+ok(Math.round(Q.spacing('chat', 3, { floor: 4000, fallback: 12000 }) / 1000) === Math.round(1000 / 24 * 3), 'reads are spaced to fit 60% of Arena’s quota for 3 agents');
 delete Q.QUOTA.chat;
 // a long chat: the newest reply is past the first page, and has an Arena tool step that never reads "done"
 const cid = a.chatId; const old = chats[cid];
