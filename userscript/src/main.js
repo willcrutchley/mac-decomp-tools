@@ -21,6 +21,7 @@ import * as KA from './keepalive.js';
 import { makeHub } from './hub.js';
 import { makeWorkspace } from './workspace.js';
 import { gameTotal } from './libs.js';
+import { time, count, wrapAll, bootStart, showPill, P as PROF } from './profiler.js';
 
 const VERSION = '__VERSION__';
 const S = {
@@ -35,8 +36,8 @@ const S = {
 const fnv = (s) => { let x = 2166136261; for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 16777619); } return (x >>> 0).toString(36); };
 const save = () => saveProject(S.project);
 const tools = () => {
-  const t = makeTools({ engine: S.engine, project: S.project, kb: KBASE, kaitai: KAITAI, save, onProgress: (label, f) => { S.progress = f >= 1 ? null : { label, f }; redrawCards(); drawSheet(); } });
-  return Object.assign(t, makeAgentTools({ actor: () => CUR_ACTOR, hark: () => (S.settings.harkUrl && S.settings.harkOn?.asks !== false ? HUB.hark : null), needYou: (...x) => HUB.needYou(...x) }));
+  const t = makeTools({ engine: S.engine, project: S.project, kb: KBASE, kaitai: KAITAI, save, onProgress: (label, f) => { count('progress redraws'); S.progress = f >= 1 ? null : { label, f }; redrawCards(); drawSheet(); } });
+  return wrapAll('tool ', Object.assign(t, makeAgentTools({ actor: () => CUR_ACTOR, hark: () => (S.settings.harkUrl && S.settings.harkOn?.asks !== false ? HUB.hark : null), needYou: (...x) => HUB.needYou(...x) })));
 };
 // ---- several agents: commands run one at a time, each as the agent that sent it (claims, attribution) ----
 let CUR_ACTOR = 'lead';
@@ -64,16 +65,16 @@ function startEngine() {
     S.engineState = 'loading'; drawAll();
     let stage = 'loading files';
     try {
-      const assets = await loadEngineAssets((label, f) => { S.engineMsg = `Loading ${label}…`; S.progress = { label: S.engineMsg, f }; drawSheet(); });
+      const assets = await time('engine.loadFiles', loadEngineAssets, null, [(label, f) => { S.engineMsg = `Loading ${label}…`; S.progress = { label: S.engineMsg, f }; drawSheet(); }]);
       stage = 'starting compiler/disassembler';
-      const eng = await new Engine().init({ ...assets, extraCompilers: extraCompilerAssets((label, f) => { S.progress = f >= 1 ? null : { label, f }; drawSheet(); }) });
+      const eng = new Engine(); await time('engine.init', () => eng.init({ ...assets, extraCompilers: extraCompilerAssets((label, f) => { S.progress = f >= 1 ? null : { label, f }; drawSheet(); }) }));
       const bin = await blobGet('binary');
       if (bin) {
         S.engineMsg = 'Reading the binary…'; drawSheet();
         const sha = S.project.binary?.sha;
         const dm = sha ? await kvGet('demangled:' + sha) : null;
         stage = 'reading the binary';
-        const t = await eng.loadTarget(await toU8(bin), { demangled: dm, sha });
+        const u8 = await toU8(bin); const t = await time('engine.loadTarget', () => eng.loadTarget(u8, { demangled: dm, sha }));
         if (!dm && sha) await kvSet('demangled:' + sha, t.functions.map((f) => f.pretty));
       }
       for (const im of S.project.images || []) {
@@ -81,7 +82,7 @@ function startEngine() {
           const b = await blobGet('image:' + im.name); if (!b) continue;
           S.engineMsg = `Reading ${im.name}…`; drawSheet();
           const dm2 = await kvGet('demangled:' + im.sha);
-          const t2 = await eng.addImage(im.name, await toU8(b), { demangled: dm2, sha: im.sha });
+          const u8b = await toU8(b); const t2 = await time('engine.addImage', () => eng.addImage(im.name, u8b, { demangled: dm2, sha: im.sha }));
           if (!dm2) await kvSet('demangled:' + im.sha, t2.functions.map((f) => f.pretty));
         } catch (e) { console.error('[DC] image', im.name, e); }
       }
@@ -300,24 +301,24 @@ async function scan() {
   scanning = true;
   const t0 = performance.now();
   try {
-    setTheme(A.detectTheme());
-    if (S.settings.hideTaskPrompt) A.hideTaskPrompt();
-    const busy = A.isBusy();
+    time('scan.theme', () => setTheme(A.detectTheme()));
+    if (S.settings.hideTaskPrompt) time('scan.hideTaskPrompt', A.hideTaskPrompt);
+    const busy = time('scan.isBusy', A.isBusy);
     keepAwake(busy || S.running);
-    foldMessages();
+    time('scan.fold', foldMessages);
     const now = Date.now();
     const path = A.chatPath();
-    const blocks = A.codeBlocks().filter((b) => isDcBlock(b.text, b.lang));
+    const blocks = time('scan.codeBlocks', () => A.codeBlocks().filter((b) => isDcBlock(b.text, b.lang)));
     const firstScan = !S.seenAtLoad.has(path);
     if (firstScan) S.seenAtLoad.set(path, new Set());
     const seen = new Set();
     const counts = new Map();
-    const msgs = A.transcriptMessages();
+    const msgs = time('scan.messages', A.transcriptMessages);
     const lastMsg = msgs[msgs.length - 1] || null;
     S.diag = { t: now, busy, running: S.running, paused: S.paused, blocks: blocks.length, err: S.diag?.err || '', states: '' };
     // each block's message, found once (a block's key is its message id and its place in that message)
     const msgOf = new Map(); const nth = new Map();
-    for (const b of blocks) { const m = A.messageOf(b.el); msgOf.set(b, m); if (m) { const i = nth.get(m) || 0; nth.set(m, i + 1); b.nth = i; } }
+    time('scan.messageOf', () => { for (const b of blocks) { const m = A.messageOf(b.el); msgOf.set(b, m); if (m) { const i = nth.get(m) || 0; nth.set(m, i + 1); b.nth = i; } } });
     for (const b of blocks) {
      try {
       const msgEl = msgOf.get(b), msgId = msgEl?.getAttribute('data-chat-message-id') || msgEl?.id || null;
@@ -352,7 +353,7 @@ async function scan() {
     }
     for (const [el, c] of S.cards) if (!seen.has(el) || !el.isConnected) { c.host.remove(); S.cards.delete(el); }
     // Auto-run: every finished, never-run block that appeared while this page was open.
-    const all = A.sortChrono([...S.cards.values()], (c) => c.el);
+    const all = time('scan.sort', () => A.sortChrono([...S.cards.values()], (c) => c.el));
     S.diag.states = all.slice(-3).map((c) => c.state + (c.final ? '' : '*')).join(' ');
     const ob = S.project.outbox;
     if (ob && !S.running) pumpOutbox();
@@ -438,7 +439,8 @@ function foldMessages() {
 
 function redrawCards() { for (const c of S.cards.values()) drawCard(c); }
 
-function drawCard(card) {
+function drawCard(card) { return time('drawCard', drawCardNow, null, [card]); }
+function drawCardNow(card) {
   const p = card.parsed || { cmds: [], errors: [] };
   const sig = JSON.stringify([card.state, card.current, card.results?.length, card.open, card.raw?.length, S.progress?.f?.toFixed(2), S.engineState]);
   if (sig === card.sig) return;
@@ -482,6 +484,8 @@ const HUB = makeHub({ S, KBASE, tools, asActor, enqueue, drawSheet, drawAll, pus
 
 
 async function boot() {
+  bootStart({ version: VERSION, where: location.pathname });
+  const tBoot = performance.now();
   const style = document.createElement('style');
   style.textContent = '[data-dc-hidden]{display:none!important}';
   document.head.append(style);
@@ -496,7 +500,7 @@ async function boot() {
   drawLauncher();
   startEngine();
   // new nodes in the page (a reply, a code block) prompt a scan soon; streamed text is picked up by the heartbeat
-  new MutationObserver(() => { lastChange = Date.now(); clearTimeout(boot.t); boot.t = setTimeout(scan, 250); }).observe(document.body, { childList: true, subtree: true });
+  new MutationObserver((recs) => { count('observer calls'); count('observer records', recs.length); lastChange = Date.now(); clearTimeout(boot.t); boot.t = setTimeout(scan, 250); }).observe(document.body, { childList: true, subtree: true });
   // one heartbeat: the chat every beat while anything is happening (every third when quiet), the extra agents
   // every third beat, the hub (wake lock, lock screen, notes) every sixth
   let beat = 0;
@@ -504,13 +508,14 @@ async function boot() {
     if (document.visibilityState !== 'visible') return;
     beat++;
     const active = S.running || S.sending || S.project.outbox || Date.now() - lastChange < 60e3 || Date.now() - lastActivity < 60e3;
-    if (active || beat % 3 === 0) scan();
+    if (active || beat % 3 === 0) time('scan', scan);
     if (!W.isLauncherShown()) drawLauncher();
-    if (beat % 3 === 0) { try { HUB.runAgents(); } catch (e) { console.error('[DC] agents', e); } }
-    if (beat % 6 === 0) { try { HUB.tick(); } catch (e) { console.error('[DC] tick', e); } }
+    if (beat % 3 === 0) { try { time('hub.runAgents', HUB.runAgents); } catch (e) { console.error('[DC] agents', e); } }
+    if (beat % 6 === 0) { try { time('hub.tick', HUB.tick); } catch (e) { console.error('[DC] tick', e); } }
   }, 900);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(HUB.runAgents, 500); });
-  scan();
+  time('scan', scan);
+  if (PROF.on) { PROF.meta.bootMs = Math.round(performance.now() - tBoot); showPill(h, makeHost); }
   HUB.continueClaim().catch((e) => { S.claim = null; console.error('[DC] claim', e); });
 }
 

@@ -46,5 +46,21 @@ find('.ws button', /^Reset agent work$/)?.click(); await new Promise((r) => setT
 ok(!!find('.ws button', /Tap again to remove it all/), 'reset asks for a second tap');
 find('.ws button', /Tap again to remove it all/)?.click(); await new Promise((r) => setTimeout(r, 400));
 ok(/Agent work removed/.test(w.document.body.innerHTML + hosts().map((x) => x.shadowRoot.innerHTML).join('')), 'reset ran');
+// the profiler: record, use the panel, stop, read the summary
+const openMore = async (label) => { if (!find('.ws')) { find('button.launcher')?.click(); await new Promise((r) => setTimeout(r, 100)); } find('.bnav button', /More/)?.click(); await new Promise((r) => setTimeout(r, 100)); find('.bnav button', /More/)?.click(); await new Promise((r) => setTimeout(r, 100)); [...hosts()].flatMap((hst) => [...hst.shadowRoot.querySelectorAll('.ws .x-list > button')]).find((b) => b.textContent.startsWith(label))?.click(); await new Promise((r) => setTimeout(r, 200)); };
+await openMore('Profiler');
+ok(/Profiler[\s\S]*No recording yet/.test(find('.ws')?.textContent || ''), 'profiler screen');
+find('.ws button', /^Record 30 s$/)?.click(); await new Promise((r) => setTimeout(r, 100));
+ok(!find('.ws') && /Recording/.test(find('button', /Recording/)?.textContent || ''), 'recording: panel closed, pill shown');
+for (let i = 0; i < 3; i++) { find('button.launcher')?.click(); await new Promise((r) => setTimeout(r, 150)); find('.bnav button', /Types/)?.click(); await new Promise((r) => setTimeout(r, 150)); find('button.launcher')?.click(); }
+{ const t = Date.now(); while (Date.now() - t < 200); } // a stall that is not ours
+await new Promise((r) => setTimeout(r, 1200));
+find('button', /Recording .* Stop/)?.click(); await new Promise((r) => setTimeout(r, 100));
+ok(!find('button', /Recording .* Stop/), 'pill gone after stop');
+await openMore('Profiler');
+const pt = find('.ws')?.textContent || '';
+ok(/Last recording[\s\S]*Stalls of 100 ms[\s\S]*Where our time went[\s\S]*sheet types/.test(pt), 'profiler summary lists the sheet draws');
+ok(/Worst stalls[\s\S]*not us/.test(pt), 'the busy loop shows as a stall that was not us');
+ok(/Counts[\s\S]*dom nodes built/.test(pt), 'counts');
 ok(!errors.length, 'no errors' + (errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''));
 process.exit(process.exitCode || 0);

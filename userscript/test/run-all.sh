@@ -15,7 +15,7 @@ t() { # name, command…
 }
 node build.mjs >/dev/null || { echo 'build failed'; exit 1; }
 # pure / simulated-page suites
-for s in agents apiagents agentmode workspace kbreset assetstab lzma steam-mock helper-stream; do
+for s in agents apiagents agentmode profiler workspace kbreset assetstab lzma steam-mock helper-stream; do
   case $s in helper-stream) t $s node test/helper-stream.mjs tools/mac-decomp-page.user.js ;; *) t $s node test/$s.mjs ;; esac
 done
 [ -n "$KSC" ] && t kbtab env KSC="$KSC" node test/kbtab.mjs

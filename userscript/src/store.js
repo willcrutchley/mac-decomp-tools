@@ -1,4 +1,5 @@
 // IndexedDB storage: engine files, the binary, caches, and the project (per-function state, headers, notes).
+import { time } from './profiler.js';
 
 const DB = 'mac-decomp';
 let dbp = null;
@@ -108,7 +109,7 @@ export async function loadProject() {
 }
 export function saveProject(p, now = false) {
   clearTimeout(saveTimer);
-  const go = () => kvSet('project', p.toJSON()).catch((e) => console.error('[DC] save', e));
+  const go = () => time('store.saveProject', () => kvSet('project', p.toJSON())).catch((e) => console.error('[DC] save', e));
   if (now) return go();
   saveTimer = setTimeout(go, 400);
 }

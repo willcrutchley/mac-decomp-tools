@@ -4,6 +4,7 @@
 //
 // Arena wants a reCAPTCHA token with every message, which only its own page code can make; the page helper
 // userscript (tools/mac-decomp-page.user.js) answers token and request calls over DOM events.
+import { wrap } from './profiler.js';
 import { AG, saveAgents, takeInbox } from './agents.js';
 
 // ---------------------------------------------------------------- the page helper
@@ -142,7 +143,7 @@ export async function newestId(chatId) { const j = await api(`/api/chat/${chatId
  * wrapped in an envelope. `feed` folds a stream's text into `st` ({msgs: {id: {parts: {}, order: [], done}}, cur})
  * across several listens, so the newest assistant reply can be rebuilt without reading the chat.
  */
-export function feedStream(st, text) {
+export const feedStream = wrap('runner.feedStream', function feedStream(st, text) {
   st.msgs ||= {}; st.events = (st.events || 0);
   const msg = (id) => (st.msgs[id] ||= { parts: {}, order: [], done: false, at: Date.now() });
   // one AI SDK chunk ({type, …}); `meta` carries the record's sequence number
@@ -177,7 +178,7 @@ export function feedStream(st, text) {
     chunk(unwrap(o));
   }
   return st;
-}
+});
 /** The newest finished assistant reply rebuilt from the stream: {id, text} or null. */
 export function streamedReply(st, since = 0) {
   const ids = Object.keys(st?.msgs || {}).filter((k) => st.msgs[k].at >= since); if (!ids.length) return null;

@@ -1,6 +1,7 @@
 // The knowledge store: typed entities with evidence, held in memory and persisted through a backend
 // (IndexedDB on the phone, a Map in tests). Every write is logged with the entity before and after, so the
 // agent's changes can be listed, reviewed and reverted.
+import { time } from '../profiler.js';
 import { KINDS, entityId, parseId, refsOf, confidence } from './model.js';
 
 export class KB {
@@ -26,7 +27,7 @@ export class KB {
   _changed() {
     // many writes in a row (an import, a catalogue) notify once, after they settle
     clearTimeout(this._notify);
-    this._notify = setTimeout(() => { for (const f of this.listeners) { try { f(); } catch {} } }, 250);
+    this._notify = setTimeout(() => { for (const f of this.listeners) { try { time('kb.listener', f); } catch {} } }, 250);
   }
 
   get(id) { return this.map.get(id) || null; }

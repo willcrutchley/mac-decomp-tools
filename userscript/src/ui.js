@@ -1,6 +1,8 @@
 // Small DOM helpers, shadow hosts and the stylesheet.
+import { count } from './profiler.js';
 
 export function h(tag, attrs = {}, ...kids) {
+  count('dom nodes built');
   const [name, ...cls] = tag.split('.');
   const el = document.createElement(name || 'div');
   if (cls.length) el.className = cls.join(' ');

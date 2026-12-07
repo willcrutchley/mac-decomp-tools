@@ -1,6 +1,8 @@
 // The workspace panel: the launcher button, the sheet with its five sections and their page stacks (the screens
 // themselves are in ws.js and wsagents.js), and the older settings, headers and assets views it still embeds.
 // main.js owns the chat loop and the engine; it passes what the panel needs in `ctx`.
+import { time } from './profiler.js';
+import { profilerScreen } from './profview.js';
 import * as A from './arena.js';
 import { h, makeHost, toast } from './ui.js';
 import { brief } from './protocol.js';
@@ -32,7 +34,8 @@ export function makeWorkspace(ctx) {
 // ---------- the panel ----------
 
 let launcher = null;
-function drawLauncher() {
+function drawLauncher() { return time('drawLauncher', drawLauncherNow); }
+function drawLauncherNow() {
   if (!launcher) { launcher = makeHost('launcher'); document.body.append(launcher.host); }
   if (!launcher.host.isConnected) document.body.append(launcher.host);
   launcher.box.replaceChildren(h('button.launcher', { onclick: () => (S.sheet ? closeSheet() : openSheet()) , title: 'Mac Decomp' }, 'DC', S.engineState !== 'ready' || !S.engine?.target ? h('span.dot') : null));
@@ -56,7 +59,7 @@ const wsState = { parse: {}, records: {}, asked: [], storage: null };
 function wsEnv() {
   const t = () => S.engine?.target || null;
   const env = {
-    S, kb: KBASE, kaitai: KAITAI, steam: SteamSession, toast, send,
+    S, kb: KBASE, kaitai: KAITAI, steam: SteamSession, toast, send, version: VERSION, closeSheet: () => closeSheet(),
     target: t,
     redraw: () => drawSheet(), redrawAll: () => drawAll(),
     go: (tab, sub) => { S.tab = tab; S.stack[tab] = sub ? [{ kind: 'sub', id: sub }] : []; drawSheet(); },
@@ -99,7 +102,8 @@ function wsEnv() {
 }
 let wsEnvCache = null;
 
-function drawSheet() {
+function drawSheet() { if (S.sheet) return time('sheet ' + S.tab + (page() ? ':' + page().kind : ''), drawSheetNow); }
+function drawSheetNow() {
   if (!S.sheet) return;
   if (LEGACY[S.tab]) { const [tb, sub] = LEGACY[S.tab]; S.tab = tb; S.stack[tb] = sub ? [{ kind: 'sub', id: sub }] : []; }
   if (S.tab === 'net') { S.tab = 'more'; S.stack.more = [{ kind: 'sub', id: 'network' }]; }
@@ -158,6 +162,7 @@ function pageBody(env, p) {
     if (id === 'assets') return [...WS.assetsSummary(env), h('div.wsclassic', assetsTab(assetsCtx))];
     if (id === 'headers') return [h('div.wsclassic', headersTab())];
     if (id === 'settings') return [h('div.wsclassic', setupTab())];
+    if (id === 'profiler') return profilerScreen(env);
   }
   return [h('div.x-t2', 'Unknown page.')];
 }
