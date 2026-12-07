@@ -216,6 +216,12 @@ export async function writeEditor(el, text, method = 'auto', { markdown = false 
 
 const label = (b) => [b.getAttribute('aria-label'), b.getAttribute('title'), b.getAttribute('data-testid'), b.textContent].filter(Boolean).join(' ').replace(/[_-]+/g, ' ').trim();
 const isStop = (b) => /^stop\b/i.test(b.getAttribute('aria-label') || '') || /\bstop (generat|respond|response|stream)/i.test(label(b));
+/** Click Arena's stop button on the open chat, if a reply is being written. True when it was clicked. */
+export function stopGeneration() {
+  const b = [...document.querySelectorAll('[data-perf-target="send"],button[aria-label],button')].find((x) => isStop(x) && usable(x) && !isOurs(x) && !x.disabled);
+  if (b) { b.click(); return true; }
+  return false;
+}
 
 export function composerBox(editor = findEditor()) {
   if (!editor) return null;

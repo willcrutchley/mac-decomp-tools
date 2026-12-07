@@ -11,7 +11,7 @@ import { setTeamLead, teamOf, teamLead, AG, saveAgents, takeInbox, deliver, role
 import * as KA from './keepalive.js';
 import { makeHark } from './hark.js';
 import * as WA from './wsagents.js';
-import { makeRunner, readChat, helperReady, createChat, BUDGET } from './apiagents.js';
+import { makeRunner, readChat, helperReady, createChat, stopRun, renameChat, RESUME_MSG, BUDGET } from './apiagents.js';
 
 /**
  * ctx: {S, KBASE, tools(), asActor(actor, fn), enqueue(text), drawSheet(), drawAll(), push(page), nudgeMessage(n),
@@ -122,13 +122,37 @@ function teamChanged(role, skip = null) {
   for (const x of team) if (x.id !== skip && x.briefed) deliver(x.id, `**Your team changed.**${roleBrief(x)}`);
   if (tl && team.length === 2) deliver('lead', `**${tl.name} now leads a team of ${team.length}** (${team.map((x) => x.name).join(', ')}). Give that part's larger work to ${tl.name}; they split it for the team.`);
 }
+const leadChatId = () => (/^\/agent\/([\w-]{6,})/.exec(S.project.leadPath || '') || [])[1] || null;
+/** Pause the lead: hold its loop, and stop the reply Arena is writing (its stop button, or the same request it sends). */
+async function pauseLead(on) {
+  if (on) {
+    S.paused = true; drawAll();
+    if (!A.isBusy()) return;
+    if (A.stopGeneration()) { S.leadStopped = true; return; }
+    const id = leadChatId(); if (!id) return;
+    try { await stopRun(id); S.leadStopped = true; } catch (e) { toast('The lead is paused, but Arena did not stop its reply: ' + (e.message || e)); }
+    return;
+  }
+  S.paused = false;
+  const held = S.project.heldResults; S.project.heldResults = null; saveProject(S.project);
+  if (held) ctx.enqueue(held); else if (S.leadStopped) ctx.enqueue(RESUME_MSG);
+  S.leadStopped = false; drawAll();
+}
+function pauseAgent(id, on) {
+  if (id === 'lead') return pauseLead(on);
+  const a = agentById(id); if (!a) return;
+  const p = on ? RUNNER.pause(a) : (RUNNER.resume(a), null);
+  drawAll(); if (!on) runAgents();
+  return p;
+}
 const agentsApi = {
   add: (role) => { const a = addAgent(role); teamChanged(role, a.id); toast(`${a.name} is starting in a new Arena chat.`); drawSheet(); runAgents(); },
   makeTeamLead: (id) => { setTeamLead(id); const a = agentById(id); teamChanged(a.role); drawSheet(); },
   remove: (id) => { const role = agentById(id)?.role; removeAgent(id); if (role) teamChanged(role); drawSheet(); },
   setRole: (id, role) => { const a = agentById(id); if (!a) return; const old = a.role; a.role = role; a.teamLead = false; saveAgents(); deliver(id, `**Your part changed.**${roleBrief(a)}`); teamChanged(old, id); teamChanged(role, id); drawSheet(); },
-  pause: (id, on) => { if (id === 'lead') S.paused = on; else { const a = agentById(id); a.paused = on; saveAgents(); } drawAll(); },
-  pauseAll: (on) => { S.paused = on; for (const a of workers()) a.paused = on; saveAgents(); drawAll(); },
+  pause: (id, on) => pauseAgent(id, on),
+  pauseAll: (on) => Promise.all([pauseLead(on), ...workers().filter((a) => !!a.paused !== on).map((a) => pauseAgent(a.id, on))]),
+  chatUrl: (id) => { const a = agentById(id); const c = id === 'lead' ? leadChatId() : a?.chatId; return c ? location.origin + '/agent/' + c : null; },
   say: (id, text) => deliver(id, `**Note from the user:** ${text}`),
   openChat: (id) => { loadChatView(id); push({ kind: 'chat', id }); },
   startHere: (id) => startChatHere(id), useChat: (id, link) => useChat(id, link),
@@ -143,7 +167,6 @@ const agentsApi = {
 // ---------------- extra agents through Arena's chat requests (the default)
 function RUNNER_BRIEF(a) { const t = S.engine?.target; return brief({ projectId: S.project.id, info: t.info(), progress: S.project.progress(gameTotal(t)), headers: Object.keys(S.project.headers), focus: '' }) + roleBrief(a); }
 const RUNNER = makeRunner({
-  paused: () => S.paused,
   runCmd: (agentId, c) => { if (!S.engine?.target) throw new Error('The binary is not loaded in the workspace yet.'); const t = tools(); if (!t[c.tool]) throw new Error(`Unknown tool "${c.tool}".`); return asActor(agentId, () => t[c.tool]({ args: c.args, sections: c.sections })).then((r) => { (S.project.log ||= []).push({ at: Date.now(), ms: 0, agent: agentId, cmds: [{ tool: c.tool, args: (c.args || '').slice(0, 80), summary: r.summary || '' }] }); if (S.project.log.length > 300) S.project.log.splice(0, S.project.log.length - 300); return r; }); },
   results: (agentId, list, pager) => { const n = PAGER.length; const m = resultsMessage(S.project.id, list, S.settings.resultBudget === 14000 ? 40000 : S.settings.resultBudget); pager.push(...PAGER.splice(n)); return m; },
   parse: (t) => parseBlock(t), isDc: (t, l) => isDcBlock(t, l),
@@ -170,9 +193,13 @@ function overall() {
   if (S.paused) return { state: 'pause', status: 'Paused' };
   return { state: 'run', status: workingNow() ? `${AG.list.length > 1 ? AG.list.length + ' agents' : 'Agent'} working` : 'Idle' };
 }
+const leadTitleTried = new Set();
 function hubTick() {
   if (!S.settings) return;
   const work = workingNow();
+  // the lead's chat gets its name first in Arena's history too (once per chat)
+  const lid = leadChatId();
+  if (lid && S.project.leadTitled !== lid && !leadTitleTried.has(lid)) { leadTitleTried.add(lid); renameChat(lid, RUNNER.titleOf(agentById('lead') || { name: 'Lead', role: 'lead' })).then(() => { S.project.leadTitled = lid; saveProject(S.project); }).catch((e) => console.warn('[DC] lead title', e)); }
   KA.beat(work ? (/limit|too many|rate/i.test(S.sendLog?.slice(-1)[0] || '') ? 'limit' : 'run') : 'idle');
   // stop after N hours of running
   if (S.settings.stopAfterHours && KA.KA.runSince && Date.now() - KA.KA.runSince > S.settings.stopAfterHours * 3600e3 && !S.paused) {

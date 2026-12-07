@@ -12,7 +12,7 @@ const reply = (c, text, extra = {}) => c.push({ id: 'zz' + String(c.length).padS
 document.addEventListener('dc-page-req', (e) => {
   const req = JSON.parse(e.detail); let result;
   if (req.op === 'stream') req.op = 'fetch', req.streamed = true;
-  const kind = req.op !== 'fetch' ? req.op : /create-chat/.test(req.args.url) ? 'create' : /workspace\/latest/.test(req.args.url) ? 'leaf' : /\/events$/.test(req.args.url) ? 'events' : /\/input$/.test(req.args.url) ? 'input' : /review-feedback/.test(req.args.url) ? 'review' : /prewarm/.test(req.args.url) ? 'prewarm' : 'chat';
+  const kind = req.op !== 'fetch' ? req.op : /create-chat/.test(req.args.url) ? 'create' : /workspace\/latest/.test(req.args.url) ? 'leaf' : /\/events$/.test(req.args.url) ? 'events' : /\/input$/.test(req.args.url) ? 'input' : /review-feedback/.test(req.args.url) ? 'review' : /prewarm/.test(req.args.url) ? 'prewarm' : /\/api\/history\//.test(req.args.url) ? 'rename' : 'chat';
   count[kind] = (count[kind] || 0) + 1;
   if (req.op === 'ping') result = { ok: true, meta: { timezone: 'Europe/London', arenaVisitId: 'v1', cx: 'c1' } };
   else if (req.op === 'token') result = { token: 'tok-' + req.args.action };
@@ -20,6 +20,7 @@ document.addEventListener('dc-page-req', (e) => {
   else {
     const { url, method, body, headers } = req.args; const id = (url.split('/')[3] || '').split('?')[0];
     if (kind === 'create') { const b = JSON.parse(body); const nid = 'chat' + nextChat++; posted.push({ create: b }); chats[nid] = [{ id: b.message.id, role: 'user', parts: b.message.parts, metadata: {} }]; reply(chats[nid], script(1), { requiresReview: true }); result = { status: 200, text: JSON.stringify({ id: nid }) }; }
+    else if (kind === 'rename') { posted.push({ rename: url, title: JSON.parse(body).title, method }); result = { status: 200, text: '{}' }; }
     else if (kind === 'prewarm') result = { status: 200, text: '{"ok":true}' };
     else if (kind === 'events') { const c = chats[id] || []; const last = c.at(-1); const lastId = Number((req.args.headers?.['last-event-id']) || 0);
       if (STREAM && last?.role === 'assistant' && !streamedIds.has(last.id)) { streamedIds.add(last.id); const t = last.parts.find((p) => p.type === 'text').text; const half = Math.floor(t.length / 2); const ev = [{ type: 'start', messageId: last.id }, { type: 'text-start', id: 'p1' }, { type: 'text-delta', id: 'p1', delta: t.slice(0, half) }, { type: 'text-delta', id: 'p1', delta: t.slice(half) }, { type: 'text-end', id: 'p1' }, { type: 'finish' }];
@@ -34,6 +35,7 @@ document.addEventListener('dc-page-req', (e) => {
     else if (kind === 'review') { posted.push({ review: JSON.parse(body) }); result = { status: 200, text: '{"success":true}' }; }
     else if (kind === 'input') {
       if (!/^[0-9a-f-]{36}$/.test(headers?.['x-part-id'] || '')) result = { status: 400, text: '{"error":"The input has no valid part ID."}' };
+      else if (JSON.parse(body).kind === 'stop') { posted.push({ stop: id }); result = { status: 200, text: '{"ok":true}' }; }
       else { const b = JSON.parse(body); posted.push(b); const c = chats[id]; c.push({ id: b.payload.messageId, role: 'user', parts: b.payload.message.parts, metadata: {} }); reply(c, script(c.filter((m) => m.role === 'user').length)); result = { status: 200, text: '{"ok":true,"seq":1}' }; }
     } else { // chat read: newest 20 first, cursor to older pages
       const c = chats[id] || []; const cur = Number((/cursor=(\d+)/.exec(url) || [])[1] || 0); const end = c.length - cur; const pg = c.slice(Math.max(0, end - 20), end);
@@ -110,6 +112,28 @@ ok(localStorage.getItem('dc:arenaPageOrder') === 'newest' && count.chat - reads0
   BUDGET.interval = realInterval;
   STREAM = null; BUDGET.interval = realInterval; BUDGET.last = {}; Q.STATS.streamed = 0; Q.STATS.reads = 0;
 }
+// the chat is named after the agent, name first
+ok(posted.some((p) => p.rename === '/api/history/agentic/chat0' && p.method === 'PATCH' && p.title === 'Network · DC agent'), 'its chat is named with the agent’s name first');
+// pausing mid-reply stops the run in Arena; resuming tells it and carries on
+BUDGET.interval = () => 0; BUDGET.last = {};
+a.waiting = true; a.pending = null; a.backoffUntil = 0; a.signal = false; a.readAt = Date.now();
+await R.pause(a);
+ok(posted.at(-1)?.stop === 'chat0' && a.paused && a.stopped && a.status.state === 'paused', 'pausing an agent mid-reply stops its run in Arena');
+const nIn = posted.length; await R.tick([a]); await sleep(20); await R.tick([a]); await sleep(20);
+ok(!posted.slice(nIn).some((p) => p.payload || p.stop), 'a paused agent sends nothing');
+R.resume(a); await R.tick([a]); await sleep(30);
+ok(!a.paused && posted.slice(nIn).some((p) => p.payload && /Resumed/.test(p.payload.message.parts[0].text)), 'resuming tells it it was stopped, and it carries on');
+// paused while its tools run: the rest are skipped and the results wait for resume
+script = () => '```dc\nagents\nagents\n```';
+{ const ran0 = ran.length; let paused = false; const R3 = makeRunner({ runCmd: async (id, c) => { ran.push([id, c.tool]); if (!paused) { paused = true; a.paused = true; } return T[c.tool]({ args: c.args }); }, results: (id, list) => P.resultsMessage('pa', list), parse: P.parseBlock, isDc: P.isDcBlock, brief: (x) => 'B', nudge: (n) => 'nudge ' + n, onChange: () => {} });
+  a.paused = false; a.stopped = false; a.unreviewed = null; a.handled = null; a.waiting = true; a.pending = null; a.signal = true; a.streamed = null; a.lastSent = null; a.sentAt = 0;
+  chats.chat0.push({ id: 'u-x', role: 'user', parts: [{ type: 'text', text: 'go' }], metadata: {} }); reply(chats.chat0, script());
+  const n0 = posted.length; await R3.tick([a]); await sleep(40);
+  ok(ran.length - ran0 === 1 && a.pending && /not run: the user paused you/.test(a.pending.msg) && !posted.slice(n0).some((p) => p.payload), 'pausing mid-tools skips the rest and holds the results: ' + JSON.stringify({ ran: ran.length - ran0, pend: !!a.pending, st: a.status }));
+  R3.resume(a); await R3.tick([a]); await sleep(30);
+  ok(!a.pending && posted.slice(n0).some((p) => p.payload && /not run: the user paused you/.test(p.payload.message.parts[0].text)), 'and they go on resume');
+}
+BUDGET.interval = realInterval; BUDGET.last = {};
 // a 429 holds that kind for everyone, and the share halves
 BUDGET.interval = realInterval; BUDGET.last = {};
 fail429 = 'leaf'; a.waiting = true; a.signal = false; a.readAt = Date.now(); a.backoffUntil = 0; a.pending = null;

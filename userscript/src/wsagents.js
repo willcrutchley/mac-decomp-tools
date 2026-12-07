@@ -9,6 +9,8 @@ const card = (...kids) => h('div.x-card', ...kids);
 const sec = (title, right = null) => h('div.x-sec', h('h4', title), right);
 const chip = (t) => h('span.x-chip', t);
 const tag = (t, tone = '') => h('span.x-tag' + (tone ? '.' + tone : ''), t);
+/** A real link to the agent's Arena chat, opening in a new tab. */
+const chatLink = (env, a, text = 'Open chat ↗') => { const u = env.agents.chatUrl?.(a.id); return u ? h('a.x-link', { href: u, target: '_blank', rel: 'noopener', style: { fontSize: '12.5px', textDecoration: 'none' }, onclick: (e) => e.stopPropagation() }, text) : null; };
 const dot = (c) => h('span', { style: { width: '8px', height: '8px', borderRadius: '4px', background: c, flex: 'none' } });
 const empty = (t) => h('div.x-t2', { style: { padding: '6px 0' } }, t);
 const hhmm = (t) => new Date(t).toTimeString().slice(0, 5);
@@ -86,6 +88,7 @@ export function agentsScreen(env) {
     const [label, col] = agentState(env, a); const cl = claimsOf(a.id);
     out.push(h('div.x-card.tight', { style: { cursor: 'pointer', borderColor: col === 'var(--amber)' ? '#4A3A1E' : 'var(--line)' }, onclick: () => env.push({ kind: 'agent', id: a.id }) },
       h('div.x-row', dot(col), h('span', { style: { fontSize: '15px', fontWeight: 600 } }, a.name), h('span', { style: { fontSize: '12px', color: 'var(--muted)' } }, ROLES[a.role]?.label === a.name ? (ROLES[a.role]?.about || '').split(',')[0] : ROLES[a.role]?.label || a.role), h('span.x-grow'), h('span', { style: { fontSize: '12.5px', color: col } }, label)),
+      h('div.x-row', chatLink(env, a)),
       a.status?.current ? h('div.x-m13', { style: { color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, a.status.current) : null,
       h('div.x-row', { style: { gap: '6px' } }, isTeamLead(a) ? tag('team lead', 't-teal') : null, tag(`holds ${cl.length}`), tag(`round ${a.status?.round || 0}`), (env.AG.inbox[a.id] || []).length ? tag(`${env.AG.inbox[a.id].length} notes waiting`, 't-blue') : null)));
   }
@@ -108,7 +111,8 @@ export function agentPage(env, id) {
   const recent = env.kb.ready ? env.kb.history({ by: 'agent', limit: 200 }).filter((l) => (l.agent || 'lead') === a.id).slice(0, 6) : [];
   const say = h('input', { type: 'text', placeholder: `Tell ${a.name} something` });
   return [head(a.name, `${r.label} · round ${a.status?.round || 0}${a.path ? ' · ' + a.path.split('/').pop().slice(0, 8) : ''}`),
-    card(h('div.x-row', dot(col), h('span', { style: { fontSize: '13px', color: col } }, label), a.status?.at ? h('span.x-m12', '· ' + ago(a.status.at)) : null, h('span.x-grow'), a.id !== 'lead' && a.chatId ? h('button.x-link', { style: { fontSize: '13px' }, onclick: () => ag.openChat(a.id) }, 'Open its chat') : null),
+    card(h('div.x-row', dot(col), h('span', { style: { fontSize: '13px', color: col } }, label), a.status?.at ? h('span.x-m12', '· ' + ago(a.status.at)) : null, h('span.x-grow'), a.id !== 'lead' && a.chatId ? h('button.x-link', { style: { fontSize: '13px' }, onclick: () => ag.openChat(a.id) }, 'Last messages') : null),
+      h('div.x-row', chatLink(env, a, 'Open its chat in a new tab ↗')),
       a.status?.current ? h('div.x-m13', a.status.current) : null,
       a.status?.err ? h('div', { style: { fontSize: '12px', color: 'var(--red)' } }, a.status.err) : null,
       a.seen ? h('div.x-m12', `last check ${ago(a.seen.at)}${a.seen.check ? ' (' + a.seen.check + ')' : ''} · last read: ${a.seen.count} messages (${a.seen.pages} page${a.seen.pages === 1 ? '' : 's'}), newest ${a.seen.last}${a.seen.blocks != null ? `, ${a.seen.blocks} tool block${a.seen.blocks === 1 ? '' : 's'}` : ''}${a.seen.handled ? `, answered ${a.seen.handled}` : ''}${a.seen.events ? ', ' + a.seen.events : ''}`) : null,

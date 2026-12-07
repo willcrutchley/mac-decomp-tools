@@ -240,6 +240,15 @@ export async function createChat(text) {
   if (!j.id) throw new Error('Arena did not return the new chat’s id');
   return { chatId: j.id, messageId: id };
 }
+/** Stop the chat's current run, as Arena's own stop button does: a 'stop' input on the same endpoint as messages. */
+export async function stopRun(chatId) {
+  await api(`/api/chat/${chatId}/input`, { method: 'POST', body: { kind: 'stop' }, headers: { 'x-part-id': crypto.randomUUID ? crypto.randomUUID() : uuid7() } });
+}
+/** Set a chat's title in Arena's history (the sidebar), as its Rename menu does. */
+export async function renameChat(chatId, title) {
+  await api(`/api/history/agentic/${chatId}`, { method: 'PATCH', body: { title } });
+}
+export const RESUME_MSG = '**Resumed.** The user paused you and stopped your last reply part-way; anything in it did not run. Carry on from where you were (re-send any tool block you still need).';
 /** Arena asks for a check-in on some replies ("was this task successful?"); answer "keep working" so the chat goes on. */
 export async function keepWorking(chatId, nodeId) {
   const { token } = await pageCall('token', { action: 'review_feedback' }, 30000);
@@ -262,7 +271,7 @@ export function fences(md) { const out = []; const re = /(^|\n)(`{3,}|~{3,})[ \t
  * growing wait (30 s, 1, 2, 4 min) as a fallback. Tool blocks run in the shared engine as that agent.
  *
  * deps: {runCmd(agentId, cmd), results(agentId, list, pager), parse(text), isDc(text, lang), brief(agent),
- *        nudge(n), paused(), onChange()}
+ *        nudge(n), onChange()}
  */
 /**
  * Arena's check-ins ("was this task successful?"): answered only when it turns out to be needed. A message is sent
@@ -276,7 +285,7 @@ export const REVIEW = {
 /** How replies were picked up this session: from the live updates, or by reading the chat. */
 export const STATS = { streamed: 0, reads: 0 };
 export function makeRunner(deps) {
-  const R = { busy: new Set(), listening: new Set(), helper: null, helperAt: 0, pagers: {} };
+  const R = { busy: new Set(), listening: new Set(), untitled: new Set(), helper: null, helperAt: 0, pagers: {} };
   const set = (a, st) => { a.status = { ...(a.status || {}), ...st, at: Date.now() }; saveAgents(); deps.onChange?.(); };
   const touch = (a) => { if (a.status) a.status.at = Date.now(); };
   // fallback reads: soon at first; once the live updates have delivered replies, rarely (they're the safety net)
@@ -348,6 +357,7 @@ export function makeRunner(deps) {
           for (const e of p.errors) out.push({ tool: 'parse', args: '', error: e });
           for (const c of p.cmds) {
             set(a, { state: 'running', current: `${c.tool} ${c.args}`.trim().slice(0, 120) });
+            if (a.paused) { out.push({ tool: c.tool, args: c.args, error: 'not run: the user paused you' }); continue; }
             if (c.tool === 'more') { const pg = (R.pagers[a.id] ||= []).shift(); out.push({ tool: 'more', args: '', output: pg ? `(continued from: ${pg.tool})\n` + pg.rest : 'Nothing more is waiting.' }); continue; }
             try { const r = await deps.runCmd(a.id, c); out.push({ tool: c.tool, args: c.args, output: r.output, summary: r.summary }); } catch (e) { out.push({ tool: c.tool, args: c.args, error: String(e.message || e) }); }
           }
@@ -367,6 +377,7 @@ export function makeRunner(deps) {
   /** Send what is ready (results, a nudge, notes), when the send allowance permits; kept until it goes. */
   async function sendPending(a) {
     if (!a.pending) return;
+    if (a.paused) { set(a, { state: 'paused', current: 'results kept; they go when you resume' }); return; }
     if (!BUDGET.can('input')) { set(a, { state: 'limit', current: 'results ready; waiting for Arena’s send allowance' }); return; }
     set(a, { state: 'sending', current: 'sending' });
     try { a.lastSent = await sendText(a.chatId, a.pending.msg, { lastUserMessageId: a.lastSent }); }
@@ -380,8 +391,24 @@ export function makeRunner(deps) {
     set(a, { state: 'thinking', current: '', round: a.round || 0, err: null });
   }
 
+  /** Pause an agent: stop the run Arena is doing for it (if it is mid-reply), and hold anything it would send. */
+  R.pause = async (a) => {
+    a.paused = true; saveAgents();
+    if (!a.chatId || !a.waiting || a.pending) { set(a, { state: 'paused', current: a.pending ? 'results kept; they go when you resume' : '' }); return true; }
+    try { await stopRun(a.chatId); a.stopped = true; a.streamed = null; set(a, { state: 'paused', current: 'stopped its reply in Arena' }); return true; }
+    catch (e) { set(a, { state: 'paused', current: 'paused, but Arena did not stop its reply: ' + (e.message || e).slice(0, 80) }); return false; }
+  };
+  /** Resume: a stopped agent is told it was stopped and carries on; anything held is sent. */
+  R.resume = (a) => {
+    a.paused = false;
+    if (a.stopped) { a.stopped = false; a.streamed = null; a.signal = false; if (!a.pending) { a.pending = { msg: RESUME_MSG, reply: null }; a.waiting = false; } }
+    a.backoffUntil = 0; saveAgents(); set(a, { state: a.pending ? 'sending' : 'thinking', current: '' });
+  };
+  /** Its name first in the chat's title, so it is easy to find in Arena's history. */
+  R.titleOf = (a) => `${a.name} · DC${a.role === 'lead' ? '' : ' agent'}`;
+
   R.tick = async (agents) => {
-    if (!agents.length || deps.paused()) { for (const a of agents) if (a.status?.state !== 'paused' && deps.paused()) set(a, { state: 'paused' }); return; }
+    if (!agents.length) return;
     if (Date.now() - R.helperAt > 60000 || !R.helper) { if (R.checking) return; R.checking = true; try { R.helper = await helperReady(); R.helperAt = Date.now(); } finally { R.checking = false; } }
     if (!R.helper) { for (const a of agents) if (a.status?.state !== 'nohelper') set(a, { state: 'nohelper', current: 'install the page helper script' }); return; }
     const now = Date.now(); const jobs = [];
@@ -395,6 +422,9 @@ export function makeRunner(deps) {
       jobs.push((async () => { try { set(fresh, { state: 'starting', current: 'opening a new Agent chat' }); const made = await createChat(deps.brief(fresh)); fresh.chatId = made.chatId; fresh.lastSent = made.messageId; fresh.sentAt = Date.now(); fresh.waiting = true; fresh.briefed = true; fresh.readAt = Date.now(); saveAgents(); set(fresh, { state: 'thinking', current: 'reading the brief' }); } catch (e) { fail(fresh, e); } finally { R.busy.delete(fresh.id); } })());
     }
     const ready = live.filter((a) => a.chatId);
+    // name its chat (one a tick; a failure is not retried this session)
+    const unnamed = agents.find((a) => a.chatId && a.titled !== R.titleOf(a) && !R.untitled.has(a.id) && !R.busy.has(a.id));
+    if (unnamed && BUDGET.can('other')) { const t = R.titleOf(unnamed); jobs.push(renameChat(unnamed.chatId, t).then(() => { unnamed.titled = t; saveAgents(); }).catch((e) => { R.untitled.add(unnamed.id); unnamed.seen = { ...(unnamed.seen || {}), title: 'rename failed: ' + (e.message || e) }; })); }
     // 2. anything ready to send goes first (it waited for the send allowance)
     for (const a of ready) if (a.pending && BUDGET.can('input')) { R.busy.add(a.id); jobs.push(sendPending(a).catch((e) => fail(a, e)).finally(() => R.busy.delete(a.id))); break; }
     // 3. idle agents with notes: send the notes (no reading needed)

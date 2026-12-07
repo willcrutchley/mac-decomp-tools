@@ -175,6 +175,7 @@ async function runBlocks(cards, { auto }) {
       const out = [];
       for (const e of card.parsed.errors) out.push({ tool: 'parse', args: '', error: e });
       for (const c of card.parsed.cmds) {
+        if (S.paused) { out.push({ tool: c.tool, args: c.args, error: 'not run: the user paused you' }); continue; }
         card.current = `${c.tool} ${c.args}`.trim(); drawCard(card);
         await new Promise((r) => setTimeout(r, 30));
         try {
@@ -203,6 +204,12 @@ async function runBlocks(cards, { auto }) {
   if (!results.length) results.push({ tool: 'parse', args: '', error: 'The tool block contained no commands. Put one command per line (see the brief).' });
   const notes = takeInbox('lead'); if (notes) results.unshift({ tool: 'messages', args: '', output: notes, summary: 'notes' });
   const msg = resultsMessage(S.project.id, results, S.settings.resultBudget === 14000 ? 40000 : S.settings.resultBudget);
+  if (S.paused) { // paused while these ran: they go when the lead is resumed
+    S.project.heldResults = msg; save();
+    for (const c of cards) { c.sig = null; drawCard(c); }
+    toast('The lead is paused; its results are kept and go when you resume it.');
+    return;
+  }
   if (auto) {
     S.project.autoSteps = (S.project.autoSteps || 0) + 1;
     if (S.project.autoSteps > S.settings.maxAutoSteps) {

@@ -77,9 +77,12 @@ export class Project {
     this.log = data.log || [];
     this.autoSteps = data.autoSteps || 0;
     this.outbox = data.outbox || null;
+    this.leadPath = data.leadPath || null; // the lead's chat
+    this.leadTitled = data.leadTitled || null; // the lead chat already named in Arena's history
+    this.heldResults = data.heldResults || null; // the lead's results, held while it is paused
   }
   toJSON() {
-    return { id: this.id, fns: this.fns, headers: this.headers, ran: this.ran, binary: this.binary, images: this.images, imageFlags: this.imageFlags, log: this.log.slice(-200), autoSteps: this.autoSteps, outbox: this.outbox, auto: Object.fromEntries(Object.entries(this.auto).slice(-300)) };
+    return { id: this.id, fns: this.fns, headers: this.headers, ran: this.ran, binary: this.binary, images: this.images, imageFlags: this.imageFlags, log: this.log.slice(-200), autoSteps: this.autoSteps, outbox: this.outbox, leadPath: this.leadPath, leadTitled: this.leadTitled, heldResults: this.heldResults, auto: Object.fromEntries(Object.entries(this.auto).slice(-300)) };
   }
   fn(name) { return (this.fns[name] ||= {}); }
   progress(total) {
