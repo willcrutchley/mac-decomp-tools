@@ -19,6 +19,7 @@ for s in agents apiagents agentmode profiler workspace kbreset assetstab lzma st
   case $s in helper-stream) t $s node test/helper-stream.mjs tools/mac-decomp-page.user.js ;; *) t $s node test/$s.mjs ;; esac
 done
 [ -n "$KSC" ] && t kbtab env KSC="$KSC" node test/kbtab.mjs
+[ -n "$KSC" ] && t format-board env KSC="$KSC" node test/format-board.mjs
 # engine suites (need the binary and the compiler)
 if [ -n "$BIN" ] && [ -n "$CLANG" ] && [ -n "$CXXFILT" ] && [ -n "$SYSROOT" ]; then
   t kb node test/kb.mjs "$BIN" "$LAUNCHER" "$CLANG" "$CXXFILT" "$SYSROOT"

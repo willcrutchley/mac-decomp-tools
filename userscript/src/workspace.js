@@ -10,6 +10,7 @@ import { saveProject, saveSettings, Project } from './store.js';
 import { kbShow, sequenceSvg } from './kbtab.js';
 import { getAsset } from './steam/assettools.js';
 import { loadCompiler, compileKsy, runParser } from './kb/kaitai.js';
+import { inlineSample, isInline, derefOf } from './kb/samples.js';
 import { installEngine, installEngineFromFiles } from './assets.js';
 import { LIBS, libById, libManifest } from './libs.js';
 import { fetchLibSource, libSourceGet } from './assets.js';
@@ -80,14 +81,14 @@ function wsEnv() {
     parseState: (id) => wsState.parse[id] || null,
     runParse: async (e, path) => {
       const st = (wsState.parse[e.id] = { asset: path, busy: true }); drawSheet();
-      try { const { b } = await getAsset(path); const ksc = await loadCompiler(KAITAI); const { Parser } = await compileKsy(ksc, e.data.ksy, (n) => KBASE.getKind('format', n)?.data?.ksy || null); st.bytes = b; st.res = runParser(Parser, b); } catch (err) { st.err = err.message; }
+      try { const { b } = inlineSample(path, t()) || await getAsset(path); const ksc = await loadCompiler(KAITAI); const { Parser, ksy } = await compileKsy(ksc, e.data.ksy, (n) => KBASE.getKind('format', n)?.data?.ksy || null); st.bytes = b; st.res = runParser(Parser, b, { ksy, deref: isInline(path) ? derefOf(t()) : null }); } catch (err) { st.err = err.message; }
       st.busy = false; drawSheet();
     },
     recordsState: (id) => wsState.records[id] || null,
     loadRecords: (e) => { wsState.records[e.id] = null; getAsset(e.data.asset).then(({ b }) => { wsState.records[e.id] = WS.decodeRecords(b, e.data.asset); }).catch((err) => { wsState.records[e.id] = { err: err.message }; }).finally(() => drawSheet()); wsState.records[e.id] = undefined; },
     loadLayout: (e) => { const k = 'layout:' + e.id; if (wsState.records[k] !== undefined) return; wsState.records[k] = null; getAsset(e.data.asset).then(({ b }) => { wsState.records[k] = { root: JSON.parse(new TextDecoder().decode(b)) }; }).catch((err) => { wsState.records[k] = { err: err.message }; }).finally(() => drawSheet()); },
     manifestFiles: (re) => (SteamSession.S.manifest?.files || []).filter((f) => re.test(f.name)),
-    isOnDevice: (name) => !!SteamSession.S.have[name],
+    isOnDevice: (name) => isInline(name) || !!SteamSession.S.have[name],
     images: () => S.engine?.images ? [...S.engine.images.entries()].map(([n, im]) => ({ name: n === 'main' ? (S.project.binary?.name || 'boundless.dylib').replace(/^.*\//, '') : n, file: n, functions: im.functions.length })) : [],
     asked: () => SteamSession.S.asked || [],
     storage: () => { if (!wsState.storage && navigator.storage?.estimate) { wsState.storage = {}; navigator.storage.estimate().then((x) => { wsState.storage = x; drawSheet(); }).catch(() => {}); } return wsState.storage && wsState.storage.quota ? wsState.storage : null; },
@@ -212,7 +213,7 @@ const assetsCtx = {
 };
 
 // Knowledge tab: on first open with the engine ready, import what the harness already knows (source files, Objective-C classes, headers, notes).
-const kbCtx = { kb: KBASE, kaitai: KAITAI, getAsset: (p) => getAsset(p), buildCatalogues: () => tools().catalogue({ args: '', sections: {} }).then((r) => toast(r.summary)).catch((e) => toast(e.message)), toast, redraw: () => { if (S.sheet && !(document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) && !(S.sheet.host.shadowRoot && /INPUT|TEXTAREA/.test(S.sheet.host.shadowRoot.activeElement?.tagName || ''))) drawSheet(); } };
+const kbCtx = { kb: KBASE, kaitai: KAITAI, getAsset: (p) => inlineSample(p, S.engine?.target) || getAsset(p), buildCatalogues: () => tools().catalogue({ args: '', sections: {} }).then((r) => toast(r.summary)).catch((e) => toast(e.message)), toast, redraw: () => { if (S.sheet && !(document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) && !(S.sheet.host.shadowRoot && /INPUT|TEXTAREA/.test(S.sheet.host.shadowRoot.activeElement?.tagName || ''))) drawSheet(); } };
 let kbImporting = false;
 function kbImportOnce() {
   if (kbImporting || !S.engine?.target) return;

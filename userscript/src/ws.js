@@ -6,6 +6,8 @@ import { h } from './ui.js';
 import { KINDS, typeLayout, typeHeader, typeDeps, typeHeaderPath } from './kb/model.js';
 import { ecsMatrix } from './kb/catalogue.js';
 import { loadCompiler, compileKsy } from './kb/kaitai.js';
+import { sampleLabel } from './kb/samples.js';
+import { formatBoard } from './formatview.js';
 import { decodeMsgpack } from './steam/msgpack.js';
 
 // ---------------------------------------------------------------- design tokens (from the canvas)
@@ -420,6 +422,7 @@ export function formats(env) {
 }
 
 const ksyEdit = { id: null, text: '', err: '' };
+const typedBytes = {};
 export function formatPage(env, e) {
   const d = e.data || {}; const kb = env.kb;
   const t0 = d.tested?.[0];
@@ -428,34 +431,29 @@ export function formatPage(env, e) {
   const parse = env.parseState(e.id);
   const editing = ksyEdit.id === e.id;
   if (!parse && d.ksy) { const local = (d.samples || []).find((p) => env.isOnDevice(p)); if (local) setTimeout(() => env.runParse(e, local), 0); }
+  const tested = (d.tested || []).length;
+  const badge = !compiled ? tag('not compiled', 't-red') : !t0 ? tag('compiles · untested', 't-muted') : t0.ok ? tag('compiles · parses', 't-teal') : tag('compiles · fails', 't-red');
+  const act = {
+    redraw: () => env.redraw(),
+    select: (i, toggle) => { if (parse) { if (toggle && i >= 0) { const o = parse.open || (parse.open = new Set()); if (o.has(i)) o.delete(i); else o.add(i); } parse.sel = i === parse.sel && !toggle ? -1 : i; const f = parse.res?.fields[parse.sel]; if (f?.end != null) parse.shown = Math.max(parse.shown || 128, Math.ceil((f.end + 1) / 8) * 8 + 32); } env.redraw(); },
+    more: () => { parse.shown = (parse.shown || 128) + 256; env.redraw(); },
+    typed: (v) => { if (v === undefined) return typedBytes[e.id] || ''; typedBytes[e.id] = v; return v; },
+    tryBytes: () => { const t = (typedBytes[e.id] || '').trim(); if (t) env.runParse(e, 'hex:' + t); },
+    ask: (f) => env.send(`In the \`${e.name}\` format, what is \`${f.path}\`? It is ${f.decl ? 'declared ' + f.decl + ', ' : ''}${f.start != null ? `read at offset ${f.start} (${f.end - f.start} bytes)` : 'computed'}${f.leaf ? ` and the sample gives ${f.value}` : ''}. Read the code that reads it, name it properly in the spec with \`ksy set ${e.name}\` and test it again with \`ksy test ${e.name}\`.`).then((r) => r?.ok && env.toast('Sent to the agent.')),
+  };
+  const sampleChips = (d.samples || []).slice(0, 8);
   return [
-    head(e.name + '.ksy', null),
-    h('div.x-row', { style: { margin: '-6px 0 6px', flexWrap: 'wrap' } }, tag(compiled ? 'compiles' : 'not compiled', compiled ? 't-teal' : 't-red'), t0 ? tag(t0.ok ? 'parses' : 'fails', t0.ok ? 't-teal' : 't-red') : tag('untested', 't-muted')),
-    h('div.x-t2', { style: { margin: '0 4px 14px' } }, `${users.length ? 'Payload of ' + users.map((m) => m.name).join(', ') + ' · ' : ''}tested on ${(d.tested || []).length} file${(d.tested || []).length === 1 ? '' : 's'}`),
+    head(h('span', { style: { fontFamily: 'var(--mono)', fontSize: '20px', fontWeight: 500 } }, e.name + '.ksy'), null, badge),
+    h('div.x-t2', { style: { margin: '-6px 4px 14px' } }, `${users.length ? 'Payload of ' + users.map((m) => m.name).join(', ') + ' · ' : ''}tested on ${tested} sample${tested === 1 ? '' : 's'}${parse?.asset ? ' · ' + sampleLabel(parse.asset) : ''}`),
     editing ? card(h('textarea', { value: ksyEdit.text, oninput: (ev) => { ksyEdit.text = ev.target.value; } }), ksyEdit.err ? h('div', { style: { color: 'var(--red)', fontSize: '12px' } }, ksyEdit.err) : null,
-      h('div.x-row', h('button.x-btn.sm', { onclick: () => { ksyEdit.id = null; env.redraw(); } }, 'Cancel'), h('button.x-btn.sm.teal', { onclick: async () => { try { const ksc = await loadCompiler(env.kaitai); await compileKsy(ksc, ksyEdit.text, (n) => kb.getKind('format', n)?.data?.ksy || null); await kb.put({ ...e, data: { ...d, ksy: ksyEdit.text }, evidence: [...(e.evidence || []).filter((x) => x.type !== 'compile'), { type: 'compile', ref: 'kaitai ' + e.name, note: 'compiles (edited by the user)' }] }, { by: 'user', note: 'edited the spec' }); ksyEdit.id = null; env.toast('Spec saved.'); } catch (err) { ksyEdit.err = err.message; env.redraw(); } } }, 'Save')))
-      : h('pre', { style: { marginBottom: '14px' } }, d.ksy || '(no spec)'),
-    (d.samples || []).length ? card(sec('Parse a sample', chip(String(d.samples.length))), h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px' } }, d.samples.slice(0, 8).map((p) => h('button.x-chip', { style: { background: parse?.asset === p ? 'var(--line)' : 'var(--raised)', color: 'var(--text2)', padding: '6px 10px' }, onclick: () => env.runParse(e, p) }, p.split('/').pop()))), parse ? hexOverlay(env, parse) : null) : null,
-    t0 && !t0.ok ? card(h('div', { style: { color: 'var(--red)', fontSize: '13px' } }, `${t0.asset.split('/').pop()}: ${t0.error}`)) : t0 && t0.coverage < 1 ? card(h('div', { style: { color: 'var(--amber)', fontSize: '13px' } }, `${Math.round((1 - t0.coverage) * 100)}% of ${t0.asset.split('/').pop()} left unparsed`)) : null,
+      h('div.x-row', h('button.x-btn.sm', { onclick: () => { ksyEdit.id = null; env.redraw(); } }, 'Cancel'), h('button.x-btn.sm.teal', { onclick: async () => { try { const ksc = await loadCompiler(env.kaitai); await compileKsy(ksc, ksyEdit.text, (n) => kb.getKind('format', n)?.data?.ksy || null); await kb.put({ ...e, data: { ...d, ksy: ksyEdit.text }, evidence: [...(e.evidence || []).filter((x) => x.type !== 'compile'), { type: 'compile', ref: 'kaitai ' + e.name, note: 'compiles (edited by the user)' }] }, { by: 'user', note: 'edited the spec' }); ksyEdit.id = null; env.toast('Spec saved.'); const fresh = kb.getKind('format', e.name); if (fresh && parse?.asset) env.runParse(fresh, parse.asset); else env.redraw(); } catch (err) { ksyEdit.err = err.message; env.redraw(); } } }, 'Save')))
+      : parse && d.ksy && (parse.res || parse.busy || parse.err) ? h('div', formatBoard(env, e, parse, act)) : h('pre', { style: { marginBottom: '14px' } }, d.ksy || '(no spec)'),
+    sampleChips.length ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', margin: '0 0 12px' } }, sampleChips.map((p) => h('button.x-chip', { style: { background: parse?.asset === p ? 'var(--line)' : 'var(--raised)', color: 'var(--text2)', padding: '6px 10px', opacity: env.isOnDevice(p) ? 1 : 0.55 }, onclick: () => env.runParse(e, p) }, sampleLabel(p)))) : null,
+    !parse && d.ksy && !editing ? h('section', { style: { display: 'flex', gap: '8px', marginBottom: '12px' } }, h('input', { type: 'text', placeholder: 'Try bytes: 1E 2A 01 00 00 …', value: act.typed(), oninput: (ev) => act.typed(ev.target.value), style: { font: '13px var(--mono)' } }), h('button.x-btn.sm', { style: { flex: 'none', width: '84px' }, onclick: () => act.tryBytes() }, 'Parse')) : null,
+    t0 && !t0.ok && !parse?.res ? card(h('div', { style: { color: 'var(--red)', fontSize: '13px' } }, `${sampleLabel(t0.asset)}: ${t0.error}`)) : null,
     h('div.x-row', { style: { marginBottom: '14px' } }, h('button.x-btn', { onclick: () => { ksyEdit.id = e.id; ksyEdit.text = d.ksy || ''; ksyEdit.err = ''; env.redraw(); } }, 'Open in editor'),
-      h('button.x-btn.amber', { onclick: () => env.send(`The Kaitai spec \`${e.name}\` needs work${t0 ? (t0.ok ? `: it leaves ${Math.round((1 - t0.coverage) * 100)}% of ${t0.asset} unparsed` : `: it fails on ${t0.asset} (${t0.error})`) : ': it has not been tested on a real file yet'}. Read the code that parses it, fix the spec with \`ksy set ${e.name}\` and test it again with \`ksy test\`.`).then((r) => r?.ok && env.toast('Sent to the agent.')) }, 'Ask agent to fix')),
+      h('button.x-btn.amber', { onclick: () => env.send(`The Kaitai spec \`${e.name}\` needs work${t0 ? (t0.ok ? `: it leaves ${Math.round((1 - t0.coverage) * 100)}% of ${sampleLabel(t0.asset)} unparsed` : `: it fails on ${sampleLabel(t0.asset)} (${t0.error})`) : ': it has not been tested on a real file yet'}. Read the code that parses it, fix the spec with \`ksy set ${e.name}\` and test it again with \`ksy test\`.`).then((r) => r?.ok && env.toast('Sent to the agent.')) }, 'Ask agent to fix')),
   ];
-}
-function hexOverlay(env, st) {
-  if (st.busy) return empty('Parsing…'); if (st.err) return h('div', { style: { color: 'var(--red)', fontSize: '12px' } }, st.err);
-  const r = st.res, b = st.bytes; if (!r) return null;
-  const n = Math.min(b.length, 512);
-  const owner = new Int32Array(n).fill(-1);
-  r.fields.forEach((f, i) => { if (f.leaf && f.start != null && f.end != null) for (let k = Math.max(0, f.start); k < Math.min(n, f.end); k++) owner[k] = i; });
-  const col = (i) => (i < 0 ? 'transparent' : `hsl(${(i * 67) % 360} 55% 45% / .55)`);
-  const rows = []; for (let o = 0; o < n; o += 8) rows.push(h('div', { style: { whiteSpace: 'pre' } }, h('span.t-dim', o.toString(16).padStart(4, '0') + '  '), ...[...b.subarray(o, Math.min(o + 8, n))].flatMap((x, k) => [h('span', { style: { background: col(owner[o + k]), outline: owner[o + k] < 0 ? '1px dashed var(--amber)' : 'none', borderRadius: '3px', padding: '0 1px' } }, x.toString(16).padStart(2, '0').toUpperCase()), ' '])));
-  const leaves = r.fields.filter((f) => f.leaf);
-  const lastEnd = Math.max(0, ...leaves.map((f) => f.end || 0));
-  return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
-    h('div', { style: { font: '12px/1.6 var(--mono)', background: 'var(--sunk)', border: '1px solid var(--line)', borderRadius: '12px', padding: '10px 12px', overflow: 'auto' } }, rows, b.length > n ? h('div.t-dim', `… ${b.length - n} more bytes`) : null),
-    b.length > lastEnd ? h('div', { style: { color: 'var(--amber)', fontSize: '12px' } }, `${b.length - lastEnd} bytes left unparsed after ${leaves.length ? leaves[leaves.length - 1].path : 'the start'}`) : null,
-    r.error ? h('div', { style: { color: 'var(--red)', fontSize: '12px' } }, r.error) : null,
-    leaves.slice(0, 40).map((f) => h('div', { style: { display: 'grid', gridTemplateColumns: '1fr auto', gap: '8px', fontSize: '12.5px' } }, h('span.x-mono', f.path), h('span.x-mono.t-teal', f.value))));
 }
 
 export function schemaPage(env, e) {

@@ -5,6 +5,7 @@ import { KINDS, entityId, refsOf, checkTypeShape, typeHeader, specialMembers, ty
 import { entityMarkdown, exportFiles } from './export.js';
 import { interfaceFor, decodeType } from '../../../engine/src/objc.js';
 import { loadCompiler, compileKsy, runParser, treeText } from './kaitai.js';
+import { inlineSample, sampleLabel, derefOf } from './samples.js';
 import { getAsset } from '../steam/assettools.js';
 import { buildCatalogues } from './catalogue.js';
 
@@ -318,19 +319,44 @@ export function makeKbTools(env) {
       }
       if (verb === 'test') {
         const e = kb.getKind('format', name); if (!e) throw new Error(`No format "${name}" (\`ksy set ${name}\` first).`);
-        const path = rest.join(' ') || (e.data.samples || [])[0]; if (!path) throw new Error(`usage: ksy test ${name} <asset path>`);
-        const { f, b, fetched } = await (ctx.getAsset || getAsset)(path);
-        const ksc = await compiler(); const { Parser } = await compileKsy(ksc, e.data.ksy, lookup);
-        const res = runParser(Parser, b);
+        // a sample is an asset path, `hex <bytes>` (typed in), or `bin <address|symbol> [length]` (read from the loaded binary)
+        const path = (rest[0] === 'hex' ? 'hex:' + rest.slice(1).join(' ') : rest[0] === 'bin' ? 'bin:' + rest[1] + (rest[2] ? ',' + rest[2] : '') : rest.join(' ')) || (e.data.samples || [])[0];
+        if (!path) throw new Error(`usage: ksy test ${name} <asset path> | hex <bytes> | bin <address or symbol[+off]> [length]`);
+        const inl = inlineSample(path, T());
+        const { f, b, fetched, where } = inl || await (ctx.getAsset || getAsset)(path);
+        const ksc = await compiler(); const { Parser, ksy } = await compileKsy(ksc, e.data.ksy, lookup);
+        const res = runParser(Parser, b, { ksy, deref: inl ? derefOf(T()) : null });
+        const label = inl ? sampleLabel(f.name) : f.name;
         const test = { asset: f.name, ok: res.ok, coverage: res.coverage, error: res.error, fields: res.fields.length, at: Date.now() };
         const tested = [test, ...(e.data.tested || []).filter((x) => x.asset !== f.name)].slice(0, 10);
         const samples = [...new Set([f.name, ...(e.data.samples || [])])].slice(0, 20);
         const evidence = [...(e.evidence || []).filter((x) => !(x.type === 'asset' && x.ref === f.name)), ...(res.ok ? [{ type: 'asset', ref: f.name, note: `parses ${Math.round(100 * res.coverage)}% of ${b.length} bytes` }] : [])];
         const warnings = [...(e.warnings || []).filter((w) => !w.startsWith(f.name + ':')), ...(!res.ok ? [`${f.name}: ${res.error}`] : res.coverage < 0.98 ? [`${f.name}: ${Math.round(100 * (1 - res.coverage))}% of the bytes are not covered by any field`] : [])];
-        await kb.put({ kind: 'format', name, data: { ...e.data, tested, samples }, evidence, warnings }, { by: 'agent', note: 'tested on ' + f.name });
-        return { output: `${fetched}${name} on ${f.name} (${b.length} bytes): ${res.ok ? 'parsed' : 'FAILED: ' + res.error}; ${Math.round(100 * res.coverage)}% of bytes covered, ${res.fields.length} fields.\n${treeText(res)}`, summary: res.ok ? `parsed ${Math.round(100 * res.coverage)}%` : 'parse error' };
+        await kb.put({ kind: 'format', name, data: { ...e.data, tested, samples }, evidence, warnings }, { by: 'agent', note: 'tested on ' + label });
+        return { output: `${fetched || ''}${name} on ${label} (${b.length} bytes${where ? ', from ' + where : ''}): ${res.ok ? 'parsed' : 'FAILED: ' + res.error}; ${Math.round(100 * res.coverage)}% of bytes covered, ${res.fields.length} fields.\n${treeText(res, 160, b)}`, summary: res.ok ? `parsed ${Math.round(100 * res.coverage)}%` : 'parse error' };
       }
-      throw new Error('usage: ksy | ksy set <name> (+ === ksy) | ksy test <name> <asset path>');
+      if (verb === 'enum') {
+        // ksy enum <enum name> bin <address|symbol[+off]> count=N stride=S [key=0:u1] [name=8]  -> the `enums:` block for a table of {value, char* name}
+        const [ename, src, expr, ...opt] = [name, ...rest]; if (!ename || src !== 'bin' || !expr) throw new Error('usage: ksy enum <name> bin <address or symbol[+off]> count=N stride=S [key=<offset>:<u1|u2|u4>] [name=<offset of the char* pointer>]');
+        const o = Object.fromEntries(opt.map((x) => x.split('=')).filter((p) => p.length === 2));
+        const count = Number(o.count), stride = Number(o.stride); if (!(count > 0 && count <= 4096) || !(stride >= 1 && stride <= 256)) throw new Error('count=N (1..4096) and stride=S (bytes per entry) are needed');
+        const [koff, kty = 'u1'] = String(o.key || '0:u1').split(':'); const noff = Number(o.name ?? 8); const ksz = { u1: 1, u2: 2, u4: 4 }[kty]; if (!ksz) throw new Error('key type must be u1, u2 or u4');
+        const t = T(); const { b } = inlineSample(`bin:${expr},${count * stride}`, t); const deref = derefOf(t);
+        const dv = new DataView(b.buffer, b.byteOffset, b.length); const rows = [];
+        for (let i = 0; i < count; i++) {
+          const v = ksz === 1 ? dv.getUint8(i * stride + Number(koff)) : ksz === 2 ? dv.getUint16(i * stride + Number(koff), true) : dv.getUint32(i * stride + Number(koff), true);
+          const s = deref(dv.getBigUint64(i * stride + noff, true)); rows.push([v, s ? JSON.parse(s) : null]);
+        }
+        const named = rows.filter((r) => r[1]);
+        // names lose their shared prefix (ProtocolCommand_) and become the lower-case identifiers Kaitai wants
+        let pre = named.length ? named[0][1] : ''; for (const r of named) while (pre && !r[1].startsWith(pre)) pre = pre.slice(0, -1);
+        pre = pre.replace(/[A-Za-z0-9]*$/, '');
+        const id = (s) => s.slice(pre.length).replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^A-Za-z0-9]+/g, '_').toLowerCase().replace(/^(\d)/, '_$1');
+        const seen = new Set(); const lines = [];
+        for (const [v, s] of rows.sort((a, b) => a[0] - b[0])) { if (!s) continue; let n = id(s); while (seen.has(n)) n += '_'; seen.add(n); lines.push(`    ${v}: ${n}`); }
+        return { output: `enums:\n  ${ename}:\n${lines.join('\n')}\n\n(${lines.length} of ${count} entries have a name${pre ? `; "${pre}" removed from the front` : ''}. Paste it into the spec, use \`enum: ${ename}\` on the field, then \`ksy set\`.)`, summary: `${lines.length} enum values` };
+      }
+      throw new Error('usage: ksy | ksy set <name> (+ === ksy) | ksy enum <name> bin … | ksy test <name> <asset path | hex <bytes> | bin <address or symbol[+off]> [length]>');
     },
 
     async catalogue() {
