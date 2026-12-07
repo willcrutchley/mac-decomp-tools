@@ -62,6 +62,37 @@ export const arenaModel = () => {
   return t && !/^model$/i.test(t) ? t : null;
 };
 export const arenaMode = () => document.querySelector('button[aria-label="Mode"]')?.textContent.trim() || null;
+/**
+ * On a new chat, switch Arena's Mode selector (Chat / Agent) to Agent. It is a Radix select: open it with pointer
+ * events and pick the option; the hidden native <select> is the fallback. Resolves true once it reads Agent.
+ */
+export async function ensureAgentMode(timeout = 8000) {
+  const t0 = Date.now();
+  const isAgent = () => /^agent/i.test(arenaMode() || '');
+  while (Date.now() - t0 < timeout) {
+    if (isAgent()) return true;
+    const btn = document.querySelector('button[aria-label="Mode"]');
+    if (btn) {
+      const ev = (type, C = PointerEvent) => btn.dispatchEvent(new C(type, { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0 }));
+      try { ev('pointerdown'); ev('mousedown', MouseEvent); ev('pointerup'); ev('mouseup', MouseEvent); ev('click', MouseEvent); } catch {}
+      await sleep(400);
+      const opt = [...document.querySelectorAll('[role="option"]')].find((o) => /^\s*agent/i.test(o.textContent || ''));
+      if (opt) {
+        for (const type of ['pointerdown', 'pointerup', 'click']) { try { opt.dispatchEvent(new (type === 'click' ? MouseEvent : PointerEvent)(type, { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0 })); } catch {} }
+        await sleep(400);
+        if (isAgent()) return true;
+      }
+      const sel = btn.parentElement?.querySelector('select') || document.querySelector('select option[value="work"]')?.parentElement;
+      if (sel && !isAgent()) {
+        try { const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; set.call(sel, 'work'); sel.dispatchEvent(new Event('change', { bubbles: true })); } catch {}
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await sleep(400);
+      }
+    }
+    await sleep(500);
+  }
+  return isAgent();
+}
 
 // A page-world script talks to Arena's TipTap editor instance (not reachable from the content world).
 const BRIDGE = `(() => {

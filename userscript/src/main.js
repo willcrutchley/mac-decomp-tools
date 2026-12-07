@@ -943,7 +943,11 @@ async function framedBoot() {
   // a new chat gets the brief and its part, once
   if (!S.project.briefed && role.brief) {
     for (let i = 0; i < 60 && !A.findEditor(); i++) await A.sleep(500);
-    if (!A.transcriptMessages().length) enqueue(role.brief);
+    if (!A.transcriptMessages().length) {
+      // a new chat opens in Arena's default mode (Chat, the side-by-side battle); the agents work in Agent mode
+      if (role.mode === 'agent' && !A.isConversation()) { const okMode = await A.ensureAgentMode(10000); if (!okMode) console.warn('[DC] could not switch the new chat to Agent mode'); }
+      enqueue(role.brief);
+    }
     S.project.briefed = true; save();
   }
   scan();
@@ -990,7 +994,7 @@ addEventListener('message', async (ev) => {
     if (m.path && /^\/(c|agent)\//.test(m.path)) a.path = m.path;
     let briefText = null;
     if (!a.briefed) { const t = S.engine?.target; briefText = brief({ projectId: S.project.id, info: t.info(), progress: S.project.progress(gameTotal(t)), headers: Object.keys(S.project.headers), focus: '' }) + roleBrief(a); a.briefed = true; saveAgents(); }
-    ev.source.postMessage({ dc: 'role', agent: { id: a.id, name: a.name, role: a.role }, projectId: S.project.id, brief: briefText, paused: !!a.paused || S.paused }, location.origin);
+    ev.source.postMessage({ dc: 'role', agent: { id: a.id, name: a.name, role: a.role }, projectId: S.project.id, mode: /^\/agent\//.test(A.chatPath()) || /^agent/i.test(A.arenaMode() || '') ? 'agent' : (S.settings.agentMode || 'agent'), brief: briefText, paused: !!a.paused || S.paused }, location.origin);
   } else if (m.dc === 'status') {
     a.status = { state: m.state, current: m.current, round: m.round, at: Date.now() };
     if (m.path && m.path !== a.path) { a.path = m.path; saveAgents(); }
