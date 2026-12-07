@@ -21,7 +21,9 @@ document.addEventListener('dc-page-req', (e) => {
       const n = c.filter((m) => m.role === 'user').length; c.push({ id: 'a' + n, role: 'assistant', parts: [{ type: 'text', text: script(n), state: 'done' }], metadata: { timing: { completedAt: Date.now() }, requiresReview: n === 1 } });
       result = { status: 200, text: '{"ok":true,"seq":1}' }; }
     else if (method === 'POST') { posted.push({ review: url, body: JSON.parse(body) }); result = { status: 200, text: '{"success":true}' }; }
-    else result = { status: 200, text: JSON.stringify({ messages: c }) };
+    else { // pages of 20, oldest first, like a cursor API might
+      const cur = Number((/cursor=(\d+)/.exec(url) || [])[1] || 0); const pg = c.slice(cur, cur + 20);
+      result = { status: 200, text: JSON.stringify({ messages: pg, pagination: { hasMore: cur + 20 < c.length, cursor: cur + 20 < c.length ? String(cur + 20) : null, limit: 20 } }) }; }
   }
   setTimeout(() => document.dispatchEvent(new dom.window.CustomEvent('dc-page-res', { detail: JSON.stringify({ id: req.id, ok: true, result }) })), 5);
 });
@@ -49,6 +51,14 @@ AGm.deliver(a.id, 'Note from Lead: try CHUNK next');
 script = () => 'ok';
 for (let i = 0; i < 6; i++) await R.tick([a]);
 ok(a.status.state === 'idle' || posted.some((p) => p.payload?.message.parts[0].text.includes('try CHUNK')), 'notes reach it; after five nudges it waits');
+// a long chat: the newest reply is past the first page, and has an Arena tool step that never reads "done"
+const cid = a.chatId; const old = chats[cid];
+for (let i = 0; i < 30; i++) old.splice(old.length - 1, 0, { id: '0000-filler-' + String(i).padStart(3, '0'), role: i % 2 ? 'assistant' : 'user', parts: [{ type: 'text', text: 'x' }], metadata: { timing: { completedAt: 1 } } });
+old.push({ id: 'zzzz-user', role: 'user', parts: [{ type: 'text', text: 'go' }], metadata: {} });
+old.push({ id: 'zzzz-reply', role: 'assistant', parts: [{ type: 'tool-web_search', state: 'output-available' }, { type: 'text', text: '```dc\nagents\n```', state: 'done' }], metadata: { timing: { completedAt: Date.now() } } });
+a.paused = false; a.backoffUntil = 0; const nRan = ran.length;
+await R.tick([a]);
+ok(ran.length === nRan + 1 && a.seen.pages >= 2 && /finished/.test(a.seen.last), 'the newest reply is found past the first page and counts as finished: ' + JSON.stringify(a.seen));
 // the page helper missing
 const R2 = makeRunner({ paused: () => false });
 const b = AGm.addAgent('ecs');

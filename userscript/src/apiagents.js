@@ -34,8 +34,32 @@ async function api(url, { method = 'GET', body = null, headers = {} } = {}) {
   if (r.status >= 300 || r.status === 0) throw new HttpError(r.status, r.text, r.retryAfter);
   try { return JSON.parse(r.text || '{}'); } catch { return {}; }
 }
-export async function readChat(chatId) {
-  return api(`/api/chat/${chatId}?recoverRun=false`);
+/**
+ * The whole chat, oldest first. Arena pages messages (20 at a time) with a cursor; the order of pages is not
+ * documented, so every page is read and the messages are sorted by id (Arena's ids are time-ordered UUID v7).
+ * `hint` ({cursor}) starts from the page where the newest messages were found last time.
+ */
+export async function readChat(chatId, hint = null) {
+  const base = `/api/chat/${chatId}?recoverRun=false`;
+  // pages are kept whole (each page lists its messages in chat order); pages are ordered by their earliest id, so a
+  // clock difference between this phone and Arena can never put a reply before the message it answers
+  const pagesL = []; const seen = new Set(); let lastCursor = null;
+  const take = (p) => { const ms = (p.messages || []).filter((m) => !seen.has(m.id)); ms.forEach((m) => seen.add(m.id)); if (ms.length) pagesL.push(ms); return ms.length; };
+  let page = await api(base); const head = page; take(page);
+  if (hint?.cursor && page.pagination?.hasMore) { try { const p = await api(base + '&cursor=' + encodeURIComponent(hint.cursor)); take(p); lastCursor = hint.cursor; page = p; } catch {} }
+  let n = 1;
+  while (page.pagination?.hasMore && page.pagination?.cursor && n < 40) {
+    const c = page.pagination.cursor; if (c === lastCursor) break;
+    const p = await api(base + '&cursor=' + encodeURIComponent(c)); n++;
+    if (!take(p)) break;
+    lastCursor = c; page = p;
+  }
+  const minId = (ms) => ms.reduce((x, m) => (m.id < x ? m.id : x), ms[0].id);
+  pagesL.sort((x, y) => (minId(x) < minId(y) ? -1 : 1));
+  const messages = pagesL.flat();
+  const newest = messages[messages.length - 1];
+  const fromFirst = (head.messages || []).some((m) => m.id === newest?.id);
+  return { ...head, messages, pages: n, cursorHint: fromFirst ? null : lastCursor };
 }
 export async function sendText(chatId, text, { lastUserMessageId = null, first = false } = {}) {
   const info = await pageCall('ping', {}, 3000);
@@ -70,7 +94,9 @@ export async function keepWorking(chatId, nodeId) {
   await api(`/api/chat/${chatId}/review-feedback`, { method: 'POST', body: { sessionNodeId: nodeId, recaptchaV3Token: token, action: 'edit' } });
 }
 export const replyText = (m) => (m?.parts || []).filter((p) => p.type === 'text').map((p) => p.text).join('\n\n');
-export const replyDone = (m) => m && m.role === 'assistant' && !m.metadata?.pending && !!m.metadata?.timing?.completedAt && (m.parts || []).every((p) => !p.state || p.state === 'done');
+// finished when Arena has stamped it complete; tool steps inside an Agent reply never read "done", so only the text
+// and reasoning parts are checked for still streaming
+export const replyDone = (m) => m && m.role === 'assistant' && !m.metadata?.pending && !!m.metadata?.timing?.completedAt && (m.parts || []).every((p) => !(p.type === 'text' || p.type === 'reasoning') || p.state !== 'streaming');
 /** ```lang … ``` blocks in a reply's markdown. */
 export function fences(md) { const out = []; const re = /(^|\n)(`{3,}|~{3,})[ \t]*([\w+-]*)[^\n]*\n([\s\S]*?)\n\2[ \t]*(?=\n|$)/g; let m; while ((m = re.exec(md))) out.push({ lang: m[3] || '', text: m[4] }); return out; }
 
@@ -94,9 +120,11 @@ export function makeRunner(deps) {
         set(a, { state: 'thinking', current: 'reading the brief' });
         return;
       }
-      const chat = await readChat(a.chatId);
+      const chat = await readChat(a.chatId, a.cursorHint ? { cursor: a.cursorHint } : null);
+      if (chat.cursorHint !== undefined && chat.cursorHint !== a.cursorHint) a.cursorHint = chat.cursorHint;
       const msgs = chat.messages || [];
       const last = msgs[msgs.length - 1];
+      a.seen = { at: Date.now(), count: msgs.length, pages: chat.pages, last: last ? `${last.role} ${last.id.slice(-6)}${last.role === 'assistant' ? (replyDone(last) ? ' finished' : ' unfinished') : ''}` : 'none', handled: a.handled ? a.handled.slice(-6) : null, blocks: last && last.role === 'assistant' ? fences(replyText(last)).filter((b) => deps.isDc(b.text, b.lang)).length : null };
       if (!last) { if (Date.now() - (a.sentAt || 0) > 120e3) { a.chatId = null; saveAgents(); } return; }
       a.path = '/agent/' + a.chatId;
       if (last.role === 'user' || !replyDone(last)) { set(a, { state: 'thinking' }); if (Date.now() - (a.sentAt || 0) > 20 * 60e3 && last.role === 'user') { set(a, { state: 'stopped', current: 'no reply for 20 minutes', err: 'no reply' }); } return; }

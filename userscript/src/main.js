@@ -395,6 +395,8 @@ async function scan() {
  * run its tool blocks, resend results that never arrived, or nudge it when it sent no block.
  */
 function autoRespond(last, all, now) {
+  // an extra agent's chat opened in this tab: the workspace already runs it in the background, so don't answer twice
+  if (!S.worker && AG.list.some((x) => x.id !== 'lead' && x.chatId && location.pathname.includes(x.chatId))) { S.diag.auto = 'this is an extra agent’s chat: the workspace answers it in the background'; return; }
   if (last.user) { S.diag.auto = 'waiting for the AI'; return; }
   const text = last.el.textContent || '';
   if (!S.lastReply || S.lastReply.id !== last.id || S.lastReply.len !== text.length) S.lastReply = { id: last.id, len: text.length, changed: now };
