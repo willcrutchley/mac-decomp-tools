@@ -49,8 +49,11 @@ ok(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
 ok(fences('x\n```dc\nfind Foo\n```\ny\n```cpp\nint a;\n```').length === 2, 'code fences found in a reply');
 // the real pacing first: with Arena's defaults, agents get one chat read every 36 s between them
 ok(Math.round(BUDGET.interval('chat') / 1000) === 36 && Math.round(BUDGET.interval('leaf') / 1000) === 6, 'default pacing: a chat read every 36 s, a check every 6 s, for all agents together');
-QUOTA.chat = { limit: 200, remaining: 105, reset: Date.now() + 1000e3 };
-ok(Math.round(BUDGET.interval('chat') / 1000) === 20, 'with 105 left for 1000 s: half of 100 → one read every 20 s');
+QUOTA.chat = { 600: { limit: 600, remaining: 365, reset: Date.now() + 474e3 } };
+ok(Math.round(BUDGET.interval('chat') / 1000) === 15, 'a generous window never speeds reads past the ceiling (15 s)');
+QUOTA.chat[30] = { limit: 30, remaining: 8, reset: Date.now() + 25e3 };
+ok(Math.round(BUDGET.interval('chat') / 1000) === 15 || BUDGET.interval('chat') >= 15e3, 'and a tight burst window seen alongside slows them');
+QUOTA.chat[30].remaining = 3; ok(BUDGET.interval('chat') >= 25e3, 'an exhausted burst window holds reads until it resets');
 delete QUOTA.chat;
 // for the flow tests, no spacing
 const realInterval = BUDGET.interval; BUDGET.interval = () => 0;

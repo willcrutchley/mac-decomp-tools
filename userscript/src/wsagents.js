@@ -71,8 +71,16 @@ export function agentsScreen(env) {
   if (AG.list.length > 1 && !env.S.settings.agentFrames && env.agents.quota) {
     const q = env.agents.quota();
     if (q.length) out.push(card(sec('Arena allowance', chip(`agents use ${Math.round(env.agents.share() * 100)}% of what’s left`)),
-      q.map((x) => h('div.x-row', h('span.x-grow', { style: { fontSize: '13px', color: x.held ? 'var(--amber)' : 'var(--text2)' } }, x.name + (x.held ? ' (holding off)' : '')), h('span.x-m12', `${x.remaining}${x.limit ? ' of ' + x.limit : ''} left until ${new Date(x.reset).toTimeString().slice(0, 5)}`))),
+      q.map((x) => h('div.x-row', h('span.x-grow', { style: { fontSize: '13px', color: x.held ? 'var(--amber)' : 'var(--text2)' } }, x.name + (x.held ? ' (holding off)' : '')), h('span.x-m12', `${x.remaining}${x.limit ? ' of ' + x.limit : ''} left until ${new Date(x.reset).toTimeString().slice(0, 5)} · at most every ${x.every} s`))),
       (() => { const st = env.agents.stats(); return st.streamed + st.reads ? h('div.x-m12', `replies picked up: ${st.streamed} from live updates (free), ${st.reads} by reading the chat`) : null; })()));
+  }
+  if (AG.list.length > 1 && !env.S.settings.agentFrames && env.agents.netlog) {
+    const log = env.agents.netlog(); const recent = log.filter((x) => Date.now() - x.t < 600e3);
+    const by = {}; for (const x of recent) { const k = x.route; by[k] ||= { n: 0, bad: 0 }; by[k].n++; if (x.status >= 400 || x.status === 0) by[k].bad++; }
+    out.push(card(sec('What the agents asked Arena', chip('last 10 min')),
+      Object.keys(by).length ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px' } }, Object.entries(by).map(([k, v]) => tag(`${k} ${v.n}${v.bad ? ` (${v.bad} failed)` : ''}`, v.bad ? 't-amber' : ''))) : empty('Nothing yet.'),
+      log.slice(-6).reverse().map((x) => h('div.x-m12', `${new Date(x.t).toTimeString().slice(0, 8)}  ${x.route}  ${x.status}  ${x.ms} ms${x.size ? '  ' + x.size + ' chars' : ''}`)),
+      h('div.x-row', h('button.x-btn.sm', { onclick: () => { const t = env.agents.diagnostics(); navigator.clipboard?.writeText(t).then(() => env.toast('Copied the diagnostics. Paste them to Claude.'), () => { const b = new Blob([t], { type: 'application/json' }); const u = URL.createObjectURL(b); const l = h('a', { href: u, download: 'agents-diagnostics.json' }); document.body.append(l); l.click(); l.remove(); }); } }, 'Copy diagnostics'))));
   }
   out.push(h('div.x-t2', { style: { margin: '0 4px 12px' } }, env.S.settings.agentFrames ? 'Extra agents run in frames (experimental).' : 'Extra agents are Arena Agent chats this page runs without opening them: only your lead’s chat is on screen.', ' ', h('button.x-link', { onclick: () => { env.S.settings.agentFrames = !env.S.settings.agentFrames; env.saveSettings(); env.redrawAll(); } }, env.S.settings.agentFrames ? 'Back to the default' : 'Use frames instead')));
     if (env.S.settings.agentFrames && frame && frame.ok === false) out.push(card(h('div', { style: { fontSize: '13px', color: 'var(--amber)' } }, 'On this phone Arena did not open inside a frame: ' + frame.text + '. Other agents cannot run here; the lead keeps working on its own.'), h('button.x-link', { onclick: () => env.go('more', 'checks') }, 'Device checks')));

@@ -37,27 +37,51 @@ const ROUTES = {
   other: { name: 'request', limit: 100, window: 300e3 },
 };
 const routeOf = (url) => /\/workspace\/latest/.test(url) ? 'leaf' : /\/api\/chat\/[^/?]+\?/.test(url) ? 'chat' : /\/input$/.test(url) ? 'input' : /\/events$/.test(url) ? 'events' : /review-feedback/.test(url) ? 'review' : /prewarm/.test(url) ? 'prewarm' : /create-chat/.test(url) ? 'create' : 'other';
-/** What Arena last said per kind of request: {limit, remaining, reset (ms), at}. */
+/**
+ * What Arena has said per kind of request. Arena runs several limits at once per route (e.g. chat reads: 30 a
+ * minute, 200 and 600 over longer windows) and its headers show whichever is nearest — so every window seen is kept
+ * ({limit: {remaining, reset}}) and the slowest pace among them wins.
+ */
 export const QUOTA = {};
 /** After a 429: no request of that kind until then. */
 export const HOLD = {};
+/**
+ * The fastest the agents may make each kind of request, all agents together, whatever the headers say. Arena's page
+ * itself reads chats, checks and polls on the same limits; these leave it most of each one.
+ */
+export const CEILING = { chat: 15e3, leaf: 5e3, input: 3e3, review: 20e3, prewarm: 30e3, create: 60e3, events: 0, other: 10e3 };
 export const BUDGET = {
   share: 0.5, last: {}, shareAt: 0,
-  /** The gap to keep between two requests of this kind, for all agents together. */
   interval(route) {
-    const R = ROUTES[route] || ROUTES.other; if (R.limit === Infinity) return 0;
-    const q = QUOTA[route]; const now = Date.now();
-    if (q && q.reset > now) { const usable = Math.floor((q.remaining - 5) * this.share); return usable <= 0 ? q.reset - now + 1000 : (q.reset - now) / usable; }
-    return R.window / Math.max(1, R.limit * this.share);
+    const R = ROUTES[route] || ROUTES.other; const now = Date.now();
+    let gap = CEILING[route] ?? CEILING.other;
+    if (R.limit === Infinity) return gap;
+    let known = false;
+    for (const b of Object.values(QUOTA[route] || {})) {
+      if (b.reset <= now) continue; known = true;
+      const usable = Math.floor((b.remaining - 3) * this.share);
+      gap = Math.max(gap, usable <= 0 ? b.reset - now + 1000 : (b.reset - now) / usable);
+    }
+    if (!known) gap = Math.max(gap, R.window / Math.max(1, R.limit * this.share));
+    return gap;
   },
   can(route) { this.recover(); return (HOLD[route] || 0) <= Date.now() && Date.now() - (this.last[route] || 0) >= this.interval(route); },
-  take(route) { this.last[route] = Date.now(); const q = QUOTA[route]; if (q && q.reset > Date.now()) q.remaining = Math.max(0, q.remaining - 1); },
-  /** A 429: hold that kind of request and plan on a smaller share for a while. */
+  take(route) { this.last[route] = Date.now(); for (const b of Object.values(QUOTA[route] || {})) if (b.reset > Date.now()) b.remaining = Math.max(0, b.remaining - 1); },
   hit(route, retryAfter) { HOLD[route] = Date.now() + Math.max(60, retryAfter || 120) * 1000; this.share = Math.max(0.1, this.share / 2); this.shareAt = Date.now(); },
   recover() { if (this.share < 0.5 && Date.now() - this.shareAt > 600e3) { this.share = Math.min(0.5, this.share * 1.5); this.shareAt = Date.now(); } },
-  /** For the Agents screen: [{route, name, remaining, limit, reset, held}] for the kinds Arena has reported on. */
-  report() { return Object.entries(QUOTA).filter(([, q]) => q.reset > Date.now()).map(([r, q]) => ({ route: r, name: (ROUTES[r] || ROUTES.other).name, remaining: q.remaining, limit: q.limit, reset: q.reset, held: (HOLD[r] || 0) > Date.now() })); },
+  /** For the Agents screen: the tightest window per kind. */
+  report() {
+    const out = [];
+    for (const [r, bs] of Object.entries(QUOTA)) {
+      const live = Object.values(bs).filter((b) => b.reset > Date.now()); if (!live.length) continue;
+      const tight = live.sort((x, y) => x.remaining / Math.max(1, x.limit) - y.remaining / Math.max(1, y.limit))[0];
+      out.push({ route: r, name: (ROUTES[r] || ROUTES.other).name, remaining: tight.remaining, limit: tight.limit, reset: tight.reset, held: (HOLD[r] || 0) > Date.now(), every: Math.round(this.interval(r) / 1000) });
+    }
+    return out;
+  },
 };
+/** The runner's own requests, newest last (route, status, ms, size), for the Agents screen and diagnostics. */
+export const NETLOG = [];
 export function spacing(route) { return BUDGET.interval(route); }
 
 // ---------------------------------------------------------------- Arena's chat requests
@@ -72,9 +96,10 @@ class HttpError extends Error { constructor(status, text, retryAfter) { super(`A
 async function api(url, { method = 'GET', body = null, headers = {} } = {}) {
   const route = routeOf(url);
   if ((HOLD[route] || 0) > Date.now()) { const e = new HttpError(429, `holding off ${ROUTES[route].name} requests until ${new Date(HOLD[route]).toTimeString().slice(0, 5)}`); e.route = route; e.held = true; throw e; }
-  BUDGET.take(route);
+  BUDGET.take(route); const t0 = Date.now();
   const r = await pageCall('fetch', { url, method, headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...headers }, body: body ? JSON.stringify(body) : null }, route === 'events' ? 120000 : 60000);
-  if (r.rl && r.rl.remaining != null && r.rl.reset) QUOTA[route] = { limit: r.rl.limit, remaining: r.rl.remaining, reset: r.rl.reset * 1000, at: Date.now() };
+  NETLOG.push({ t: t0, route, status: r.status, ms: Date.now() - t0, size: (r.text || '').length }); if (NETLOG.length > 200) NETLOG.shift();
+  if (r.rl && r.rl.remaining != null && r.rl.reset && r.rl.limit) { const bs = (QUOTA[route] ||= {}); bs[r.rl.limit] = { limit: r.rl.limit, remaining: r.rl.remaining, reset: r.rl.reset * 1000, at: Date.now() }; }
   if (r.status === 429) { BUDGET.hit(route, r.retryAfter); const e = new HttpError(429, `too many ${ROUTES[route].name} requests; holding off until ${new Date(HOLD[route]).toTimeString().slice(0, 5)}`, r.retryAfter); e.route = route; throw e; }
   if (r.status >= 300 || r.status === 0) throw new HttpError(r.status, r.text, r.retryAfter);
   if (route === 'events') return r;
@@ -254,7 +279,7 @@ export function makeRunner(deps) {
       a.quickEnds = ev.ms < 2000 && !ev.events ? (a.quickEnds || 0) + 1 : 0; // an empty stream that ends at once: don't hammer it
       // the stream ended (a run finished) but no complete reply could be rebuilt from it: worth a read
       if ((ev.early || ev.finished) && !a.streamed) a.signal = true;
-      a.seen = { ...(a.seen || {}), live: `${ev.events} update${ev.events === 1 ? '' : 's'}${ev.early ? ', stream ended' : ''}` };
+      a.seen = { ...(a.seen || {}), live: `${ev.events} update${ev.events === 1 ? '' : 's'} in ${Math.round(ev.ms / 1000)} s${ev.early ? ', stream ended' : ''}; reply ${got ? 'rebuilt' : 'not complete'} (${a.sx.events} chunks so far, seq ${a.sx.seq ?? '?'})` };
     }).catch((e) => { if (e.status === 429 || e.status === 404) a.quickEnds = 3; }).finally(() => R.listening.delete(a.id));
   }
 
@@ -374,5 +399,10 @@ export function makeRunner(deps) {
   const a_leafReset = (a) => { a.leafChanged = false; };
   R.report = () => BUDGET.report();
   R.stats = () => ({ ...STATS });
+  R.netlog = () => NETLOG.slice();
+  /** Everything needed to see what the runner is doing, without secrets (no tokens, no message text). */
+  R.diagnostics = (agents) => JSON.stringify({ at: new Date().toISOString(), stats: { ...STATS }, share: BUDGET.share, firstPage: ORDER.first, holds: Object.fromEntries(Object.entries(HOLD).map(([k, v]) => [k, new Date(v).toISOString()])), quota: QUOTA, intervals: Object.fromEntries(Object.keys(ROUTES).map((r) => [r, Math.round(BUDGET.interval(r))])),
+    agents: agents.map((a) => ({ id: a.id, name: a.name, chat: a.chatId, state: a.status?.state, current: a.status?.current, err: a.status?.err, waiting: a.waiting, pending: !!a.pending, handled: a.handled, lastSent: a.lastSent, sentAt: a.sentAt, readAt: a.readAt, listenAt: a.listenAt, lastEventId: a.lastEventId, quickEnds: a.quickEnds, signal: a.signal, streamed: a.streamed?.id || null, sx: a.sx ? { events: a.sx.events, seq: a.sx.seq, turns: a.sx.turns, types: a.sx.types, msgs: Object.fromEntries(Object.entries(a.sx.msgs || {}).map(([k, m]) => [k, { done: m.done, ended: m.ended, parts: m.order.length, chars: m.order.reduce((n, x) => n + (m.parts[x] || '').length, 0), review: m.review, nodeId: m.nodeId }])) } : null, seen: a.seen, backoffUntil: a.backoffUntil, fails: a.fails, round: a.round, nudges: a.nudges })),
+    netlog: NETLOG.slice(-120).map((x) => ({ ...x, t: new Date(x.t).toISOString().slice(11, 19) })) }, null, 1);
   return R;
 }

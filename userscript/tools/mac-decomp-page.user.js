@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Mac Decomp page helper (for several agents)
 // @namespace    mac-decomp-arena-page
-// @version      1.2.0
+// @version      1.3.0
 // @description  Lets Mac Decomp run extra agents as Arena chats without opening them: asks Arena's own page for the reCAPTCHA token each message needs, and makes the chat requests from the page. Install next to Mac Decomp for Arena.
 // @match        https://arena.ai/*
 // @match        https://www.arena.ai/*
@@ -36,7 +36,8 @@
     token: async ({ action }) => { const x = await ready(); return { token: await x.execute(T.siteKey, { action }) }; },
     fetch: async ({ url, method = 'GET', headers = {}, body = null }) => {
       const h = { ...headers }; if (T.deployment) { h['x-arena-web-deployment'] = T.deployment; h['x-deployment-id'] = T.deployment; }
-      const r = await ofetch.call(window, url, { method, headers: h, body, credentials: 'include' });
+      // through the page's current fetch, so a network recorder sees these requests too
+      const r = await window.fetch(url, { method, headers: h, body, credentials: 'include' });
       const ra = r.headers.get('retry-after');
       // Arena's quota for this route: ratelimit-limit / -remaining / -reset (epoch s); and the overall window
       const num = (k) => { const v = r.headers.get(k); return v == null ? null : Number(v); };

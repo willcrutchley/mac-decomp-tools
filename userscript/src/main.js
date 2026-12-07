@@ -1132,7 +1132,7 @@ const agentsApi = {
   say: (id, text) => deliver(id, `**Note from the user:** ${text}`),
   openChat: (id) => { if (S.settings.agentFrames) { shownChat = id; syncFrames(); closeSheet(); layoutFrames(); } else { loadChatView(id); push({ kind: 'chat', id }); } },
   startHere: (id) => startChatHere(id), useChat: (id, link) => useChat(id, link),
-  quota: () => RUNNER.report(), share: () => BUDGET.share, stats: () => RUNNER.stats(),
+  quota: () => RUNNER.report(), share: () => BUDGET.share, stats: () => RUNNER.stats(), netlog: () => RUNNER.netlog(), diagnostics: () => RUNNER.diagnostics(workers()),
   chatView: (id) => chatView[id] || null, reloadChat: (id) => loadChatView(id), helperReady,
   restart: (id) => { const a = agentById(id); if (!a) return; a.backoffUntil = 0; a.fails = 0; a.nudges = 0; a.handled = null; a.waiting = true; a.signal = true; a.status = { ...(a.status || {}), state: 'thinking', err: null }; saveAgents(); runAgents(); drawSheet(); },
   answer: (qid, status, text) => { answerAsk(qid, status, text); saveAgents(); drawSheet(); },
