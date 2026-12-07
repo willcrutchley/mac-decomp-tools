@@ -545,6 +545,13 @@ function wsEnv() {
     storage: () => { if (!wsState.storage && navigator.storage?.estimate) { wsState.storage = {}; navigator.storage.estimate().then((x) => { wsState.storage = x; drawSheet(); }).catch(() => {}); } return wsState.storage && wsState.storage.quota ? wsState.storage : null; },
     classesTab: () => classesTab(S, classCtx),
     AG, agents: agentsApi, push, back: () => { S.stack[S.tab]?.pop(); drawSheet(); },
+    leadStatus: () => {
+      const d = S.diag?.auto || ''; const busy = A.isBusy();
+      const state = S.running ? 'running' : S.sending || S.project.outbox ? 'sending' : busy || /waiting for the AI|settling|waiting for them to show|nudged/.test(d) ? 'thinking' : /^stopped|no tool block/.test(d) ? 'idle' : A.isConversation() ? 'waiting' : 'offline';
+      const lead = (S.project.log || []).filter((l) => !l.agent);
+      const cur = [...S.cards.values()].find((c) => c.current)?.current || lead.slice(-1)[0]?.cmds.map((c) => `${c.tool} ${c.args}`.trim()).join(' · ') || d;
+      return { state, current: String(cur).slice(0, 120), round: lead.length, at: Date.now() };
+    },
     lockRefused: () => !!S.lockRefused, ka: { timeline: KA.timeline, totals: KA.totals, dur: KA.dur, screenHeld: KA.screenHeld },
     tests: { T: KA.T, TESTS: KA.TESTS, run: (id) => KA.runTest(id, { hark: HARK }) },
     hark: HARK, saveSettings: () => saveSettings(S.settings),

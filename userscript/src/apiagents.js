@@ -21,6 +21,15 @@ export function pageCall(op, args = {}, ms = 30000) {
 export const helperReady = () => pageCall('ping', {}, 2500).then(() => true, () => false);
 
 // ---------------------------------------------------------------- Arena's chat requests
+/**
+ * Listen to the chat's live updates for a few seconds, as an open chat does after sending (Arena may not drive a run
+ * nobody is listening to). Returns how many events arrived.
+ */
+export async function attach(chatId, lastEventId, seconds = 5) {
+  const r = await pageCall('fetch', { url: `/api/chat/${chatId}/events`, method: 'GET', headers: { accept: 'text/event-stream', 'timeout-seconds': String(seconds), ...(lastEventId ? { 'last-event-id': String(lastEventId) } : {}) } }, (seconds + 20) * 1000);
+  const ids = [...String(r.text || '').matchAll(/^id:\s*(\S+)/gm)].map((m) => m[1]);
+  return { status: r.status, events: (String(r.text || '').match(/^data:/gm) || []).length, lastId: ids[ids.length - 1] || null };
+}
 /** The newest message's id: a cheap request with a larger quota than reading the chat. */
 export async function newestId(chatId) { const j = await api(`/api/chat/${chatId}/workspace/latest?includeManifest=true`); return j.leafMessageId || null; }
 /**
@@ -81,6 +90,7 @@ export async function readChat(chatId, hint = null) {
 }
 export async function sendText(chatId, text, { lastUserMessageId = null, first = false } = {}) {
   const info = await pageCall('ping', {}, 3000);
+  try { await api(`/api/chat/${chatId}/prewarm`, { method: 'POST' }); } catch {} // as the page does before each message
   const { token } = await pageCall('token', { action: 'chat_submit' }, 30000);
   const id = uuid7();
   const meta = info.meta || {};
@@ -157,6 +167,8 @@ export function makeRunner(deps) {
       if (!last) { if (Date.now() - (a.sentAt || 0) > 120e3) { a.chatId = null; saveAgents(); } return; }
       a.path = '/agent/' + a.chatId;
       a.leaf = last.id; a.unfinished = last.role === 'user' || !replyDone(last);
+      if (chat.lastEventId) a.lastEventId = chat.lastEventId;
+      if (a.unfinished) { try { const ev = await attach(a.chatId, a.lastEventId, 5); if (ev.lastId) a.lastEventId = ev.lastId; a.seen.events = `${ev.events} live update${ev.events === 1 ? '' : 's'} (HTTP ${ev.status})`; } catch (e) { a.seen.events = 'live updates: ' + e.message; } }
       if (last.role === 'user' || !replyDone(last)) { set(a, { state: 'thinking' }); if (Date.now() - (a.sentAt || 0) > 20 * 60e3 && last.role === 'user') { set(a, { state: 'stopped', current: 'no reply for 20 minutes', err: 'no reply' }); } return; }
       if (a.handled === last.id) { // answered already; deliver notes when idle
         const notes = takeInbox(a.id);

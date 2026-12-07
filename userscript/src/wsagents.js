@@ -22,6 +22,7 @@ const STATE = {
 };
 export const agentState = (env, a) => {
   if (a.paused || (a.id === 'lead' && env.S.paused)) return STATE.paused;
+  if (a.id === 'lead' && env.leadStatus) a.status = env.leadStatus(); // the lead is the chat on screen: read its state live
   const s = a.status || {};
   if (a.id !== 'lead' && (!s.at || Date.now() - s.at > 60000)) return env.S.settings.agentFrames ? (env.agents.framesOn() ? STATE.starting : STATE.offline) : env.target() ? STATE.starting : STATE.offline;
   return STATE[s.state] || STATE.waiting;
@@ -92,7 +93,7 @@ export function agentPage(env, id) {
     card(h('div.x-row', dot(col), h('span', { style: { fontSize: '13px', color: col } }, label), a.status?.at ? h('span.x-m12', '· ' + ago(a.status.at)) : null, h('span.x-grow'), a.id !== 'lead' ? h('button.x-link', { style: { fontSize: '13px' }, onclick: () => ag.openChat(a.id) }, 'Open its chat') : null),
       a.status?.current ? h('div.x-m13', a.status.current) : null,
       a.status?.err ? h('div', { style: { fontSize: '12px', color: 'var(--red)' } }, a.status.err) : null,
-      a.seen ? h('div.x-m12', `last check ${ago(a.seen.at)}${a.seen.check ? ' (' + a.seen.check + ')' : ''} · last read: ${a.seen.count} messages (${a.seen.pages} page${a.seen.pages === 1 ? '' : 's'}), newest ${a.seen.last}${a.seen.blocks != null ? `, ${a.seen.blocks} tool block${a.seen.blocks === 1 ? '' : 's'}` : ''}${a.seen.handled ? `, answered ${a.seen.handled}` : ''}`) : null,
+      a.seen ? h('div.x-m12', `last check ${ago(a.seen.at)}${a.seen.check ? ' (' + a.seen.check + ')' : ''} · last read: ${a.seen.count} messages (${a.seen.pages} page${a.seen.pages === 1 ? '' : 's'}), newest ${a.seen.last}${a.seen.blocks != null ? `, ${a.seen.blocks} tool block${a.seen.blocks === 1 ? '' : 's'}` : ''}${a.seen.handled ? `, answered ${a.seen.handled}` : ''}${a.seen.events ? ', ' + a.seen.events : ''}`) : null,
       a.id !== 'lead' && ['error', 'limit', 'stopped', 'idle'].includes(a.status?.state) ? h('div.x-row', h('button.x-btn.sm', { onclick: () => env.agents.restart(a.id) }, 'Try now')) : null),
     card(sec('Its part'), h('div', { style: { fontSize: '13px', color: 'var(--text2)' } }, r.about + '.'), a.id !== 'lead' ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px' } }, Object.entries(ROLES).filter(([k]) => k !== 'lead').map(([k, rr]) => h('button.x-btn.sm' + (k === a.role ? '.teal' : ''), { style: { flex: '0 0 auto', height: '32px' }, onclick: () => ag.setRole(a.id, k) }, rr.label))) : null),
     teamOf(a.role).length > 1 ? card(sec(`${r.label} team`, isTeamLead(a) ? tag('team lead', 't-teal') : h('button.x-link', { onclick: () => ag.makeTeamLead(a.id) }, 'Make team lead')), h('div', { style: { fontSize: '13px', color: 'var(--text2)' } }, teamOf(a.role).map((x) => x.name + (isTeamLead(x) ? ' (leads)' : '')).join(', ') + '. The team lead splits larger work into subtasks for the others.')) : null,
