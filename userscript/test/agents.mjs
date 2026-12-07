@@ -49,6 +49,16 @@ ok(/You lead the Network team[\s\S]*Network 2/.test(roleBrief(net)) && /Network 
 AGm.setTeamLead(net2.id); ok(AGm.isTeamLead(net2), 'the team lead can be changed');
 actor = net2.id; const sub = await T.task({ args: 'add Decode the chunk header @Network message:CHUNK' });
 ok(/assigned · Network\]/.test(sub.output) && /gave you task/.test(takeInbox(net.id)), 'the team lead hands out a subtask');
+// names with spaces, delete, release, wish duplicates
+actor = 'lead';
+await T.tell({ args: '@Network 2 look at CHUNK' }); ok(/look at CHUNK/.test(takeInbox(net2.id)), 'tell @Network 2 reaches Network 2');
+await T.tell({ args: '@"Network 2" again' }); ok(/again/.test(takeInbox(net2.id)), 'quoted names work');
+const t3 = await T.task({ args: 'add Duplicate one @Network 2 message:X' }); ok(/Network 2\]/.test(t3.output), 'task add assigns to Network 2: ' + t3.output);
+const nDup = Number(/#(\d+)/.exec(t3.output)[1]);
+await T.task({ args: 'assign ' + nDup + ' @Network 2' });
+const del = await T.task({ args: 'delete ' + nDup }); ok(/Deleted #/.test(del.output) && !AG.tasks.some((t) => t.n === nDup), 'task delete removes it');
+const nw = AG.wishes.length; await T.wish({ args: 'better header generator === text', sections: { text: 'short' } }); await T.wish({ args: 'Better header generator', sections: { text: 'a much longer description' } });
+ok(AG.wishes.length === nw + 1 && AG.wishes.at(-1).title === 'better header generator' && AG.wishes.at(-1).text === 'a much longer description', 'a repeated wish is kept once, with the fuller text');
 // Hark client
 const { makeHark } = await import('../src/hark.js');
 const reqs = []; let act = null;

@@ -29,7 +29,7 @@ import { setTeamLead, teamOf, teamLead, AG, loadAgents, saveAgents, makeAgentToo
 import * as KA from './keepalive.js';
 import { makeHark } from './hark.js';
 import * as WA from './wsagents.js';
-import { makeRunner, readChat, replyText, helperReady } from './apiagents.js';
+import { makeRunner, readChat, replyText, helperReady, createChat } from './apiagents.js';
 import { parseBlock as parseB, isDcBlock as isDcB } from './protocol.js';
 import { PAGER } from './protocol.js';
 
@@ -552,7 +552,7 @@ function wsEnv() {
       const cur = [...S.cards.values()].find((c) => c.current)?.current || lead.slice(-1)[0]?.cmds.map((c) => `${c.tool} ${c.args}`.trim()).join(' · ') || d;
       return { state, current: String(cur).slice(0, 120), round: lead.length, at: Date.now() };
     },
-    lockRefused: () => !!S.lockRefused, ka: { timeline: KA.timeline, totals: KA.totals, dur: KA.dur, screenHeld: KA.screenHeld },
+    lockRefused: () => !!S.lockRefused, newLeadChat, ka: { timeline: KA.timeline, totals: KA.totals, dur: KA.dur, screenHeld: KA.screenHeld },
     tests: { T: KA.T, TESTS: KA.TESTS, run: (id) => KA.runTest(id, { hark: HARK }) },
     hark: HARK, saveSettings: () => saveSettings(S.settings),
   };
@@ -643,6 +643,41 @@ async function resetAgentWork() {
   homeTodo = null; homeTodoAt = 0;
   toast(`Agent work removed: ${n.removed} entries deleted, ${n.restored} restored to the first scan; ${n.kept + n.restored} baseline entries kept.`);
   drawAll();
+}
+// ---------------- start over: move the lead to a new chat, or reset everything
+/** What a new lead chat needs to carry on: the team, open tasks, and what was done last. */
+function handover() {
+  const open = AG.tasks.filter((t) => t.state !== 'done');
+  const name = (id) => agentById(id)?.name || id || 'free';
+  const recent = (S.project.log || []).filter((l) => !l.agent).slice(-12).map((l) => '- ' + l.cmds.map((c) => `${c.tool} ${c.args}`.trim()).join(' · '));
+  return `\n\n## Carrying on from an earlier chat\nThis is a fresh chat for the same project; the knowledge store, headers and sources are all still there (\`todo\`, \`kb\`, \`activity\` in results show where things stand).` +
+    (workers().length ? `\nThe team: ${workers().map((a) => `${a.name} (${a.role})`).join(', ')}.` : '') +
+    (open.length ? `\nOpen tasks:\n${open.map((t) => `- #${t.n} [${t.state} · ${name(t.agent)}] ${t.title}${t.entity ? ' → ' + t.entity : ''}`).join('\n')}` : '') +
+    (recent.length ? `\nThe last commands the previous lead ran:\n${recent.join('\n')}` : '') +
+    `\nStart with \`todo\` and \`task\`, then carry on.`;
+}
+/**
+ * Open a new Arena Agent chat for the lead and switch this tab to it. `hard`: first remove all agent work (back to
+ * the first scan), the extra agents, tasks, claims, notes and questions; the tool wishes are kept.
+ */
+async function newLeadChat({ hard = false } = {}) {
+  const t = S.engine?.target; if (!t) return toast('Load the binary first.');
+  if (!(await helperReady())) return toast('Needs the page helper script (mac-decomp-page.user.js) to open a new chat.');
+  try {
+    S.paused = true;
+    if (hard) {
+      await resetAgentWork();
+      AG.list = AG.list.filter((a) => a.id === 'lead'); AG.tasks = []; AG.claims = {}; AG.inbox = {}; AG.asks = []; AG.seq = 1;
+      saveAgents(); syncFrames();
+    }
+    const lead = agentById('lead');
+    const text = brief({ projectId: S.project.id, info: t.info(), progress: S.project.progress(gameTotal(t)), headers: Object.keys(S.project.headers), focus: '' }) + (AG.list.length > 1 ? roleBrief(lead) : '') + (hard ? '' : handover());
+    toast(hard ? 'Reset done; opening a new chat for the lead…' : 'Opening a new chat for the lead…');
+    const { chatId } = await createChat(text);
+    S.project.outbox = null; S.project.autoSteps = 0; S.nudges = 0; saveProject(S.project, true);
+    await new Promise((r) => setTimeout(r, 600));
+    location.assign('/agent/' + chatId);
+  } catch (e) { S.paused = false; toast('Could not open a new chat: ' + (e.message || e)); }
 }
 let resetArmed = 0;
 function resetSection() {

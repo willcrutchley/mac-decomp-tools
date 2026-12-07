@@ -6,7 +6,7 @@
 export const KINDS = {
   file: { use: 'one source file of the original tree (.cpp/.mm): its layer, purpose, includes', notFor: 'a game data file or asset: that is a format, schema or layout', label: 'Source file', about: 'a .cpp/.mm of the original tree', fields: '{path, dir, layer, image, start, end, initialiser, includes:[header], notes}', refs: { includes: 'header' } },
   header: { use: "a reconstructed header's text (what check compiles)", notFor: 'type layouts: write those with type set; it generates the header', label: 'Header', about: 'a reconstructed header (the text `check` compiles)', fields: '{path, text, types:[type]}', refs: { types: 'type' } },
-  type: { use: "a C, C++ or Objective-C type's memory layout: fields with offsets, bases, vtable, enum values", notFor: 'a file or packet byte layout (format) or JSON data (schema)', label: 'Type', about: 'class, struct, union or enum (C++ or Objective-C)', fields: '{lang:"c++"|"objc", kind:"class"|"struct"|"union"|"enum", size, bases:[{name, offset}], fields:[{off, size, type, name, note, guess}], vtable:[{slot, fn, name}], values:[{name, value}], header}', refs: { bases: 'type', header: 'header' } },
+  type: { use: "a C, C++ or Objective-C type's memory layout: fields with offsets, bases, vtable, enum values", notFor: 'a file or packet byte layout (format) or JSON data (schema)', label: 'Type', about: 'class, struct, union or enum (C++ or Objective-C)', fields: '{lang:"c++"|"objc", kind:"class"|"struct"|"union"|"enum", size, bases:[{name, offset}], fields:[{off, size, type, name, note, guess}], vtable:[{slot, fn, name}], methods:["NetworkDevice() noexcept", "void send(const Packet& p)"], values:[{name, value}], header}', refs: { bases: 'type', header: 'header' } },
   function: { use: 'what one function does, its role and caveats, when that does not fit a note', notFor: 'anything a type, message or component entry can hold', label: 'Function', about: 'one function: what it does, signature, notes', fields: '{fn, signature, summary, notes}', refs: { fn: 'fn' } },
   component: { use: 'one ECS component (turbulenz::boundless::components::X): its packed (network) and persisted fields, versions, which systems use it', notFor: 'the C++ layout of the class (that is its type entry, linked by "type")', label: 'ECS component', about: 'a components:: type: packed fields, persistence, visibility', fields: '{type, packed:[{name, bits, type}], version, visibility, systems:[system], functions:[fn]}', refs: { type: 'type', systems: 'system', functions: 'fn' } },
   system: { use: 'one ECS system (a class registered with EntitySystems): update order, thread, the components it reads and writes', notFor: 'free functions or managers that are not systems', label: 'ECS system', about: 'update order, components read/written, thread', fields: '{order, thread, reads:[component], writes:[component], update:fn}', refs: { reads: 'component', writes: 'component', update: 'fn' } },
@@ -120,7 +120,25 @@ const ident = (s) => String(s || '').replace(/[^A-Za-z0-9_]/g, '_');
  * A compilable C++ header for a C++ type: padding made explicit and every documented offset asserted, so
  * compiling it proves the layout (`static_assert(offsetof(...))`). Objective-C types return their @interface.
  */
-export function typeHeader(t, name, { includes = [] } = {}) {
+/**
+ * Constructors and the destructor a class has in the binary, from its demangled symbols (the complete- and
+ * base-object variants demangle the same and count once): {ctors: ["", "int, float"], dtor: bool}.
+ * Itanium names carry no return types, so other methods can't be declared from symbols alone; agents record
+ * them in the type's "methods".
+ */
+export function specialMembers(name, prettyNames) {
+  const last = name.split('::').pop().replace(/<.*$/, '');
+  const ctor = name + '::' + last + '(', dtor = name + '::~' + last + '(';
+  const ctors = new Set(); let has = false;
+  for (const p of prettyNames) {
+    if (!p) continue;
+    if (p.startsWith(ctor)) { const args = p.slice(ctor.length).replace(/\)\s*(const)?\s*$/, ''); ctors.add(args === 'void' ? '' : args); }
+    else if (p.startsWith(dtor)) has = true;
+  }
+  return { ctors: [...ctors], dtor: has };
+}
+
+export function typeHeader(t, name, { includes = [], members = null } = {}) {
   if (t.lang === 'objc' && t.interface) return t.interface;
   const parts = name.split('::'); const last = parts.pop();
   const L = ['#pragma once', '#include <stdint.h>', '#include <stddef.h>'];
@@ -147,6 +165,24 @@ export function typeHeader(t, name, { includes = [] } = {}) {
       L.push(`  ${ty} ${ident(f.name)}${arr};${f.note || f.guess ? ' // ' + [f.guess ? 'guess' : '', f.note || ''].filter(Boolean).join(': ') : ''}`);
       at = f.off + (f.size || 0);
     }
+    const virt = (t.vtable || []).length > 0;
+    const declared = (t.methods || []).map((m) => String(typeof m === 'string' ? m : m.decl || '').trim()).filter(Boolean);
+    const has = (re) => declared.some((d) => re.test(d));
+    const esc = last.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const auto = [];
+    if (members) {
+      const builtin = (args) => args.split(',').every((x) => /^\s*((const|unsigned|signed|long|short|int|char|bool|float|double|void|wchar_t|size_t|u?int(8|16|32|64)_t)\s*)+[*&\s]*(const\s*)?[*&\s]*$/.test(x));
+      for (const args of members.ctors) {
+        // already recorded in "methods" (same number of parameters; recorded ones may name them)
+        const nArgs = (x) => (x.trim() ? x.split(',').length : 0);
+        if (declared.some((d) => { const m = new RegExp('^(explicit\\s+)?' + esc + '\\s*\\(([^)]*)\\)').exec(d); return m && nArgs(m[2]) === nArgs(args); })) continue;
+        // a constructor taking types the header may not declare stays a comment until recorded in "methods"
+        auto.push(!args || builtin(args) ? `  ${last}(${args});` : `  // ${last}(${args});  (record it in "methods" once its parameter types are declared)`);
+      }
+      if (members.dtor && !has(new RegExp('~' + esc + '\\s*\\('))) auto.push(`  ${virt ? 'virtual ' : ''}~${last}();`);
+    }
+    if (auto.length) L.push('', '  // constructors and destructor defined in the binary', ...auto);
+    if (declared.length) L.push('', '  // methods', ...declared.map((d) => '  ' + d.replace(/;?$/, ';')));
     L.push('};');
     const asserts = (t.fields || []).filter((f) => f.name && t.kind !== 'union');
     if (!(t.bases || []).length) for (const f of asserts) L.push(`static_assert(offsetof(${last}, ${ident(f.name)}) == ${f.off}, "${last}::${f.name} offset");`);

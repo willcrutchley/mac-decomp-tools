@@ -54,6 +54,7 @@ function askCard(env, a) {
 
 // ---------------------------------------------------------------- Agents
 const helperState = { ok: null, asking: false };
+let hardAt = 0; const hardArmed = () => Date.now() - hardAt < 8000;
 export function agentsScreen(env) {
   const AG = env.AG; const ag = env.agents;
   const working = AG.list.filter((a) => ['thinking', 'running tools', 'sending results', 'waiting for Arena'].includes(agentState(env, a)[0])).length;
@@ -79,6 +80,12 @@ export function agentsScreen(env) {
   }
   out.push(h('div', sec('Add an agent'), h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '14px' } }, Object.entries(ROLES).filter(([k]) => k !== 'lead').map(([k, r]) => h('button.x-btn.sm', { style: { flex: '0 0 auto' }, onclick: () => ag.add(k) }, '+ ' + r.label)))));
   out.push(h('div.x-row', { style: { margin: '0 4px 14px' } }, h('button.x-link', { onclick: () => env.push({ kind: 'sub', id: 'tasks' }) }, `Tasks (${AG.tasks.filter((t) => t.state !== 'done').length} open)`), h('span.x-grow'), h('button.x-link', { onclick: () => env.push({ kind: 'sub', id: 'wishes' }) }, `Tool wishes (${AG.wishes.length})`)));
+  out.push(h('div', sec('Start over'), card(
+    h('div.x-row', h('div.x-grow', h('div', { style: { fontSize: '14px', fontWeight: 600 } }, 'Move the lead to a new chat'), h('div', { style: { fontSize: '12px', color: 'var(--muted)' } }, 'Keeps everything; the new chat gets the brief and a handover (team, open tasks, last commands).')),
+      h('button.x-btn.sm', { style: { flex: '0 0 auto' }, onclick: () => env.newLeadChat({ hard: false }) }, 'Move')),
+    h('div', { style: { height: '1px', background: 'var(--line)' } }),
+    h('div.x-row', h('div.x-grow', h('div', { style: { fontSize: '14px', fontWeight: 600, color: 'var(--red)' } }, 'Hard reset'), h('div', { style: { fontSize: '12px', color: 'var(--muted)' } }, 'Removes all agent work (back to the first scan), the extra agents, tasks and notes, then starts the lead in a new chat. Tool wishes are kept.')),
+      h('button.x-btn.sm', { style: { flex: '0 0 auto', color: hardArmed() ? '#1A1206' : 'var(--red)', background: hardArmed() ? 'var(--red)' : '' }, onclick: () => { if (hardArmed()) { hardAt = 0; env.newLeadChat({ hard: true }); } else { hardAt = Date.now(); env.redraw(); setTimeout(() => env.redraw(), 8100); } } }, hardArmed() ? 'Tap again' : 'Reset')))));
   out.push(h('div.x-t2', { style: { margin: '0 4px 14px' } }, 'Each agent is an Arena chat in a frame on this page, sharing one engine and one knowledge store. They run while this page is open and in front; locking the phone pauses them at the end of their turn.'));
   return out;
 }

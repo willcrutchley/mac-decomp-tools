@@ -35,9 +35,9 @@ export const TOOLS = {
   wish: { args: '[<title>]', about: 'record tooling that would have made your job easier (a missing tool, a better output, a check that would have caught a mistake); `=== text` for details; no title lists the wishes', sections: ['text'] },
   ask: { args: 'yes|text|approve <question>', about: 'ask the user (on their phone when set up); the answer arrives with a later result, so keep working', sections: ['text'] },
   agents: { args: '', about: 'when several agents work on this binary: who they are, their parts and what each is doing' },
-  task: { args: '[list] | add <title> [@agent] [kind:name] | take <n> | done <n> [note] | drop <n> | assign <n> @agent', about: 'the shared plan between agents', sections: ['text'] },
+  task: { args: '[list] | add <title> [@agent] [kind:name] | take <n> | done <n> [note] | release <n> | delete <n>… | assign <n> @agent', about: 'the shared plan between agents', sections: ['text'] },
   claim: { args: '[<id> [minutes] [note] | release <id>…]', about: 'hold an entry while you work on it (writing one claims it for 20 minutes); no argument lists claims' },
-  tell: { args: '@agent|@all <message>', about: 'a short note to another agent, delivered with their next results', sections: ['text'] },
+  tell: { args: '@agent|@all <message> (names with spaces: @Network 2 or @"Network 2")', about: 'a short note to another agent, delivered with their next results', sections: ['text'] },
   todo: { args: '', about: 'what is least documented, ranked by size and how central it is: pick work here when no task is given' },
   export: { args: '', about: 'list the files the store exports (headers, Kaitai specs, protocol YAML, Markdown pages)' },
   steam: { args: '', about: 'Steam sign-in state, the chosen app/branch/depot/manifest and how many game files are on the device' },
@@ -175,6 +175,7 @@ You produce two things, and both must be work a team could keep and build on:
 | find code | \`find\` (functions), \`strings\`, \`xrefs\` (callers/callees), \`xrefs sel:<name>\` (Objective-C senders), \`tus\` / \`tu\` (source files) |
 | read code | \`disasm\`; \`class\`/\`vtable\`/\`hierarchy\` for C++ classes; \`objc\` for Objective-C classes |
 | document a C/C++/Objective-C memory layout (struct, class, union, enum) | \`type set\` + \`=== json\`; \`type <name>\` shows it and what the binary says; \`xref Type.field\` lists its users |
+| declare a class's methods in its generated header | \`type set\` with \`"methods": ["NetworkDevice() noexcept", "void Send(const Packet& p)"]\`; constructors and the destructor the binary defines are declared for you. Never hand-edit a generated header: the next \`type header\` overwrites it |
 | document a **binary file format or network payload** | \`ksy set <name>\` + \`=== ksy\` (a Kaitai spec, required), then \`ksy test <name> <asset>\` on a real file; readers and notes with \`kb set format\` |
 | document **JSON or msgpack data** (archetypes, settings, GUI) | \`kb set schema\` with a JSON Schema in \`"schema"\`; read the file with \`asset <path> json\` / \`msgpack\` first |
 | document an ECS component / system | \`kb set component <name>\` (packed and persisted fields, versions) / \`kb set system <name>\` (order, thread, reads, writes) |

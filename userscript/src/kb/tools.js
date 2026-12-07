@@ -1,7 +1,7 @@
 // Agent tools over the knowledge store. Every write is checked against the binary before it lands:
 // layouts against the field accesses seen in code (and the Objective-C metadata), headers by compiling them,
 // function references against the loaded images, prose links against the store.
-import { KINDS, entityId, parseId, refsOf, checkTypeShape, typeHeader, typeLayout, openQuestions, typeDeps, typeHeaderPath } from './model.js';
+import { KINDS, entityId, parseId, refsOf, checkTypeShape, typeHeader, specialMembers, typeLayout, openQuestions, typeDeps, typeHeaderPath } from './model.js';
 import { entityMarkdown, exportFiles } from './export.js';
 import { interfaceFor, decodeType } from '../../../engine/src/objc.js';
 import { loadCompiler, compileKsy, runParser, treeText } from './kaitai.js';
@@ -136,11 +136,18 @@ export function makeKbTools(env) {
     return null;
   }
 
+  /** The constructors and destructor the binary defines for a class (cached per name). */
+  const memberCache = new Map();
+  function membersOf(name) {
+    const t = ctx.engine?.target; if (!t?.functions) return null;
+    if (!memberCache.has(name)) memberCache.set(name, specialMembers(name, t.functions.map((f) => f.pretty)));
+    return memberCache.get(name);
+  }
   /** A type's header and those of the documented types it uses, recursively: {path: text}. */
   function headerTree(name, d, out = {}) {
     const deps = typeDeps(d, name, (id) => KB().resolve(id, 'type'));
     const path = typeHeaderPath(name);
-    out[path] = typeHeader(d, name, { includes: deps.filter((x) => x.data.lang !== 'objc').map((x) => typeHeaderPath(x.name)) });
+    out[path] = typeHeader(d, name, { includes: deps.filter((x) => x.data.lang !== 'objc').map((x) => typeHeaderPath(x.name)), members: membersOf(name) });
     for (const x of deps) if (x.data.lang !== 'objc' && !out[typeHeaderPath(x.name)]) headerTree(x.name, x.data, out);
     return out;
   }
