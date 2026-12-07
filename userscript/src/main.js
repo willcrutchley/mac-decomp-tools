@@ -397,6 +397,8 @@ async function scan() {
 function autoRespond(last, all, now) {
   // an extra agent's chat opened in this tab: the workspace already runs it in the background, so don't answer twice
   if (!S.worker && AG.list.some((x) => x.id !== 'lead' && x.chatId && location.pathname.includes(x.chatId))) { S.diag.auto = 'this is an extra agent’s chat: the workspace answers it in the background'; return; }
+  if (S.claim) { S.diag.auto = 'starting an agent’s chat in this tab'; return; }
+  if (!S.worker && A.isConversation() && S.project.leadPath !== location.pathname) { S.project.leadPath = location.pathname; save(); } // the lead's chat, to come back to
   if (last.user) { S.diag.auto = 'waiting for the AI'; return; }
   const text = last.el.textContent || '';
   if (!S.lastReply || S.lastReply.id !== last.id || S.lastReply.len !== text.length) S.lastReply = { id: last.id, len: text.length, changed: now };
@@ -643,6 +645,57 @@ async function resetAgentWork() {
   homeTodo = null; homeTodoAt = 0;
   toast(`Agent work removed: ${n.removed} entries deleted, ${n.restored} restored to the first scan; ${n.kept + n.restored} baseline entries kept.`);
   drawAll();
+}
+// ---------------- an agent's chat started through Arena's own message box (when the background start is refused)
+/** Open a new Agent chat in this tab, send the agent's brief through the message box, adopt the chat, come back. */
+async function startChatHere(id) {
+  const a = agentById(id); if (!a || a.id === 'lead') return;
+  if (!S.engine?.target) return toast('Load the binary first.');
+  await kvSet('claimAgent', { id, at: Date.now(), back: S.project.leadPath || (A.isConversation() ? location.pathname : null), sent: false });
+  toast(`Opening a new Agent chat for ${a.name}…`);
+  location.assign('/agent');
+}
+async function continueClaim() {
+  const c = await kvGet('claimAgent').catch(() => null);
+  if (!c || Date.now() - c.at > 10 * 60e3) { if (c) await kvSet('claimAgent', null); return; }
+  const a = agentById(c.id); if (!a) { await kvSet('claimAgent', null); return; }
+  S.claim = c;
+  const done = async (msg) => { S.claim = null; await kvSet('claimAgent', null); if (msg) toast(msg, null, 8000); };
+  if (!c.sent) {
+    if (A.isConversation()) { await done(`${a.name}’s chat wasn’t started: this tab didn’t open a new chat.`); return; }
+    for (let i = 0; i < 80 && (!A.findEditor() || !S.engine?.target); i++) await A.sleep(250);
+    if (!S.engine?.target) { await done('The binary did not load in time; try again.'); return; }
+    await A.ensureAgentMode(10000);
+    c.sent = true; c.sentAt = Date.now(); await kvSet('claimAgent', c);
+    toast(`Sending ${a.name}’s brief…`);
+    enqueue(RUNNER_BRIEF(a));
+  }
+  // the chat gets its address after the first message: adopt it, then go back to the lead
+  for (let i = 0; i < 240; i++) {
+    const m = /^\/agent\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/.exec(location.pathname);
+    if (m && !S.project.outbox) {
+      Object.assign(a, { chatId: m[1], path: m[0], lastSent: null, sentAt: Date.now(), waiting: true, briefed: true, backoffUntil: 0, fails: 0, handled: null, pending: null, sx: null, streamed: null });
+      a.status = { state: 'thinking', current: 'reading the brief', at: Date.now() };
+      saveAgents();
+      await done(`${a.name} is working in its new chat.`);
+      if (c.back && c.back !== location.pathname) { await A.sleep(1200); location.assign(c.back); }
+      return;
+    }
+    await A.sleep(500);
+  }
+  await done(`${a.name}’s brief didn’t go through; its chat wasn’t adopted. Try again, or paste a chat link on its page.`);
+}
+/** Put an agent in a chat the user made: a link or id of an Arena Agent chat. The brief is sent to it. */
+function useChat(id, link) {
+  const a = agentById(id); const m = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/.exec(String(link || ''));
+  if (!a || !m) return toast('Paste the link of an Arena Agent chat (arena.ai/agent/…).');
+  if (!S.engine?.target) return toast('Load the binary first.');
+  if (AG.list.some((x) => x.id !== id && x.chatId === m[1]) || location.pathname.includes(m[1]) && !a.chatId) return toast('That chat already belongs to another agent or is the lead’s.');
+  Object.assign(a, { chatId: m[1], path: '/agent/' + m[1], lastSent: null, waiting: false, briefed: true, backoffUntil: 0, fails: 0, handled: null, pending: null, sx: null, streamed: null });
+  // it needs its brief: send it as the first thing (as notes go to an idle agent)
+  deliver(a.id, RUNNER_BRIEF(a));
+  a.status = { state: 'starting', current: 'sending the brief to your chat', at: Date.now() }; saveAgents(); drawSheet();
+  toast(`${a.name} will use that chat; its brief goes there now.`);
 }
 // ---------------- start over: move the lead to a new chat, or reset everything
 /** What a new lead chat needs to carry on: the team, open tasks, and what was done last. */
@@ -1078,6 +1131,7 @@ const agentsApi = {
   pauseAll: (on) => { S.paused = on; for (const a of workers()) { a.paused = on; toFrame(a.id, { dc: 'pause', on }); } saveAgents(); drawAll(); },
   say: (id, text) => deliver(id, `**Note from the user:** ${text}`),
   openChat: (id) => { if (S.settings.agentFrames) { shownChat = id; syncFrames(); closeSheet(); layoutFrames(); } else { loadChatView(id); push({ kind: 'chat', id }); } },
+  startHere: (id) => startChatHere(id), useChat: (id, link) => useChat(id, link),
   quota: () => RUNNER.report(), share: () => BUDGET.share, stats: () => RUNNER.stats(),
   chatView: (id) => chatView[id] || null, reloadChat: (id) => loadChatView(id), helperReady,
   restart: (id) => { const a = agentById(id); if (!a) return; a.backoffUntil = 0; a.fails = 0; a.nudges = 0; a.handled = null; a.waiting = true; a.signal = true; a.status = { ...(a.status || {}), state: 'thinking', err: null }; saveAgents(); runAgents(); drawSheet(); },
@@ -1087,12 +1141,14 @@ const agentsApi = {
 };
 
 // ---------------- extra agents through Arena's chat requests (the default)
+function RUNNER_BRIEF(a) { const t = S.engine?.target; return brief({ projectId: S.project.id, info: t.info(), progress: S.project.progress(gameTotal(t)), headers: Object.keys(S.project.headers), focus: '' }) + roleBrief(a); }
 const RUNNER = makeRunner({
   paused: () => S.paused,
   runCmd: (agentId, c) => { if (!S.engine?.target) throw new Error('The binary is not loaded in the workspace yet.'); const t = tools(); if (!t[c.tool]) throw new Error(`Unknown tool "${c.tool}".`); return asActor(agentId, () => t[c.tool]({ args: c.args, sections: c.sections })).then((r) => { (S.project.log ||= []).push({ at: Date.now(), ms: 0, agent: agentId, cmds: [{ tool: c.tool, args: (c.args || '').slice(0, 80), summary: r.summary || '' }] }); if (S.project.log.length > 300) S.project.log.splice(0, S.project.log.length - 300); return r; }); },
   results: (agentId, list, pager) => { const n = PAGER.length; const m = resultsMessage(S.project.id, list, S.settings.resultBudget === 14000 ? 40000 : S.settings.resultBudget); pager.push(...PAGER.splice(n)); return m; },
   parse: (t) => parseB(t), isDc: (t, l) => isDcB(t, l),
-  brief: (a) => { const t = S.engine?.target; return brief({ projectId: S.project.id, info: t.info(), progress: S.project.progress(gameTotal(t)), headers: Object.keys(S.project.headers), focus: '' }) + roleBrief(a); },
+  brief: (a) => RUNNER_BRIEF(a),
+  _unused: (a) => { const t = S.engine?.target; return brief({ projectId: S.project.id, info: t.info(), progress: S.project.progress(gameTotal(t)), headers: Object.keys(S.project.headers), focus: '' }) + roleBrief(a); },
   nudge: (n) => nudgeMessage(n),
   count: () => workers().filter((a) => !a.paused).length,
   onChange: () => agentsRedraw(),
@@ -1183,6 +1239,7 @@ async function boot() {
   setInterval(() => { try { runAgents(); } catch (e) { console.error('[DC] agents', e); } }, 2500); // each agent is checked on its own; see apiagents.js for the pacing
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(runAgents, 500); });
   scan(); syncFrames();
+  continueClaim().catch((e) => { S.claim = null; console.error('[DC] claim', e); });
 }
 
 if (!window.__macDecomp) {
