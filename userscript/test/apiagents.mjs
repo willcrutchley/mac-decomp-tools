@@ -12,7 +12,8 @@ document.addEventListener('dc-page-req', (e) => {
   if (req.op === 'ping') result = { ok: true, meta: { timezone: 'Europe/London', arenaVisitId: 'v1', cx: 'c1' } };
   else if (req.op === 'token') result = { token: 'tok-' + req.args.action };
   else {
-    const { url, method, body } = req.args; const id = url.split('/')[3].split('?')[0];
+    const { url, method, body, headers } = req.args;
+    if (url.endsWith('/input') && !/^[0-9a-f-]{36}$/.test(headers?.['x-part-id'] || '')) { result = { status: 400, text: '{"error":"The input has no valid part ID."}' }; setTimeout(() => document.dispatchEvent(new dom.window.CustomEvent('dc-page-res', { detail: JSON.stringify({ id: req.id, ok: true, result }) })), 5); return; } const id = url.split('/')[3].split('?')[0];
     const c = (chats[id] ||= []);
     if (url.endsWith('/create-chat')) { const b = JSON.parse(body); const nid = 'chat-0'; posted.push({ create: b }); chats[nid] = [{ id: b.message.id, role: 'user', parts: b.message.parts, metadata: {} }, { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: script(1), state: 'done' }], metadata: { timing: { completedAt: Date.now() }, requiresReview: true } }]; result = { status: 200, text: JSON.stringify({ id: nid }) }; }
     else if (url.endsWith('/prewarm')) result = { status: 200, text: '{"ok":true}' };

@@ -45,7 +45,8 @@ export async function sendText(chatId, text, { lastUserMessageId = null, first =
   const body = { payload: { metadata: { timezone: meta.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone, ...(meta.arenaVisitId ? { arenaVisitId: meta.arenaVisitId } : {}), clientPlatform: 'web', submissionSource: 'chat_input', ...(meta.cx ? { cx: meta.cx } : {}), moveOnSend: true, recaptchaV3Token: token, timingInputId: id },
     message: { parts: [{ type: 'text', text }], id, role: 'user', metadata: lastUserMessageId ? { lastUserMessageId } : {} },
     chatId: `agent-runner:${chatId}`, trigger: 'submit-message', messageId: id }, kind: 'message' };
-  await api(`/api/chat/${chatId}/input`, { method: 'POST', body });
+  // Arena wants a part id with every message (a UUID; the page sends a new one each time)
+  await api(`/api/chat/${chatId}/input`, { method: 'POST', body, headers: { 'x-part-id': crypto.randomUUID ? crypto.randomUUID() : uuid7() } });
   return id;
 }
 /**
