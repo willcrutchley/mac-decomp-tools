@@ -1,5 +1,5 @@
 // dc tools for the downloaded game files: assets, asset, assetfetch, steam.
-import { S, ensureOnline, resolveFile, findFile, downloadFiles, readFile, codeFiles } from './session.js';
+import { S, ensureOnline, resolveFile, downloadFiles, readFile, codeFiles } from './session.js';
 import { isDir } from './manifest.js';
 import { hex } from './crypto.js';
 import { decodeMsgpack } from './msgpack.js';

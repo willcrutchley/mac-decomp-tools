@@ -1,7 +1,7 @@
 // Bundle the userscript (engine included) into one file for the Userscripts app.
 import { build } from 'esbuild';
 import fs from 'node:fs';
-const pkgVersion = '0.18.5';
+const pkgVersion = '0.19.0';
 import zlib from 'node:zlib';
 // Library manifest (which upstream functions were reproduced byte-for-byte), embedded gzip+base64.
 const man = fs.existsSync('../data/lib-manifest.json') ? fs.readFileSync('../data/lib-manifest.json') : Buffer.from('{}');
@@ -20,6 +20,7 @@ const banner = `// ==UserScript==
 // @match        https://steamcommunity.com/*
 // @run-at       document-idle
 // @inject-into  content
+// @noframes
 // @grant        GM.xmlHttpRequest
 // @grant        GM.getValue
 // @grant        GM.setValue
@@ -39,7 +40,14 @@ const banner = `// ==UserScript==
 // Bundles iced-x86 (MIT), @bjorn3/browser_wasi_shim (MIT/Apache-2.0), protobufjs (BSD-3-Clause), fflate (MIT), aes-js (MIT); Steam protocol schemas from SteamDatabase/Protobufs. Arena integration adapted from LearnHarness for Arena.
 `;
 fs.mkdirSync('dist', { recursive: true });
-await build({
+// The stand-in system headers the compiler uses (~260 KB of text) go into the script gzipped and are unpacked
+// when it starts; the engine source keeps them as plain text for Node.
+const { COMPAT_HEADERS } = await import('../engine/src/compat.js');
+const compatGz = zlib.gzipSync(Buffer.from(JSON.stringify(COMPAT_HEADERS)), { level: 9 }).toString('base64');
+const compactCompat = { name: 'compact-compat', setup(b) {
+  b.onLoad({ filter: /engine[\\/]src[\\/]compat\.js$/ }, () => ({ resolveDir: process.cwd(), contents: `import { gunzipSync, strFromU8 } from 'fflate';\nconst gz = ${JSON.stringify(compatGz)};\nexport const COMPAT_HEADERS = JSON.parse(strFromU8(gunzipSync(Uint8Array.from(atob(gz), (c) => c.charCodeAt(0)))));\n` }));
+} };
+await build({ plugins: [compactCompat],
   entryPoints: ['src/main.js'], bundle: true, format: 'iife', target: ['safari15'],
   outfile: 'dist/mac-decomp.user.js', banner: { js: banner }, legalComments: 'none', minify: true,
   define: { __VERSION__: JSON.stringify(pkgVersion) }, logLevel: 'info', charset: 'utf8', external: ['iconv-lite', 'zlib'], // KaitaiStream's Node-only paths (legacy encodings; zlib is replaced with fflate)

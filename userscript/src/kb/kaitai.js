@@ -41,8 +41,6 @@ export function loadCompiler(hooks) {
     return ksc;
   })().catch((e) => { compilerP = null; throw e; }));
 }
-export function setCompiler(ksc) { compilerP = Promise.resolve(ksc); }
-
 export function parseKsy(text) {
   let ksy;
   try { ksy = YAML.load(text); } catch (e) { throw new Error('YAML: ' + e.message.split('\n')[0]); }

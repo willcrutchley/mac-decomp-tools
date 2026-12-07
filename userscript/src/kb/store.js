@@ -170,7 +170,7 @@ export class KB {
     for (const e of this.map.values()) if (e.by === 'import') base.set(e.id, e);
     const counts = { kept: 0, restored: 0, removed: 0 };
     for (const e of this.map.values()) { if (e.by === 'import') counts.kept++; else if (base.has(e.id)) counts.restored++; else counts.removed++; }
-    for (const [id, e] of base) if (!this.map.has(id)) counts.restored++;
+    for (const id of base.keys()) if (!this.map.has(id)) counts.restored++;
     await this.backend.clear();
     this.map.clear(); this.logEntries = []; this.seq = 0;
     for (const e of base.values()) { this.map.set(e.id, e); await this.backend.put(e); }

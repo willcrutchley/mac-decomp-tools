@@ -3,7 +3,7 @@ import { kvGet, kvSet } from './store.js';
 import { PAGER } from './protocol.js';
 import { LIBS, libById, classifyAll, classify, CATEGORY, libManifest, libReproduced, LIB_INCLUDE, libHeaderIndex, COMPILERS } from './libs.js';
 import { interfaceFor, protocolFor } from '../../engine/src/objc.js';
-import { buildClasses, splitTop, parseFunctionName, stripTemplateArgs } from '../../engine/src/classes.js';
+import { buildClasses, parseFunctionName, stripTemplateArgs } from '../../engine/src/classes.js';
 import { fetchLibSource, libSourceGet, libSourceState } from './assets.js';
 import { makeAssetTools } from './steam/assettools.js';
 import { makeKbTools } from './kb/tools.js';
@@ -33,7 +33,7 @@ export function makeTools(ctx) {
 
   // ctx: {engine, project, save(), onProgress(label, f)}
   const T = () => {
-    if (!ctx.engine?.target) throw new Error('No binary loaded on the device yet (Setup → Load binary).');
+    if (!ctx.engine?.target) throw new Error('No binary loaded on the device yet (DC → More → Settings → Load binary).');
     return ctx.engine.target;
   };
   // Which library each function belongs to (computed once per loaded binary).
@@ -43,7 +43,6 @@ export function makeTools(ctx) {
     return (t.libTags ||= classifyAll(t.functions));
   };
   const libOf = (f) => libTags().get(f.name) || null;
-  let classDB = null;
   const CDB = async () => {
     const t = T();
     if (t.classDB) return t.classDB;
@@ -70,7 +69,6 @@ export function makeTools(ctx) {
 
   // ---- translation units: the linker lays each .o out contiguously in link order, and clang emits a
   // file's static initialiser (__GLOBAL__sub_I_<file>) after all of that file's functions ----
-  let tuCache = null;
   function sourcePaths() {
     const t = T(), c = t.cstring; if (!c) return [];
     const u8 = t.m.u8, out = [], dec = new TextDecoder();
@@ -163,7 +161,7 @@ export function makeTools(ctx) {
     },
 
     async image({ args }) {
-      const e = ctx.engine; if (!e?.target) throw new Error('No binary loaded on the device yet (Setup → Load binary).');
+      const e = ctx.engine; if (!e?.target) throw new Error('No binary loaded on the device yet (DC → More → Settings → Load binary).');
       const words = (args || '').trim().split(/\s+/).filter(Boolean);
       const flags = {}; const q = words.filter((w) => { const m = /^(opt|lang)=(\S+)$/.exec(w); if (m) { flags[m[1]] = m[2]; return false; } return true; }).join(' ');
       if (q) e.useImage(q);
@@ -173,7 +171,7 @@ export function makeTools(ctx) {
         const pf = imageProfile(t);
         return `${e.target === t ? '* ' : '  '}${n.padEnd(22)} ${i.kind.padEnd(10)} ${String(i.functions).padStart(7)} functions  built ${pf.opt} ${pf.lang}  ${i.id || ''}${t.m.fat ? '  [universal: ' + t.m.fat.arches.join('/') + ', using x86_64]' : ''}${lib}`;
       });
-      return { output: (q ? `Now working on ${q}. Every tool (find, disasm, xrefs, check, objc, classes…) uses it until you switch back with \`image main\`.\n\n` : '') + rows.join('\n') + (e.images.size < 2 ? '\n\nOnly the main binary is loaded. The user can add the launcher (Contents/MacOS/boundless) and other binaries in DC → Setup or from DC → Assets.' : ''), summary: q ? 'switched to ' + q : `${e.images.size} images` };
+      return { output: (q ? `Now working on ${q}. Every tool (find, disasm, xrefs, check, objc, classes…) uses it until you switch back with \`image main\`.\n\n` : '') + rows.join('\n') + (e.images.size < 2 ? '\n\nOnly the main binary is loaded. The user can add the launcher (Contents/MacOS/boundless) and other binaries in DC → More → Settings or from More → Assets.' : ''), summary: q ? 'switched to ' + q : `${e.images.size} images` };
     },
 
     async more() {
@@ -206,7 +204,6 @@ export function makeTools(ctx) {
       }
       const f = t.resolveFunction(args);
       const callerIdx = new Set([...(x.callers[f.name] || []), ...((f.aliases || []).flatMap((a) => x.callers[a] || []))]);
-      const callers = [...callerIdx].map((k) => t.functions[k]).slice(0, 40);
       const callees = t.callees(f).slice(0, 60);
       // An Objective-C method is reached by message sends, not calls: list who sends its selector.
       const om = /^[-+]\[\S+ (\S+)\]$/.exec(f.name);
@@ -229,7 +226,7 @@ export function makeTools(ctx) {
 
     async tu({ args }) {
       const q = (args || '').trim(); if (!q) throw new Error('usage: tu <file.cpp | function>');
-      const t = T(), { tus, byFn, paths } = tuMap();
+      const t = T(), { tus, byFn } = tuMap();
       let u = tus.find((x) => x.file.toLowerCase() === q.toLowerCase()) || tus.find((x) => x.file.toLowerCase().startsWith(q.toLowerCase().replace(/\.(cpp|mm|cc)$/, '') + '.'));
       if (!u) { const f = t.resolveFunction(q); u = byFn.get(t.functions.indexOf(f)); }
       if (!u) throw new Error(`No source file found for "${q}".`);

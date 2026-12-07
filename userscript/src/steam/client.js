@@ -1,6 +1,6 @@
 import { CM, EMSG, eresultName } from './cm.js';
 import { dec } from './proto.js';
-import { rsaEncrypt, b64, adler32, hex, unhex, decryptChunk } from './crypto.js';
+import { rsaEncrypt, b64, adler32, hex, decryptChunk } from './crypto.js';
 import { parseKV } from './kv.js';
 import { parseManifest } from './manifest.js';
 import { vzipDecode } from './lzma.js';

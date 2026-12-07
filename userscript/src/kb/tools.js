@@ -1,7 +1,7 @@
 // Agent tools over the knowledge store. Every write is checked against the binary before it lands:
 // layouts against the field accesses seen in code (and the Objective-C metadata), headers by compiling them,
 // function references against the loaded images, prose links against the store.
-import { KINDS, entityId, parseId, refsOf, checkTypeShape, typeHeader, specialMembers, typeLayout, openQuestions, typeDeps, typeHeaderPath } from './model.js';
+import { KINDS, entityId, refsOf, checkTypeShape, typeHeader, specialMembers, typeLayout, openQuestions, typeDeps, typeHeaderPath } from './model.js';
 import { entityMarkdown, exportFiles } from './export.js';
 import { interfaceFor, decodeType } from '../../../engine/src/objc.js';
 import { loadCompiler, compileKsy, runParser, treeText } from './kaitai.js';
@@ -342,7 +342,7 @@ export function makeKbTools(env) {
 
     async vtable({ args }) {
       const a = (args || '').trim(); if (!a) throw new Error('usage: vtable <class>');
-      const db = await CDB(); const c = db.resolve(a); const t = T();
+      const db = await CDB(); const c = db.resolve(a);
       const sl = db.slots(c);
       if (!sl.length) return { output: `${c.name} has no vtable in this binary${c.polymorphic ? ' (polymorphic, but its vtable was not found)' : ' (not polymorphic)'}.`, summary: 'no vtable' };
       const desc = db.descendants(c).slice(0, 30).map((d) => db.classes.get(d.name)).filter(Boolean);

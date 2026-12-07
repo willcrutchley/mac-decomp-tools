@@ -49,4 +49,3 @@ export function parseManifest(zipBytes, depotKey) {
   };
 }
 export const isDir = f => (f.flags & 0x40) !== 0;
-export const isExec = f => (f.flags & 0x20) !== 0;

@@ -254,15 +254,6 @@ export async function fetchLibSource(lib, progress = () => {}) {
   return n;
 }
 
-/** Files picked from the Files app (a zip is not supported on iOS here; pick .c/.h files). */
-export async function installLibFiles(id, fileList) {
-  const src = (await kvGet('libsrc:' + id)) || {};
-  for (const f of fileList) src[f.webkitRelativePath || f.name] = await f.text();
-  await kvSet('libsrc:' + id, src);
-  await kvSet('libsrcstamp:' + id, 'manual'); // picked by hand: kept as is, never replaced automatically
-  return Object.keys(src).length;
-}
-
 /**
  * Stored source of a library, or null when there is none or it does not carry the stamp this build
  * of the script expects (downloaded with an older pin, patch or unverified): callers then download it again.

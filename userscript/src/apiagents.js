@@ -4,8 +4,7 @@
 //
 // Arena wants a reCAPTCHA token with every message, which only its own page code can make; the page helper
 // userscript (tools/mac-decomp-page.user.js) answers token and request calls over DOM events.
-import { AG, agentById, saveAgents, takeInbox } from './agents.js';
-const takeInboxPeek = (id) => (AG.inbox[id] || []).length > 0;
+import { AG, saveAgents, takeInbox } from './agents.js';
 
 // ---------------------------------------------------------------- the page helper
 let reqSeq = 0; const waiting = new Map();
@@ -82,7 +81,6 @@ export const BUDGET = {
 };
 /** The runner's own requests, newest last (route, status, ms, size), for the Agents screen and diagnostics. */
 export const NETLOG = [];
-export function spacing(route) { return BUDGET.interval(route); }
 
 // ---------------------------------------------------------------- Arena's chat requests
 export const uuid7 = (now = Date.now()) => {
@@ -117,7 +115,6 @@ export const ORDER = { get first() { try { return localStorage.getItem('dc:arena
  */
 export async function readChat(chatId, hint = null) {
   const base = `/api/chat/${chatId}?recoverRun=false`;
-  const minId = (ms) => ms.reduce((x, m) => (m.id < x ? m.id : x), ms[0]?.id || '');
   if (ORDER.first === 'oldest' && hint?.cursor) {
     // start from the page that was newest last time and walk forward to the end
     let page = await api(base + '&cursor=' + encodeURIComponent(hint.cursor)); let cursor = hint.cursor; const pages = [page.messages || []]; let n = 1;
@@ -417,7 +414,7 @@ export function makeRunner(deps) {
     const streamWorks = STATS.streamed > 0;
     const due = (a) => !R.busy.has(a.id) && (a.signal || (!streamWorks && a.leafChanged) || now - (a.readAt || 0) > waitFor(a));
     const toRead = waiting.filter(due).sort((x, y) => (y.signal ? 2 : y.leafChanged ? 1 : 0) - (x.signal ? 2 : x.leafChanged ? 1 : 0) || (x.readAt || 0) - (y.readAt || 0))[0];
-    if (toRead && BUDGET.can('chat')) { a_leafReset(toRead); jobs.push(readAndAct(toRead).catch((e) => fail(toRead, e))); }
+    if (toRead && BUDGET.can('chat')) { toRead.leafChanged = false; jobs.push(readAndAct(toRead).catch((e) => fail(toRead, e))); }
     else {
       const toCheck = waiting.filter((a) => !R.busy.has(a.id) && !a.leafBroken && !due(a)).sort((x, y) => (x.leafAt || 0) - (y.leafAt || 0))[0];
       if (toCheck && !streamWorks && BUDGET.can('leaf')) {
@@ -427,7 +424,6 @@ export function makeRunner(deps) {
     }
     return Promise.all(jobs);
   };
-  const a_leafReset = (a) => { a.leafChanged = false; };
   R.report = () => BUDGET.report();
   R.stats = () => ({ ...STATS, review: REVIEW.mode, reviewAnswered: REVIEW.answered, reviewSkipped: REVIEW.skipped });
   R.netlog = () => NETLOG.slice();

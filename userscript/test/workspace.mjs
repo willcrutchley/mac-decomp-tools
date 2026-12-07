@@ -7,6 +7,7 @@ const w = dom.window;
 w.indexedDB = globalThis.indexedDB; w.IDBKeyRange = globalThis.IDBKeyRange;
 w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 const errors = []; w.addEventListener('error', (e) => errors.push(e.message)); w.console.error = (...a) => errors.push(a.join(' '));
+Object.assign(w, { TextDecoder, TextEncoder });
 w.eval(fs.readFileSync('dist/mac-decomp.user.js', 'utf8'));
 await new Promise((r) => setTimeout(r, 1500));
 const hosts = () => [...w.document.querySelectorAll('*')].filter((e) => e.shadowRoot);
@@ -27,30 +28,17 @@ for (const label of ['Network', 'Keep running', 'Status on the lock screen', 'De
 }
 // agents: add one, open its page, open Tasks
 find('.bnav button', /Agents/)?.click(); await new Promise((r) => setTimeout(r, 200));
-find('.ws button', /Use frames instead/)?.click(); await new Promise((r) => setTimeout(r, 200));
 find('.ws button', /\+ Network/)?.click(); await new Promise((r) => setTimeout(r, 400));
 ok(/Network[\s\S]*(starting|not open)/.test(find('.ws').textContent), 'adding an agent lists it');
-ok(!!w.document.querySelector('[data-dc-host=frames] iframe'), 'its chat opens in a frame');
+ok(!w.document.querySelector('iframe'), 'no frames: its chat runs in the background');
 [...hosts()].flatMap((hst) => [...hst.shadowRoot.querySelectorAll('.ws .x-card.tight')]).find((c) => /^Network/.test(c.textContent.trim()))?.click(); await new Promise((r) => setTimeout(r, 200));
-ok(/Its part[\s\S]*Holding/.test(find('.ws').textContent), 'agent page');
+ok(['Its part', 'Holding', 'Start its chat here', 'Use this chat'].every((x) => find('.ws').textContent.includes(x)), 'agent page, with starting its chat here or using a pasted chat');
 find('.bnav button', /Agents/)?.click(); await new Promise((r) => setTimeout(r, 100)); find('.bnav button', /Agents/)?.click(); await new Promise((r) => setTimeout(r, 200));
 find('.ws button', /^Tasks/)?.click(); await new Promise((r) => setTimeout(r, 200));
 ok(/Tasks[\s\S]*Needs you/.test(find('.ws').textContent), 'tasks page');
-// the frame protocol: hello → role with the brief; status; notes
-{
-  const f = w.document.querySelector('[data-dc-host=frames] iframe'); const fw = f.contentWindow; const got = [];
-  fw.postMessage = (m) => got.push(m);
-  const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data, origin: 'https://arena.ai', source: fw }));
-  send({ dc: 'hello', path: '/' }); await new Promise((r) => setTimeout(r, 100));
-  ok(!got.some((m) => m.dc === 'role') && got.some((m) => m.dc === 'waiting'), 'a frame waits for its part until the binary is loaded');
-  send({ dc: 'status', state: 'thinking', current: 'disasm Foo', round: 3, path: '/c/abcdef123' }); await new Promise((r) => setTimeout(r, 100));
-  find('.bnav button', /Agents/)?.click(); await new Promise((r) => setTimeout(r, 700));
-  ok(/thinking[\s\S]*disasm Foo/.test(find('.ws').textContent), 'its status shows on the Agents screen');
-  send({ dc: 'run', rid: 7, cmd: { tool: 'agents', args: '' } }); await new Promise((r) => setTimeout(r, 200));
-  ok(got.some((m) => m.dc === 'reply' && m.rid === 7), 'a command from the frame gets a reply');
-  send({ dc: 'inbox', rid: 8 }); await new Promise((r) => setTimeout(r, 100));
-  ok(got.some((m) => m.dc === 'reply' && m.rid === 8), 'its notes can be collected');
-}
+// the Agents screen: allowance, request log, Start over
+find('.bnav button', /Agents/)?.click(); await new Promise((r) => setTimeout(r, 200));
+ok(/What the agents asked Arena[\s\S]*Copy diagnostics[\s\S]*Start over[\s\S]*Hard reset/.test(find('.ws').textContent), 'Agents screen: request log, diagnostics and start over');
 // reset: armed by the first tap, done by the second
 find('.bnav button', /More/)?.click(); await new Promise((r) => setTimeout(r, 100));
 [...hosts()].flatMap((hst) => [...hst.shadowRoot.querySelectorAll('.ws .x-list > button')]).find((b) => b.textContent.startsWith('Settings'))?.click(); await new Promise((r) => setTimeout(r, 200));

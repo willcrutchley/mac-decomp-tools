@@ -3,9 +3,9 @@
 // with inheritance, layout and vtable), ECS (components, systems, matrix), Network (messages, flows, states),
 // and More (formats with Kaitai, game data, GUI layouts, render, console catalogue, assets).
 import { h } from './ui.js';
-import { KINDS, typeLayout, typeHeader, typeDeps, typeHeaderPath, parseId, refsOf } from './kb/model.js';
+import { KINDS, typeLayout, typeHeader, typeDeps, typeHeaderPath } from './kb/model.js';
 import { ecsMatrix } from './kb/catalogue.js';
-import { loadCompiler, compileKsy, runParser } from './kb/kaitai.js';
+import { loadCompiler, compileKsy } from './kb/kaitai.js';
 import { decodeMsgpack } from './steam/msgpack.js';
 
 // ---------------------------------------------------------------- design tokens (from the canvas)
@@ -279,7 +279,6 @@ export function classPage(env, name) {
   const full = e?.name || c?.name || name;
   const d = e?.data || {};
   const bases = d.bases?.length ? d.bases : (c ? c.bases.map((b) => ({ name: b.name, offset: b.offset || 0 })) : []);
-  const ancestors = c ? db.ancestors(c).filter((a) => a.depth === 0 || true).map((a) => a.name) : bases.map((b) => b.name);
   const chain = []; { let cur = c; const seen = new Set(); while (cur && cur.bases.length && chain.length < 6) { const b = cur.bases[0].name; if (seen.has(b)) break; seen.add(b); chain.unshift(b); cur = db.classes.get(b); } if (!c) chain.push(...bases.map((b) => b.name)); }
   const derived = d.derived?.length ? d.derived : c ? c.derived : [];
   const slots = d.vtable?.length ? d.vtable : c && db ? db.slots(c).map((x) => ({ slot: x.i, name: x.text, owner: x.owner })) : [];
@@ -562,7 +561,6 @@ export function assetsSummary(env) {
   const SS = env.steam; const s = SS.S; const imgs = env.images();
   const bins = (s.manifest?.files || []).filter((f) => /\/MacOS\/[^/]+$|\.dylib$/.test(f.name));
   const asked = env.asked();
-  const files = (s.manifest?.files || []).filter((f) => !/\/$/.test(f.name) && f.size).slice(0, 0);
   const st = env.storage();
   return [head('Assets', `Steam · ${s.app?.name || 'Boundless'} (app ${s.appId || 324510})`),
     card(h('div.x-row', h('span', { style: { fontSize: '13px', fontWeight: 600 } }, s.account || s.remembered?.account || 'not signed in'), h('span.x-grow'), tag(s.signedIn ? 'signed in' : s.remembered ? 'saved sign-in' : 'signed out', s.signedIn ? 't-teal' : 't-muted')),

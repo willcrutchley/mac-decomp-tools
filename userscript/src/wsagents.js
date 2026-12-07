@@ -24,7 +24,7 @@ export const agentState = (env, a) => {
   if (a.paused || (a.id === 'lead' && env.S.paused)) return STATE.paused;
   if (a.id === 'lead' && env.leadStatus) a.status = env.leadStatus(); // the lead is the chat on screen: read its state live
   const s = a.status || {};
-  if (a.id !== 'lead' && (!s.at || Date.now() - s.at > 60000)) return env.S.settings.agentFrames ? (env.agents.framesOn() ? STATE.starting : STATE.offline) : env.target() ? STATE.starting : STATE.offline;
+  if (a.id !== 'lead' && (!s.at || Date.now() - s.at > 60000)) return env.target() ? STATE.starting : STATE.offline;
   return STATE[s.state] || STATE.waiting;
 };
 
@@ -59,23 +59,22 @@ export function agentsScreen(env) {
   const AG = env.AG; const ag = env.agents;
   const working = AG.list.filter((a) => ['thinking', 'running tools', 'sending results', 'waiting for Arena'].includes(agentState(env, a)[0])).length;
   const allPaused = env.S.paused && AG.list.every((a) => a.id === 'lead' || a.paused);
-  const frame = env.tests.T.results.frame;
   const out = [head('Agents', `${AG.list.length} agent${AG.list.length === 1 ? '' : 's'} · side by side in this page`, h('span', { style: { fontSize: '12px', color: env.ka.screenHeld() ? 'var(--teal)' : 'var(--muted)', border: '1px solid var(--line)', borderRadius: '8px', padding: '5px 8px' } }, env.ka.screenHeld() ? 'Screen on' : 'Screen may sleep')),
     card(h('div.x-row', dot(allPaused ? 'var(--muted)' : 'var(--teal)'), h('span', { style: { fontSize: '13px', fontWeight: 600, color: allPaused ? 'var(--muted)' : 'var(--teal)' } }, allPaused ? 'All paused' : `${working} working`), h('span.x-grow'), h('span.x-m12', '1 engine, shared')),
       h('div.x-row', h('button.x-btn', { onclick: () => ag.pauseAll(!allPaused) }, allPaused ? 'Resume all' : 'Pause all'), h('button.x-btn.amber', { onclick: () => env.go('home') }, 'Give the lead a task')))];
-  if (AG.list.length > 1 && !env.S.settings.agentFrames) {
+  if (AG.list.length > 1) {
     if (helperState.ok === null && !helperState.asking) { helperState.asking = true; env.agents.helperReady().then((v) => { helperState.ok = v; helperState.asking = false; env.redraw(); }); }
     if (helperState.ok === false) out.push(card(h('div', { style: { fontSize: '13px', color: 'var(--red)', lineHeight: 1.45 } }, 'Extra agents need the page helper script (mac-decomp-page.user.js) installed next to this one: it gets the token Arena asks for with each message. Install it, then reload this page.'), h('button.x-link', { onclick: () => { helperState.ok = null; env.redraw(); } }, 'Check again')));
     if (!env.target()) out.push(card(h('div.x-t2', 'Extra agents start once the binary is loaded in the workspace.')));
   }
-  if (AG.list.length > 1 && !env.S.settings.agentFrames && env.agents.quota) {
+  if (AG.list.length > 1) {
     const q = env.agents.quota();
     if (q.length) out.push(card(sec('Arena allowance', chip(`agents use ${Math.round(env.agents.share() * 100)}% of what’s left`)),
       q.map((x) => h('div.x-row', h('span.x-grow', { style: { fontSize: '13px', color: x.held ? 'var(--amber)' : 'var(--text2)' } }, x.name + (x.held ? ' (holding off)' : '')), h('span.x-m12', `${x.remaining}${x.limit ? ' of ' + x.limit : ''} left until ${new Date(x.reset).toTimeString().slice(0, 5)} · at most every ${x.every} s`))),
       (() => { const st = env.agents.stats(); return st.streamed + st.reads ? h('div.x-m12', `replies picked up: ${st.streamed} from live updates (free), ${st.reads} by reading the chat`) : null; })(),
       (() => { const st = env.agents.stats(); return h('div.x-m12', st.review === 'always' ? `Arena’s check-ins: answered on every reply (a run didn’t start without one) · ${st.reviewAnswered} this session` : `Arena’s check-ins: answered only if a run stalls · ${st.reviewSkipped} skipped, ${st.reviewAnswered} answered this session`); })()));
   }
-  if (AG.list.length > 1 && !env.S.settings.agentFrames && env.agents.netlog) {
+  if (AG.list.length > 1) {
     const log = env.agents.netlog(); const recent = log.filter((x) => Date.now() - x.t < 600e3);
     const by = {}; for (const x of recent) { const k = x.route; by[k] ||= { n: 0, bad: 0 }; by[k].n++; if (x.status >= 400 || x.status === 0) by[k].bad++; }
     out.push(card(sec('What the agents asked Arena', chip('last 10 min')),
@@ -83,10 +82,7 @@ export function agentsScreen(env) {
       log.slice(-6).reverse().map((x) => h('div.x-m12', `${new Date(x.t).toTimeString().slice(0, 8)}  ${x.route}  ${x.status}  ${x.ms} ms${x.size ? '  ' + x.size + ' chars' : ''}`)),
       h('div.x-row', h('button.x-btn.sm', { onclick: () => { const t = env.agents.diagnostics(); navigator.clipboard?.writeText(t).then(() => env.toast('Copied the diagnostics. Paste them to Claude.'), () => { const b = new Blob([t], { type: 'application/json' }); const u = URL.createObjectURL(b); const l = h('a', { href: u, download: 'agents-diagnostics.json' }); document.body.append(l); l.click(); l.remove(); }); } }, 'Copy diagnostics'))));
   }
-  out.push(h('div.x-t2', { style: { margin: '0 4px 12px' } }, env.S.settings.agentFrames ? 'Extra agents run in frames (experimental).' : 'Extra agents are Arena Agent chats this page runs without opening them: only your lead’s chat is on screen.', ' ', h('button.x-link', { onclick: () => { env.S.settings.agentFrames = !env.S.settings.agentFrames; env.saveSettings(); env.redrawAll(); } }, env.S.settings.agentFrames ? 'Back to the default' : 'Use frames instead')));
-    if (env.S.settings.agentFrames && frame && frame.ok === false) out.push(card(h('div', { style: { fontSize: '13px', color: 'var(--amber)' } }, 'On this phone Arena did not open inside a frame: ' + frame.text + '. Other agents cannot run here; the lead keeps working on its own.'), h('button.x-link', { onclick: () => env.go('more', 'checks') }, 'Device checks')));
-  else if (env.S.settings.agentFrames && !frame && AG.list.length > 1) out.push(card(h('div.x-t2', 'Run the frame check once to confirm Arena opens inside a frame on this phone.'), h('button.x-btn.sm', { onclick: () => env.tests.run('frame') }, env.tests.T.running.frame || 'Run the check')));
-  for (const a of AG.list) {
+    for (const a of AG.list) {
     const [label, col] = agentState(env, a); const cl = claimsOf(a.id);
     out.push(h('div.x-card.tight', { style: { cursor: 'pointer', borderColor: col === 'var(--amber)' ? '#4A3A1E' : 'var(--line)' }, onclick: () => env.push({ kind: 'agent', id: a.id }) },
       h('div.x-row', dot(col), h('span', { style: { fontSize: '15px', fontWeight: 600 } }, a.name), h('span', { style: { fontSize: '12px', color: 'var(--muted)' } }, ROLES[a.role]?.label === a.name ? (ROLES[a.role]?.about || '').split(',')[0] : ROLES[a.role]?.label || a.role), h('span.x-grow'), h('span', { style: { fontSize: '12.5px', color: col } }, label)),
@@ -101,7 +97,7 @@ export function agentsScreen(env) {
     h('div', { style: { height: '1px', background: 'var(--line)' } }),
     h('div.x-row', h('div.x-grow', h('div', { style: { fontSize: '14px', fontWeight: 600, color: 'var(--red)' } }, 'Hard reset'), h('div', { style: { fontSize: '12px', color: 'var(--muted)' } }, 'Removes all agent work (back to the first scan), the extra agents, tasks and notes, then starts the lead in a new chat. Tool wishes are kept.')),
       h('button.x-btn.sm', { style: { flex: '0 0 auto', color: hardArmed() ? '#1A1206' : 'var(--red)', background: hardArmed() ? 'var(--red)' : '' }, onclick: () => { if (hardArmed()) { hardAt = 0; env.newLeadChat({ hard: true }); } else { hardAt = Date.now(); env.redraw(); setTimeout(() => env.redraw(), 8100); } } }, hardArmed() ? 'Tap again' : 'Reset')))));
-  out.push(h('div.x-t2', { style: { margin: '0 4px 14px' } }, 'Each agent is an Arena chat in a frame on this page, sharing one engine and one knowledge store. They run while this page is open and in front; locking the phone pauses them at the end of their turn.'));
+  out.push(h('div.x-t2', { style: { margin: '0 4px 14px' } }, 'Each extra agent is an Arena Agent chat this page runs in the background, sharing one engine and one knowledge store. Only the lead’s chat is on screen. They run while this page is open and in front; locking the phone pauses them.'));
   return out;
 }
 
@@ -112,12 +108,12 @@ export function agentPage(env, id) {
   const recent = env.kb.ready ? env.kb.history({ by: 'agent', limit: 200 }).filter((l) => (l.agent || 'lead') === a.id).slice(0, 6) : [];
   const say = h('input', { type: 'text', placeholder: `Tell ${a.name} something` });
   return [head(a.name, `${r.label} · round ${a.status?.round || 0}${a.path ? ' · ' + a.path.split('/').pop().slice(0, 8) : ''}`),
-    card(h('div.x-row', dot(col), h('span', { style: { fontSize: '13px', color: col } }, label), a.status?.at ? h('span.x-m12', '· ' + ago(a.status.at)) : null, h('span.x-grow'), a.id !== 'lead' ? h('button.x-link', { style: { fontSize: '13px' }, onclick: () => ag.openChat(a.id) }, 'Open its chat') : null),
+    card(h('div.x-row', dot(col), h('span', { style: { fontSize: '13px', color: col } }, label), a.status?.at ? h('span.x-m12', '· ' + ago(a.status.at)) : null, h('span.x-grow'), a.id !== 'lead' && a.chatId ? h('button.x-link', { style: { fontSize: '13px' }, onclick: () => ag.openChat(a.id) }, 'Open its chat') : null),
       a.status?.current ? h('div.x-m13', a.status.current) : null,
       a.status?.err ? h('div', { style: { fontSize: '12px', color: 'var(--red)' } }, a.status.err) : null,
       a.seen ? h('div.x-m12', `last check ${ago(a.seen.at)}${a.seen.check ? ' (' + a.seen.check + ')' : ''} · last read: ${a.seen.count} messages (${a.seen.pages} page${a.seen.pages === 1 ? '' : 's'}), newest ${a.seen.last}${a.seen.blocks != null ? `, ${a.seen.blocks} tool block${a.seen.blocks === 1 ? '' : 's'}` : ''}${a.seen.handled ? `, answered ${a.seen.handled}` : ''}${a.seen.events ? ', ' + a.seen.events : ''}`) : null,
       a.id !== 'lead' && ['error', 'limit', 'stopped', 'idle'].includes(a.status?.state) ? h('div.x-row', h('button.x-btn.sm', { onclick: () => env.agents.restart(a.id) }, 'Try now')) : null),
-    a.id !== 'lead' && !env.S.settings.agentFrames ? (() => {
+    a.id !== 'lead' ? (() => {
       const link = h('input', { type: 'text', placeholder: 'or paste an Agent chat link (arena.ai/agent/…)', autocapitalize: 'off', autocorrect: 'off', spellcheck: false });
       return card(sec(a.chatId ? 'Its chat' : 'Start its chat'),
         h('div', { style: { fontSize: '12.5px', color: 'var(--muted)', lineHeight: 1.4 } }, a.chatId ? 'To move it to another chat: start one here (this tab opens a new Agent chat, sends its brief, then comes back), or paste a chat you made.' : 'If starting its chat in the background fails (a captcha error), start it here: this tab opens a new Agent chat, sends the brief through Arena’s own message box, and comes back. Or make a chat yourself and paste its link.'),

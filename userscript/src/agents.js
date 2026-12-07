@@ -1,7 +1,6 @@
-// Several agents on one binary. The page you have open (the hub) is the lead's chat; other agents are Arena chats
-// opened in frames on the same page, so on an iPhone they all run while this one page is in front. They share one
-// engine and one knowledge store: a frame sends its commands here, the hub runs them as that agent and returns the
-// results. Agents coordinate through tasks, claims (a lease on an entry while an agent works on it), and short
+// Several agents on one binary. The page you have open is the lead's chat; the other agents are Arena Agent chats
+// this page runs in the background (apiagents.js). They share one engine and one knowledge store, and each
+// command runs as the agent that sent it. Agents coordinate through tasks, claims (a lease on an entry while an agent works on it), and short
 // messages to each other; they can ask the user a question (through Hark when it is set up, otherwise in the
 // workspace) and leave wishes for tooling that would have helped.
 import { kvGet, kvSet } from './store.js';
@@ -29,7 +28,7 @@ export async function loadAgents(projectId) {
   for (const x of w) if (!AG.wishes.some((y) => y.id === x.id)) AG.wishes.push(x);
 }
 let saveT = null;
-export function saveAgents() { clearTimeout(saveT); saveT = setTimeout(() => { const { onChange, ...s } = AG; kvSet(key, JSON.parse(JSON.stringify(s))).catch(() => {}); kvSet('wishes', AG.wishes).catch(() => {}); }, 300); AG.onChange(); }
+export function saveAgents() { clearTimeout(saveT); saveT = setTimeout(() => { const { onChange: _onChange, ...s } = AG; kvSet(key, JSON.parse(JSON.stringify(s))).catch(() => {}); kvSet('wishes', AG.wishes).catch(() => {}); }, 300); AG.onChange(); }
 
 export const agentById = (id) => AG.list.find((a) => a.id === id) || null;
 export const agentByName = (n) => { const s = String(n || '').replace(/^@/, '').replace(/^["']|["']$/g, '').trim().toLowerCase(); return AG.list.find((a) => a.name.toLowerCase() === s || a.id === s) || null; };

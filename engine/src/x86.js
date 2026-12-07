@@ -1,5 +1,5 @@
 // x86-64 disassembly with symbolisation and a normalised form for comparing functions.
-import * as iced from '../vendor/iced_x86.cjs';
+import * as iced from '../vendor/iced_x86.mjs';
 
 export const initX86 = (wasmBytes) => iced.initIced(wasmBytes);
 

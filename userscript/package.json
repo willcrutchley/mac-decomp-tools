@@ -9,6 +9,7 @@
   "devDependencies": {
     "esbuild": "^0.25.0",
     "fake-indexeddb": "^6.2.9",
+    "jsdom": "^26.1.0",
     "ws": "^8.23.1"
   },
   "dependencies": {

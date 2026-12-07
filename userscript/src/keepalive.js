@@ -3,9 +3,8 @@
 // iOS stops a page's scripts when the phone locks or Safari goes to the background, so nothing here pretends to
 // run while locked. What it does: hold the screen on while agents work (wake lock), show a black night screen with
 // one line per agent, stop after a set number of hours, and keep a heartbeat log so the user can see when the
-// agents ran, waited on Arena, or were asleep. The device checks answer, on this phone, whether Arena opens inside
-// a frame (several agents side by side), how long the page sleeps when locked (with and without a silent sound),
-// and whether a second tab keeps running.
+// agents ran, waited on Arena, or were asleep. The device checks measure, on this phone, how long the page sleeps
+// when locked (with and without a silent sound) and whether Hark reaches it.
 import { h, makeHost } from './ui.js';
 import { kvGet, kvSet } from './store.js';
 
@@ -90,10 +89,8 @@ export function silentAudio(on) {
 
 // ---------------------------------------------------------------- device checks
 export const TESTS = [
-  { id: 'frame', name: 'Arena inside Arena', how: 'Opens Arena in a frame on this page and checks the script starts in it. If it does, several agents can work side by side here.' },
   { id: 'lock', name: 'Running while locked', how: 'Ticks every second. Tap Run, lock the phone for about a minute, then come back.' },
   { id: 'lockaudio', name: 'Silent sound while locked', how: 'The same, with a silent sound playing (it stops music from other apps while it runs).' },
-  { id: 'tab', name: 'A second Safari tab', how: 'Opens a tab that ticks for two minutes. Come back to this tab after a minute; it measures how long that tab slept while hidden.' },
   { id: 'hark', name: 'Lock screen status (Hark)', how: 'Sends a test notification and starts the Live Activity. Needs the webhook in Status on the lock screen.' },
 ];
 export const T = { results: {}, running: {}, onChange: () => {} };
@@ -103,34 +100,12 @@ const done = (id, ok, text) => { delete T.running[id]; T.results[id] = { at: Dat
 /** Run a check. `hooks`: {hark} for the Hark check. */
 export async function runTest(id, hooks = {}) {
   if (T.running[id]) return;
-  if (id === 'frame') return frameTest();
   if (id === 'lock' || id === 'lockaudio') return lockTest(id);
-  if (id === 'tab') return tabTest();
   if (id === 'hark') {
     T.running.hark = 'sending'; T.onChange();
     try { await hooks.hark.notify({ title: 'Boundless decomp', body: 'Test from the decomp workspace: notifications reach this phone.' }); await hooks.hark.status({ state: 'done', status: 'Test', detail: 'The Live Activity works', progress: 1 }); done('hark', true, 'works'); }
     catch (e) { done('hark', false, e.message); }
   }
-}
-
-function frameTest() {
-  T.running.frame = 'opening Arena in a frame'; T.onChange();
-  const f = document.createElement('iframe');
-  f.src = location.origin + '/?dcprobe=1';
-  f.style.cssText = 'position:fixed;left:-10000px;top:0;width:390px;height:844px;border:0;';
-  let loaded = false, finished = false;
-  const fin = (ok, text) => { if (finished) return; finished = true; removeEventListener('message', on); f.remove(); done('frame', ok, text); };
-  const on = (ev) => { if (ev.source === f.contentWindow && ev.data?.dc === 'probe-hello') fin(true, ev.data.editor ? 'works' : 'works (no message box seen yet)'); };
-  addEventListener('message', on);
-  f.onload = () => { loaded = true; T.running.frame = 'loaded; waiting for the script'; T.onChange(); };
-  document.body.append(f);
-  setTimeout(() => {
-    let reason = 'Arena did not open in a frame (it refuses to be framed)';
-    if (loaded) {
-      try { const d = f.contentDocument; reason = d && d.body && d.body.childElementCount ? 'Arena opens in a frame, but the script does not start in it (check the userscript manager runs scripts in frames)' : 'Arena refused to draw in a frame'; } catch { reason = 'the frame is not readable'; }
-    }
-    fin(false, reason);
-  }, 25000);
 }
 
 function lockTest(id) {
@@ -154,31 +129,4 @@ function lockTest(id) {
   };
   document.addEventListener('visibilitychange', vis);
   setTimeout(() => { if (T.running[id]) { clearInterval(tick); document.removeEventListener('visibilitychange', vis); if (id === 'lockaudio') silentAudio(false); done(id, null, 'not finished: the phone was not locked within 10 minutes'); } }, 600e3);
-}
-
-function tabTest() {
-  const key = 'probe:tab:' + Date.now();
-  T.running.tab = 'second tab ticking: come back here after a minute';
-  T.onChange();
-  kvSet('probe:tab', key).catch(() => {});
-  window.open(location.origin + '/?dctab=' + encodeURIComponent(key), '_blank');
-  const back = async () => {
-    if (document.visibilityState !== 'visible') return;
-    await new Promise((r) => setTimeout(r, 1500));
-    const ticks = (await kvGet(key).catch(() => null)) || [];
-    if (ticks.length < 3) return; // the tab is still starting, or this is the moment the tab opened
-    document.removeEventListener('visibilitychange', back);
-    let gap = 0; for (let i = 1; i < ticks.length; i++) gap = Math.max(gap, ticks[i].t - ticks[i - 1].t);
-    const tail = Date.now() - ticks[ticks.length - 1].t; // it stops ticking once it is hidden and asleep
-    const slept = Math.max(gap, tail > 125e3 ? 0 : tail);
-    done('tab', slept < 6000, slept < 6000 ? 'kept running while hidden' : `slept while hidden (${Math.round(slept / 1000)} s without a tick)`);
-  };
-  document.addEventListener('visibilitychange', back);
-}
-
-/** In the probe tab: tick into the shared store for two minutes, then close. */
-export function runTabProbe(key) {
-  const ticks = []; const t0 = Date.now();
-  const iv = setInterval(() => { ticks.push({ t: Date.now(), v: document.visibilityState === 'visible' }); kvSet(key, ticks).catch(() => {}); if (Date.now() - t0 > 120e3) { clearInterval(iv); try { window.close(); } catch {} } }, 2000);
-  document.body.append(h('div', { style: { position: 'fixed', inset: '0', background: '#0D1015', color: '#E7ECF2', display: 'grid', placeItems: 'center', font: '16px -apple-system, system-ui', zIndex: 2147483647, padding: '24px', textAlign: 'center' } }, 'Decomp workspace check: this tab ticks for two minutes. Go back to the first tab now.'));
 }

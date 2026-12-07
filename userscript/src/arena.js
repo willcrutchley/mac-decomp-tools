@@ -57,10 +57,6 @@ export async function clearBlocker(timeout = 5000) {
   return !keepWorkingButton();
 }
 
-export const arenaModel = () => {
-  const t = document.querySelector('[data-perf-target="model_picker"]')?.textContent.trim();
-  return t && !/^model$/i.test(t) ? t : null;
-};
 export const arenaMode = () => document.querySelector('button[aria-label="Mode"]')?.textContent.trim() || null;
 /**
  * On a new chat, switch Arena's Mode selector (Chat / Agent) to Agent. It is a Radix select: open it with pointer
@@ -255,12 +251,6 @@ export function isBusy() {
   if (box && [...box.querySelectorAll('button,[role="button"]')].some((b) => isStop(b) && usable(b))) return true;
   if ([...document.querySelectorAll('[data-perf-target="send"]')].some((b) => isStop(b) && usable(b))) return true;
   return [...document.querySelectorAll('button[aria-label]')].some((b) => !isOurs(b) && isStop(b) && visible(b));
-}
-
-export function stopGeneration() {
-  const b = [...document.querySelectorAll('[data-perf-target="send"],button[aria-label]')].find((x) => isStop(x) && usable(x) && !isOurs(x));
-  if (b) { b.click(); return true; }
-  return false;
 }
 
 const disabled = (b) => b.disabled || b.getAttribute('aria-disabled') === 'true';

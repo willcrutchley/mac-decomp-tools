@@ -232,3 +232,7 @@ export const COMPILERS = {
 export const COMPILER_BASE = 'https://github.com/willcrutchley/mac-decomp-tools/releases/download/wasm-clang/';
 
 export const libById = (id) => LIBS.find((l) => l.id === id);
+
+/** Which library each function belongs to (cached on the target), and how many functions are the game's own. */
+export const libTagsOf = (t) => (t.libTags ||= classifyAll(t.functions));
+export const gameTotal = (t) => t.functions.length - [...libTagsOf(t).values()].length;
