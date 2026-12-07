@@ -6,7 +6,7 @@ const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://arena.ai/a
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, CustomEvent: dom.window.CustomEvent, addEventListener: dom.window.addEventListener.bind(dom.window), location: dom.window.location, localStorage: dom.window.localStorage });
 const ok = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) process.exitCode = 1; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const chats = {}; const posted = []; const count = {}; let fail429 = null; let nextChat = 0;
+const chats = {}; const posted = []; const count = {}; let fail429 = null; let nextChat = 0; let STREAM = null; const streamedIds = new Set();
 let script = (n) => n === 1 ? 'Taking on the network.\n\n```dc\nagents\ntask\n```' : 'All done, no tools this time.';
 const reply = (c, text, extra = {}) => c.push({ id: 'zz' + String(c.length).padStart(4, '0'), role: 'assistant', parts: [{ type: 'tool-web_search', state: 'output-available' }, { type: 'text', text, state: 'done' }], metadata: { timing: { completedAt: Date.now() }, ...extra } });
 document.addEventListener('dc-page-req', (e) => {
@@ -20,7 +20,10 @@ document.addEventListener('dc-page-req', (e) => {
     const { url, method, body, headers } = req.args; const id = (url.split('/')[3] || '').split('?')[0];
     if (kind === 'create') { const b = JSON.parse(body); const nid = 'chat' + nextChat++; posted.push({ create: b }); chats[nid] = [{ id: b.message.id, role: 'user', parts: b.message.parts, metadata: {} }]; reply(chats[nid], script(1), { requiresReview: true }); result = { status: 200, text: JSON.stringify({ id: nid }) }; }
     else if (kind === 'prewarm') result = { status: 200, text: '{"ok":true}' };
-    else if (kind === 'events') result = { status: 200, text: 'id: 9\ndata: {"type":"finish"}\n\n' };
+    else if (kind === 'events') { const c = chats[id] || []; const last = c.at(-1); const lastId = Number((req.args.headers?.['last-event-id']) || 0);
+      if (STREAM && last?.role === 'assistant' && !streamedIds.has(last.id)) { streamedIds.add(last.id); const t = last.parts.find((p) => p.type === 'text').text; const half = Math.floor(t.length / 2); const ev = [{ type: 'start', messageId: last.id }, { type: 'text-start', id: 'p1' }, { type: 'text-delta', id: 'p1', delta: t.slice(0, half) }, { type: 'text-delta', id: 'p1', delta: t.slice(half) }, { type: 'text-end', id: 'p1' }, { type: 'finish' }];
+        result = { status: 200, text: ev.map((x, i) => `id: ${lastId + i + 1}\ndata: ${JSON.stringify(STREAM === 'wrapped' ? { chunk: x } : x)}\n\n`).join('') }; }
+      else result = { status: 200, text: '' }; }
     else if (kind === 'leaf') result = { status: 200, text: JSON.stringify({ leafMessageId: chats[id]?.at(-1)?.id || null }), rl: { limit: 1200, remaining: 1100, reset: Math.round(Date.now() / 1000) + 3000 } };
     else if (kind === 'review') { posted.push({ review: JSON.parse(body) }); result = { status: 200, text: '{"success":true}' }; }
     else if (kind === 'input') {
@@ -60,7 +63,7 @@ ok(/### agents[\s\S]*### task/.test(res.payload.message.parts[0].text) && res.pa
 await run(8);
 ok(posted.filter((p) => p.payload).some((p) => p.payload.message.parts[0].text === 'nudge 1'), 'a reply without a tool block gets a nudge');
 await run(40);
-ok(a.status.state === 'idle' && a.nudges === 5, 'after five nudges it waits for the user: ' + a.status.state);
+ok(a.status.state === 'idle' && a.nudges === 5, 'after five nudges it waits for the user: ' + JSON.stringify({ s: a.status, n: a.nudges, w: a.waiting, p: !!a.pending, h: a.handled, seen: a.seen }));
 const before = { ...count };
 await run(20);
 ok((count.chat || 0) === (before.chat || 0) && (count.leaf || 0) === (before.leaf || 0) && (count.events || 0) === (before.events || 0), 'an agent waiting on the user costs no requests at all');
@@ -74,6 +77,22 @@ ok(a.status.state === 'thinking' || a.status.state === 'running' || a.round >= 2
 const ch = chats.chat0; const reads0 = count.chat;
 a.waiting = true; a.signal = true; a.handled = null; await run(1);
 ok(localStorage.getItem('dc:arenaFirstPage') === 'newest' && count.chat - reads0 <= 2, `first page holds the newest messages: one read costs ${count.chat - reads0} request(s) for ${ch.length} messages`);
+// replies from the live updates: no chat reads at all
+{
+  const { feedStream, streamedReply } = Q;
+  const st = feedStream({}, 'id: 1\ndata: {"type":"start","messageId":"m1"}\n\ndata: {"type":"text-start","id":"t"}\ndata: {"type":"text-delta","id":"t","delta":"Hello "}\ndata: {"chunk":{"type":"text-delta","id":"t","delta":"world"}}\ndata: {"type":"finish"}\n');
+  ok(streamedReply(st)?.text === 'Hello world', 'a reply is rebuilt from AI SDK stream chunks, wrapped or not');
+  BUDGET.interval = () => 0; STREAM = 'wrapped';
+  const b = AGm.addAgent('render'); script = (n) => '```dc\nagents\n```';
+  const R2 = makeRunner({ paused: () => false, runCmd: async (id, c) => { ran.push([id, c.tool]); return T[c.tool]({ args: c.args }); }, results: (id, list) => P.resultsMessage('pa', list), parse: P.parseBlock, isDc: P.isDcBlock, brief: (x) => 'BRIEF', nudge: (n) => 'nudge ' + n, onChange: () => {} });
+  await R2.tick([b]); await sleep(20); // create
+  const reads = count.chat || 0; const n0 = ran.filter((r) => r[0] === b.id).length;
+  for (let i = 0; i < 12; i++) { b.listenAt = 0; await R2.tick([b]); await sleep(20); if (process.env.DBG) console.log(i, JSON.stringify({ st: b.status.state, w: b.waiting, s: !!b.streamed, sig: b.signal, h: b.handled, sx: Object.keys(b.sx?.msgs || {}), ev: b.sx?.events, seen: b.seen })); }
+  const n1 = ran.filter((r) => r[0] === b.id).length;
+  ok(n1 - n0 >= 3 && (count.chat || 0) === reads, `${n1 - n0} rounds ran from the live updates with ${(count.chat || 0) - reads} chat reads`);
+  ok(Q.STATS.streamed >= 3, 'counted as streamed');
+  STREAM = null; BUDGET.interval = realInterval; BUDGET.last = {}; Q.STATS.streamed = 0; Q.STATS.reads = 0;
+}
 // a 429 holds that kind for everyone, and the share halves
 BUDGET.interval = realInterval; BUDGET.last = {};
 fail429 = 'leaf'; a.waiting = true; a.signal = false; a.readAt = Date.now(); a.backoffUntil = 0; a.pending = null;

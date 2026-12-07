@@ -113,6 +113,43 @@ export async function readChat(chatId, hint = null) {
 /** The newest message's id: the cheap check. */
 export async function newestId(chatId) { const j = await api(`/api/chat/${chatId}/workspace/latest?includeManifest=true`); return j.leafMessageId || null; }
 /**
+ * Arena's live updates are a server-sent-event stream of chat chunks in the AI SDK's UI message format
+ * ({"type":"start","messageId"}, "text-start"/"text-delta"/"text-end" with an "id", "finish", "error"), possibly
+ * wrapped in an envelope. `feed` folds a stream's text into `st` ({msgs: {id: {parts: {}, order: [], done}}, cur})
+ * across several listens, so the newest assistant reply can be rebuilt without reading the chat.
+ */
+export function feedStream(st, text) {
+  st.msgs ||= {}; st.events = (st.events || 0);
+  const unwrap = (o) => { for (let i = 0; i < 3 && o && typeof o === 'object' && !o.type; i++) o = o.chunk || o.data || o.payload || o.event || o.part || null; return o; };
+  for (const line of String(text || '').split('\n')) {
+    const m = /^data:\s?(.*)$/.exec(line); if (!m) continue;
+    if (m[1].trim() === '[DONE]') { if (st.cur && st.msgs[st.cur]) st.msgs[st.cur].done = true; continue; }
+    let o; try { o = unwrap(JSON.parse(m[1])); } catch { continue; }
+    if (!o || !o.type) continue;
+    st.events++; st.types ||= {}; st.types[o.type] = (st.types[o.type] || 0) + 1;
+    const msg = (id) => (st.msgs[id] ||= { parts: {}, order: [], done: false, at: Date.now() });
+    if (o.type === 'start' && o.messageId) { st.cur = o.messageId; msg(o.messageId); continue; }
+    const id = o.messageId || st.cur; if (!id) continue;
+    const M = msg(id);
+    if (o.type === 'text-start') { if (!M.parts[o.id]) { M.parts[o.id] = ''; M.order.push(o.id); } }
+    else if (o.type === 'text-delta') { const k = o.id ?? '_'; if (M.parts[k] == null) { M.parts[k] = ''; M.order.push(k); } M.parts[k] += o.delta ?? o.textDelta ?? ''; }
+    else if (o.type === 'text') { const k = o.id ?? '_t' + M.order.length; M.parts[k] = o.text || ''; if (!M.order.includes(k)) M.order.push(k); }
+    else if (o.type === 'finish' || o.type === 'finish-message') M.done = true;
+    else if (o.type === 'error' || o.type === 'abort') { M.done = true; M.error = o.errorText || o.error || o.type; }
+  }
+  return st;
+}
+/** The newest finished assistant reply rebuilt from the stream: {id, text} or null. */
+export function streamedReply(st, since = 0) {
+  const ids = Object.keys(st?.msgs || {}).filter((k) => st.msgs[k].at >= since); if (!ids.length) return null;
+  const id = ids.sort().pop(); const M = st.msgs[id];
+  if (!M.done || M.error) return null;
+  const text = M.order.map((k) => M.parts[k]).join('\n\n');
+  return text.trim() ? { id, text } : null;
+}
+/** A short fingerprint of a reply's text, so a reply handled from the live updates isn't run again from a read. */
+export const textKey = (t) => { const x = String(t || '').replace(/\s+/g, ' ').trim(); return x.length + ':' + x.slice(0, 120) + '|' + x.slice(-120); };
+/**
  * Wait on the chat's live updates (up to `seconds`), as an open chat does. Resolves when Arena ends the stream:
  * {early: true} when it ended well before the timeout (usually a finished run), the events seen and the last event id.
  */
@@ -121,7 +158,7 @@ export async function listen(chatId, lastEventId, seconds = 45) {
   const r = await api(`/api/chat/${chatId}/events`, { headers: { accept: 'text/event-stream', 'timeout-seconds': String(seconds), ...(lastEventId ? { 'last-event-id': String(lastEventId) } : {}) } });
   const text = String(r.text || ''); const ids = [...text.matchAll(/^id:\s*(\S+)/gm)].map((m) => m[1]);
   const ms = Date.now() - t0;
-  return { ms, early: ms < (seconds - 5) * 1000, events: (text.match(/^data:/gm) || []).length, lastId: ids[ids.length - 1] || null, finished: /"(finish|done|complete|completed|run[-_]?(end|finished))"|finish-step|"state":"done"/i.test(text) };
+  return { ms, text, early: ms < (seconds - 5) * 1000, events: (text.match(/^data:/gm) || []).length, lastId: ids[ids.length - 1] || null, finished: /"(finish|done|complete|completed|run[-_]?(end|finished))"|finish-step|"state":"done"/i.test(text) };
 }
 export async function sendText(chatId, text, { lastUserMessageId = null, first = false } = {}) {
   const info = await pageCall('ping', {}, 3000);
@@ -176,11 +213,14 @@ export function fences(md) { const out = []; const re = /(^|\n)(`{3,}|~{3,})[ \t
  * deps: {runCmd(agentId, cmd), results(agentId, list, pager), parse(text), isDc(text, lang), brief(agent),
  *        nudge(n), paused(), onChange()}
  */
+/** How replies were picked up this session: from the live updates, or by reading the chat. */
+export const STATS = { streamed: 0, reads: 0 };
 export function makeRunner(deps) {
   const R = { busy: new Set(), listening: new Set(), helper: null, helperAt: 0, pagers: {} };
   const set = (a, st) => { a.status = { ...(a.status || {}), ...st, at: Date.now() }; saveAgents(); deps.onChange?.(); };
   const touch = (a) => { if (a.status) a.status.at = Date.now(); };
-  const waitFor = (a) => Math.min(240e3, 30e3 * 2 ** Math.min(3, a.slowReads || 0));
+  // fallback reads: soon at first; once the live updates have delivered replies, rarely (they're the safety net)
+  const waitFor = (a) => (STATS.streamed > 0 && STATS.streamed >= STATS.reads ? 300e3 : Math.min(240e3, 30e3 * 2 ** Math.min(3, a.slowReads || 0)));
   const fail = (a, e) => {
     const lim = e.status === 429;
     if (!e.held) a.fails = (a.fails || 0) + 1;
@@ -194,8 +234,12 @@ export function makeRunner(deps) {
     R.listening.add(a.id); a.listenAt = Date.now();
     listen(a.chatId, a.lastEventId, 45).then((ev) => {
       if (ev.lastId) a.lastEventId = ev.lastId;
-      a.quickEnds = ev.ms < 2000 ? (a.quickEnds || 0) + 1 : 0;
-      if (ev.early || ev.finished || ev.events) a.signal = true; // something happened: worth a read
+      a.sx = feedStream(a.sx || {}, ev.text);
+      const got = streamedReply(a.sx, (a.sentAt || 0) - 5000);
+      if (got && got.id !== a.handled && got.id !== a.streamed?.id) { a.streamed = got; STATS.streamed++; }
+      a.quickEnds = ev.ms < 2000 && !ev.events ? (a.quickEnds || 0) + 1 : 0; // an empty stream that ends at once: don't hammer it
+      // the stream ended (a run finished) but no complete reply could be rebuilt from it: worth a read
+      if ((ev.early || ev.finished) && !a.streamed) a.signal = true;
       a.seen = { ...(a.seen || {}), live: `${ev.events} update${ev.events === 1 ? '' : 's'}${ev.early ? ', stream ended' : ''}` };
     }).catch((e) => { if (e.status === 429 || e.status === 404) a.quickEnds = 3; }).finally(() => R.listening.delete(a.id));
   }
@@ -204,6 +248,13 @@ export function makeRunner(deps) {
   async function readAndAct(a) {
     R.busy.add(a.id);
     try {
+      // the reply came in on the live updates: act on it without reading the chat
+      if (a.streamed && a.streamed.id !== a.handled) {
+        const got = a.streamed; a.streamed = null; a.signal = false; a.slowReads = 0;
+        a.seen = { ...(a.seen || {}), at: Date.now(), last: `assistant ${got.id.slice(-6)} finished (from live updates)`, blocks: fences(got.text).filter((b) => deps.isDc(b.text, b.lang)).length, handled: a.handled ? a.handled.slice(-6) : null };
+        return await act(a, { id: got.id, text: got.text, review: false, fromStream: true });
+      }
+      STATS.reads++;
       const chat = await readChat(a.chatId, a.cursor ? { cursor: a.cursor } : null);
       a.cursor = chat.cursor || null; a.readAt = Date.now(); a.signal = false;
       if (chat.lastEventId) a.lastEventId = chat.lastEventId;
@@ -216,9 +267,18 @@ export function makeRunner(deps) {
       if (a.lastSent && Date.now() - (a.sentAt || 0) < 120e3 && !msgs.some((m) => m.id === a.lastSent)) { set(a, { state: 'thinking' }); return; }
       if (last.role === 'user' || !replyDone(last)) { a.slowReads = (a.slowReads || 0) + 1; set(a, { state: 'thinking' }); return; }
       a.slowReads = 0;
+      // acted on already from the live updates (where the reply may carry another id): adopt the chat's id
+      if (a.handledFromStream && a.handled !== last.id && !msgs.some((m) => m.id === a.handled) && textKey(replyText(last)) === a.handledKey) { a.handled = last.id; a.handledFromStream = false; }
       if (a.handled === last.id) { a.waiting = false; set(a, { state: 'idle', current: a.status?.current || '' }); return; }
-      if (last.metadata?.requiresReview && BUDGET.can('review')) { try { await keepWorking(a.chatId, last.id); } catch (e) { if (e.status === 429) throw e; } }
-      const blocks = fences(replyText(last)).filter((b) => deps.isDc(b.text, b.lang));
+      return await act(a, { id: last.id, text: replyText(last), review: !!last.metadata?.requiresReview });
+    } finally { R.busy.delete(a.id); }
+  }
+  /** Run a finished reply's tool blocks and send the results (or a nudge, or notes). */
+  async function act(a, { id, text, review, fromStream = false }) {
+      a.handledFromStream = fromStream;
+      if (review && BUDGET.can('review')) { try { await keepWorking(a.chatId, id); } catch (e) { if (e.status === 429) throw e; } }
+      const last = { id }; a.handledKey = textKey(text);
+      const blocks = fences(text).filter((b) => deps.isDc(b.text, b.lang));
       let msg;
       if (blocks.length) {
         a.nudges = 0; const out = [];
@@ -242,16 +302,20 @@ export function makeRunner(deps) {
       }
       a.pending = { msg, reply: last.id }; saveAgents();
       await sendPending(a);
-    } finally { R.busy.delete(a.id); }
   }
   /** Send what is ready (results, a nudge, notes), when the send allowance permits; kept until it goes. */
   async function sendPending(a) {
     if (!a.pending) return;
     if (!BUDGET.can('input')) { set(a, { state: 'limit', current: 'results ready; waiting for Arena’s send allowance' }); return; }
     set(a, { state: 'sending', current: 'sending' });
-    a.lastSent = await sendText(a.chatId, a.pending.msg, { lastUserMessageId: a.lastSent });
+    try { a.lastSent = await sendText(a.chatId, a.pending.msg, { lastUserMessageId: a.lastSent }); }
+    catch (e) {
+      if (e.status >= 400 && e.status < 500 && e.status !== 429 && !a.pending.reviewed && a.pending.reply && BUDGET.can('review')) { a.pending.reviewed = true; try { await keepWorking(a.chatId, a.pending.reply); } catch {} a.lastSent = await sendText(a.chatId, a.pending.msg, { lastUserMessageId: a.lastSent }); }
+      else throw e;
+    }
     if (a.pending.reply) a.handled = a.pending.reply;
-    a.pending = null; a.sentAt = Date.now(); a.waiting = true; a.slowReads = 0; a.signal = false; a.err = null; a.fails = 0; saveAgents();
+    a.pending = null; a.streamed = null; if (a.sx) { for (const k of Object.keys(a.sx.msgs || {})) if (k <= (a.handled || '')) delete a.sx.msgs[k]; }
+    a.sentAt = Date.now(); a.waiting = true; a.slowReads = 0; a.signal = false; a.err = null; a.fails = 0; saveAgents();
     set(a, { state: 'thinking', current: '', round: a.round || 0, err: null });
   }
 
@@ -277,12 +341,16 @@ export function makeRunner(deps) {
     // 4. waiting agents: listen (free), then at most one cheap check and one read for all of them
     const waiting = ready.filter((a) => a.waiting && !a.pending && !R.busy.has(a.id));
     for (const a of waiting) { listenOn(a); touch(a); }
-    const due = (a) => a.signal || a.leafChanged || now - (a.readAt || 0) > waitFor(a);
+    // replies that arrived on the live updates need no read: act on all of them now
+    for (const a of waiting) if (a.streamed && a.streamed.id !== a.handled) { R.busy.add(a.id); jobs.push(readAndAct(a).catch((e) => fail(a, e))); }
+    // once replies arrive on the live updates, the newest-message check isn't needed (reads are only the safety net)
+    const streamWorks = STATS.streamed > 0;
+    const due = (a) => !R.busy.has(a.id) && (a.signal || (!streamWorks && a.leafChanged) || now - (a.readAt || 0) > waitFor(a));
     const toRead = waiting.filter(due).sort((x, y) => (y.signal ? 2 : y.leafChanged ? 1 : 0) - (x.signal ? 2 : x.leafChanged ? 1 : 0) || (x.readAt || 0) - (y.readAt || 0))[0];
     if (toRead && BUDGET.can('chat')) { a_leafReset(toRead); jobs.push(readAndAct(toRead).catch((e) => fail(toRead, e))); }
     else {
-      const toCheck = waiting.filter((a) => !a.leafBroken && !due(a)).sort((x, y) => (x.leafAt || 0) - (y.leafAt || 0))[0];
-      if (toCheck && BUDGET.can('leaf')) {
+      const toCheck = waiting.filter((a) => !R.busy.has(a.id) && !a.leafBroken && !due(a)).sort((x, y) => (x.leafAt || 0) - (y.leafAt || 0))[0];
+      if (toCheck && !streamWorks && BUDGET.can('leaf')) {
         toCheck.leafAt = now;
         jobs.push(newestId(toCheck.chatId).then((leaf) => { if (leaf && leaf !== toCheck.leaf) { toCheck.leafChanged = true; toCheck.leaf = leaf; } }).catch((e) => { if (e.status === 404 || e.status === 400) toCheck.leafBroken = true; else if (e.status === 429) fail(toCheck, e); }));
       }
@@ -291,5 +359,6 @@ export function makeRunner(deps) {
   };
   const a_leafReset = (a) => { a.leafChanged = false; };
   R.report = () => BUDGET.report();
+  R.stats = () => ({ ...STATS });
   return R;
 }

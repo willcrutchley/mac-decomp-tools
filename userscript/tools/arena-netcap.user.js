@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Arena network recorder (for Mac Decomp)
 // @namespace    mac-decomp-arena-netcap
-// @version      1.0.0
+// @version      1.1.0
 // @description  Records the requests Arena's page makes (sending a message, starting a chat, streaming the reply) so the agents can be rebuilt on them. Tap NET, Start, do the steps, Stop, Export.
 // @match        https://arena.ai/*
 // @match        https://www.arena.ai/*
@@ -35,7 +35,11 @@
       if (x) {
         x.status = r.status; x.resHeaders = hdrs(r.headers); x.ms = Date.now() - x.t;
         const c = r.clone();
-        (async () => { try { const rd = c.body.getReader(); const dec = new TextDecoder(); let s = '', chunks = 0; const t0 = Date.now(); for (;;) { const { done, value } = await rd.read(); if (done) break; chunks++; if (s.length < MAX_BODY) s += dec.decode(value, { stream: true }); } x.res = s.slice(0, MAX_BODY); x.resLen = s.length; x.chunks = chunks; x.streamMs = Date.now() - t0; persist(); } catch (e) { x.resErr = String(e); persist(); } })();
+        // kept as it arrives, so a stream the page cuts off (live updates) still shows what it carried
+        (async () => { const dec = new TextDecoder(); let s = '', chunks = 0; const t0 = Date.now(); let saved = 0;
+          const keep = () => { x.res = s.slice(0, MAX_BODY); x.resLen = s.length; x.chunks = chunks; x.streamMs = Date.now() - t0; if (Date.now() - saved > 1000) { saved = Date.now(); persist(); } };
+          try { const rd = c.body.getReader(); for (;;) { const { done, value } = await rd.read(); if (done) break; chunks++; if (s.length < MAX_BODY) s += dec.decode(value, { stream: true }); keep(); } keep(); persist(); }
+          catch (e) { keep(); x.resErr = String(e); persist(); } })();
       }
       return r;
     } catch (e) { if (x) { x.error = String(e); persist(); } throw e; }
@@ -72,7 +76,7 @@
     menu = document.createElement('div');
     menu.style.cssText = 'position:fixed;right:10px;bottom:196px;z-index:2147483647;background:#151A21;border:1px solid #262E39;border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:6px;font:14px -apple-system,system-ui;color:#E7ECF2;max-width:260px';
     const b = (t, fn) => { const x = document.createElement('button'); x.textContent = t; x.style.cssText = 'padding:10px;border-radius:9px;border:1px solid #262E39;background:#1C232C;color:#E7ECF2;font:inherit;text-align:left'; x.onclick = () => { fn(); toggleMenu(); }; return x; };
-    const p = document.createElement('div'); p.style.cssText = 'font-size:12px;color:#95A1AF;line-height:1.4;padding:2px 4px'; p.textContent = 'Start, then: open a new chat in Agent mode, send “hi”, wait for the reply; send a second message; open an older agent chat. Stop, Export, and attach the file in your Claude chat.';
+    const p = document.createElement('div'); p.style.cssText = 'font-size:12px;color:#95A1AF;line-height:1.4;padding:2px 4px'; p.textContent = 'Start, send a short message in an Agent chat that makes it use a tool or two, wait until the reply has fully finished, then Stop, Export, and attach the file in your Claude chat.';
     menu.append(p,
       b(rec.on ? 'Stop recording' : 'Start recording', () => { rec.on = !rec.on; localStorage.setItem('dcnet:on', rec.on ? '1' : '0'); if (rec.on) mark('start'); draw(); }),
       b('Export (' + rec.items.length + ')', exportIt),

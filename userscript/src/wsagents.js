@@ -71,7 +71,8 @@ export function agentsScreen(env) {
   if (AG.list.length > 1 && !env.S.settings.agentFrames && env.agents.quota) {
     const q = env.agents.quota();
     if (q.length) out.push(card(sec('Arena allowance', chip(`agents use ${Math.round(env.agents.share() * 100)}% of what’s left`)),
-      q.map((x) => h('div.x-row', h('span.x-grow', { style: { fontSize: '13px', color: x.held ? 'var(--amber)' : 'var(--text2)' } }, x.name + (x.held ? ' (holding off)' : '')), h('span.x-m12', `${x.remaining}${x.limit ? ' of ' + x.limit : ''} left until ${new Date(x.reset).toTimeString().slice(0, 5)}`)))));
+      q.map((x) => h('div.x-row', h('span.x-grow', { style: { fontSize: '13px', color: x.held ? 'var(--amber)' : 'var(--text2)' } }, x.name + (x.held ? ' (holding off)' : '')), h('span.x-m12', `${x.remaining}${x.limit ? ' of ' + x.limit : ''} left until ${new Date(x.reset).toTimeString().slice(0, 5)}`))),
+      (() => { const st = env.agents.stats(); return st.streamed + st.reads ? h('div.x-m12', `replies picked up: ${st.streamed} from live updates (free), ${st.reads} by reading the chat`) : null; })()));
   }
   out.push(h('div.x-t2', { style: { margin: '0 4px 12px' } }, env.S.settings.agentFrames ? 'Extra agents run in frames (experimental).' : 'Extra agents are Arena Agent chats this page runs without opening them: only your lead’s chat is on screen.', ' ', h('button.x-link', { onclick: () => { env.S.settings.agentFrames = !env.S.settings.agentFrames; env.saveSettings(); env.redrawAll(); } }, env.S.settings.agentFrames ? 'Back to the default' : 'Use frames instead')));
     if (env.S.settings.agentFrames && frame && frame.ok === false) out.push(card(h('div', { style: { fontSize: '13px', color: 'var(--amber)' } }, 'On this phone Arena did not open inside a frame: ' + frame.text + '. Other agents cannot run here; the lead keeps working on its own.'), h('button.x-link', { onclick: () => env.go('more', 'checks') }, 'Device checks')));
