@@ -1,7 +1,7 @@
 // Export the knowledge store as plain files for the GitHub repo: headers, Kaitai specs, the protocol as YAML,
 // one Markdown page per entity, an index and the full store as JSON. Everything here is the agent's own
 // reconstruction (names, layouts, prose, addresses): no game bytes are ever written.
-import { KINDS, refsOf, typeHeader } from './model.js';
+import { KINDS, refsOf, typeHeader, typeDeps, typeHeaderPath } from './model.js';
 
 const safe = (s) => String(s).replace(/::/g, '/').replace(/[^\w./+-]/g, '_').replace(/^\/+/, '');
 const hex = (n) => (typeof n === 'number' ? '0x' + n.toString(16) : String(n));
@@ -53,7 +53,7 @@ export function exportFiles(kb) {
   const all = kb.list().sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
   for (const e of all) {
     files[pagePath(e)] = entityMarkdown(kb, e);
-    if (e.kind === 'type') files[`types/${safe(e.name)}.${e.data?.lang === 'objc' ? 'h' : 'h'}`] = typeHeader(e.data || {}, e.name);
+    if (e.kind === 'type') files[typeHeaderPath(e.name)] = typeHeader(e.data || {}, e.name, { includes: typeDeps(e.data || {}, e.name, (id) => kb.resolve(id, 'type')).filter((x) => x.data.lang !== 'objc').map((x) => typeHeaderPath(x.name)) });
     if (e.kind === 'header' && e.data?.text) files[`include/${safe(e.data.path || e.name)}`] = e.data.text;
     if (e.kind === 'format' && e.data?.ksy) files[`formats/${safe(e.name)}.ksy`] = e.data.ksy;
   }

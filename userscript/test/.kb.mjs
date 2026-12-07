@@ -38392,7 +38392,9 @@ __export(model_exports, {
   parseId: () => parseId,
   proseLinks: () => proseLinks,
   refsOf: () => refsOf,
+  typeDeps: () => typeDeps,
   typeHeader: () => typeHeader,
+  typeHeaderPath: () => typeHeaderPath,
   typeLayout: () => typeLayout
 });
 function proseLinks(text) {
@@ -38457,11 +38459,30 @@ function checkTypeShape(t) {
   }
   return { errors, warnings };
 }
-function typeHeader(t, name) {
+function typeDeps(t, name, resolve) {
+  const ids = /* @__PURE__ */ new Set();
+  for (const s of [...(t.fields || []).map((f) => f.type || ""), ...(t.bases || []).map((b) => b.name)]) {
+    for (const m of s.matchAll(/(?:[A-Za-z_]\w*::)*[A-Za-z_]\w*/g)) {
+      const id = m[0];
+      if (!/^(std|const|unsigned|signed|struct|class|enum|union|char|short|int|long|float|double|bool|void|size_t|u?int\d+_t)\b/.test(id)) ids.add(id);
+    }
+  }
+  const out = [];
+  for (const id of ids) {
+    const e = resolve(id);
+    if (e && e.name !== name && !out.includes(e)) out.push(e);
+  }
+  return out;
+}
+function typeHeader(t, name, { includes = [] } = {}) {
   if (t.lang === "objc" && t.interface) return t.interface;
   const parts = name.split("::");
   const last = parts.pop();
-  const L = ["#pragma once", "#include <stdint.h>", "#include <stddef.h>", ""];
+  const L = ["#pragma once", "#include <stdint.h>", "#include <stddef.h>"];
+  const used = (t.fields || []).map((f) => f.type || "").join(" ") + " " + (t.bases || []).map((b) => b.name).join(" ");
+  for (const [re, hdr] of STD_HEADERS) if (re.test(used)) L.push(`#include <${hdr}>`);
+  for (const inc of includes) L.push(`#include "${inc}"`);
+  L.push("");
   for (const ns of parts) L.push(`namespace ${ns} {`);
   if (t.kind === "enum") {
     L.push(`enum ${last}${t.underlying ? " : " + t.underlying : ""} {`);
@@ -38514,7 +38535,7 @@ function openQuestions(kind2, d = {}) {
   }
   return q;
 }
-var KINDS, entityId, parseId, CTYPE, ident;
+var KINDS, entityId, parseId, STD_HEADERS, typeHeaderPath, CTYPE, ident;
 var init_model = __esm({
   "src/kb/model.js"() {
     KINDS = {
@@ -38545,6 +38566,8 @@ var init_model = __esm({
       const i = id.indexOf(":");
       return i < 0 ? { kind: null, name: id } : { kind: id.slice(0, i), name: id.slice(i + 1) };
     };
+    STD_HEADERS = [[/std::(basic_)?string\b/, "string"], [/std::vector\b/, "vector"], [/std::(unique_ptr|shared_ptr|weak_ptr)\b/, "memory"], [/std::map\b/, "map"], [/std::unordered_map\b/, "unordered_map"], [/std::(set|multiset)\b/, "set"], [/std::unordered_set\b/, "unordered_set"], [/std::(array)\b/, "array"], [/std::(function)\b/, "functional"], [/std::(atomic)\b/, "atomic"], [/std::(mutex)\b/, "mutex"], [/std::(pair)\b/, "utility"], [/std::(deque)\b/, "deque"], [/std::(list)\b/, "list"]];
+    typeHeaderPath = (name) => `types/${name.replace(/::/g, "/").replace(/[^\w./-]/g, "_")}.h`;
     CTYPE = { 1: "uint8_t", 2: "uint16_t", 4: "uint32_t", 8: "uint64_t" };
     ident = (s) => String(s || "").replace(/[^A-Za-z0-9_]/g, "_");
   }
@@ -50097,7 +50120,7 @@ function exportFiles(kb2) {
   const all = kb2.list().sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
   for (const e of all) {
     files2[pagePath(e)] = entityMarkdown(kb2, e);
-    if (e.kind === "type") files2[`types/${safe(e.name)}.${e.data?.lang === "objc" ? "h" : "h"}`] = typeHeader(e.data || {}, e.name);
+    if (e.kind === "type") files2[typeHeaderPath(e.name)] = typeHeader(e.data || {}, e.name, { includes: typeDeps(e.data || {}, e.name, (id) => kb2.resolve(id, "type")).filter((x) => x.data.lang !== "objc").map((x) => typeHeaderPath(x.name)) });
     if (e.kind === "header" && e.data?.text) files2[`include/${safe(e.data.path || e.name)}`] = e.data.text;
     if (e.kind === "format" && e.data?.ksy) files2[`formats/${safe(e.name)}.ksy`] = e.data.ksy;
   }
@@ -53089,7 +53112,18 @@ function makeKbTools(env) {
       const f = fs3.find((x) => a.off >= x.off && a.off < x.off + (x.size || 1));
       const sz = Math.max(0, ...a.sizes);
       if (!f) warnings.push(`unexplained access at +${hex4(a.off)}${sz ? ` (${sz} B)` : ""}: ${a.reads}r ${a.writes}w in ${[...a.by].slice(0, 2).map((n) => t.pretty(n)).join(", ")}`);
-      else if (sz && f.size && a.off + sz > f.off + f.size && !a.sub) warnings.push(`${f.name}: code accesses ${sz} B at +${hex4(a.off)}, past its ${f.size} B`);
+      else if (sz && f.size && a.off + sz > f.off + f.size && !a.sub) {
+        let at = a.off, ok = true;
+        while (at < a.off + sz) {
+          const g = fs3.find((x) => at >= x.off && at < x.off + (x.size || 1));
+          if (!g) {
+            ok = false;
+            break;
+          }
+          at = g.off + (g.size || 1);
+        }
+        if (!ok || at !== a.off + sz) warnings.push(`${f.name}: code accesses ${sz} B at +${hex4(a.off)}, past its ${f.size} B`);
+      }
       for (const b of a.by) byFns.add(b);
     }
     for (const f of fs3) if (!acc.some((a) => a.off >= f.off && a.off < f.off + (f.size || 1))) warnings.push(`${f.name} (+${hex4(f.off)}) is never accessed in the class's own methods (inherited, used elsewhere, or a guess)`);
@@ -53101,14 +53135,42 @@ function makeKbTools(env) {
     for (const fn of [...byFns].slice(0, 12)) evidence.push({ type: "fn", ref: fn, note: "accesses its fields" });
     return { errors, warnings, evidence };
   }
+  function headerTree(name, d, out = {}) {
+    const deps = typeDeps(d, name, (id) => KB2().resolve(id, "type"));
+    const path2 = typeHeaderPath(name);
+    out[path2] = typeHeader(d, name, { includes: deps.filter((x) => x.data.lang !== "objc").map((x) => typeHeaderPath(x.name)) });
+    for (const x of deps) if (x.data.lang !== "objc" && !out[typeHeaderPath(x.name)]) headerTree(x.name, x.data, out);
+    return out;
+  }
   async function compileHeader(name, d) {
     if (d.lang === "objc" || !ctx.engine?.clang) return null;
-    const hdr = typeHeader(d, name);
-    const deps = {};
-    for (const [p, text] of Object.entries(ctx.project.headers || {})) deps[p] = text;
-    const r = await ctx.engine.compile(`#include "__kb_type.h"
-`, { headers: { ...deps, "__kb_type.h": hdr } });
+    const tree = headerTree(name, d);
+    const r = await ctx.engine.compile(`#include "${typeHeaderPath(name)}"
+`, { headers: { ...ctx.project.headers || {}, ...tree } });
     return r.ok ? { ok: true } : { ok: false, error: r.errors.split("\n").filter((l) => /error/.test(l)).slice(0, 3).join("\n") };
+  }
+  async function qualify(name) {
+    if (name.includes("::")) return name;
+    const known = KB2().list("type").filter((e) => e.name.endsWith("::" + name));
+    if (known.length === 1) return known[0].name;
+    try {
+      const c = (await CDB()).resolve(name);
+      if (c && c.name.endsWith("::" + name)) return c.name;
+    } catch {
+    }
+    const counts = /* @__PURE__ */ new Map();
+    const re = new RegExp(`((?:[A-Za-z_]\\w*::)+)${name}\\b`, "g");
+    for (const f of T2().functions) {
+      const p = f.pretty || "";
+      if (!p.includes(name)) continue;
+      for (const m of p.matchAll(re)) {
+        if (/^std::|::(\$_|'lambda)/.test(m[1])) continue;
+        const q = m[1] + name;
+        counts.set(q, (counts.get(q) || 0) + 1);
+      }
+    }
+    const best = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+    return best ? best[0] : name;
   }
   function ruler(d) {
     return typeLayout(d).map((s) => !s.field && s.off === 0 && !(d.bases || []).length && (d.vtable || []).length ? `  +0x0     ${String(s.size).padStart(4)} B  (vtable pointer${s.size > 8 ? ", then unknown" : ""})` : !s.field && s.off === 0 && (d.bases || []).length ? `  +0x0     ${String(s.size).padStart(4)} B  (inherited from ${d.bases[0].name})` : s.field ? `  +${hex4(s.off).padEnd(7)} ${String(s.size || "?").padStart(4)} B  ${(s.field.type || "").padEnd(22)} ${s.field.name || "?"}${s.field.guess ? "  (guess)" : ""}${s.field.note ? "  // " + s.field.note : ""}` : `  +${hex4(s.off).padEnd(7)} ${String(s.size).padStart(4)} B  (padding or unknown)`).join("\n");
@@ -53187,7 +53249,8 @@ function makeKbTools(env) {
       const a = (args || "").trim();
       const m = /^(set|header)\s+(.+)$/.exec(a);
       if (m && m[1] === "set") {
-        const name = m[2].trim();
+        const typed = m[2].trim();
+        const name = await qualify(typed);
         const body = parseJSON(sections.json || sections.data || "", "`=== json` (the type)");
         const prev = kb2.resolve(name, "type");
         const { replace, ...given } = body;
@@ -53204,7 +53267,7 @@ function makeKbTools(env) {
         const warnings = [...shape.warnings, ...bin.warnings, ...comp && !comp.ok ? [`the generated header does not compile yet: ${comp.error}`] : []];
         const evidence = [...bin.evidence, ...comp?.ok ? [{ type: "compile", ref: "offsets asserted", note: "the generated header compiles with static_asserts on every offset" }] : []];
         const { entity, created } = await kb2.put({ kind: "type", name, data: d, evidence, warnings }, { by: "agent" });
-        return { output: `${created ? "Created" : "Updated"} type ${name} (${entity.confidence}).
+        return { output: `${created ? "Created" : "Updated"} type ${name}${name !== typed ? ` (the binary's name for ${typed})` : ""} (${entity.confidence}).
 ${ruler(d)}${warnings.length ? "\n\nOpen:\n" + warnings.map((w) => "  - " + w).join("\n") : ""}
 
 \`type header ${name}\` puts its header into the project for \`check\`.`, summary: `${created ? "created" : "updated"} ${entity.confidence}` };
@@ -53212,21 +53275,24 @@ ${ruler(d)}${warnings.length ? "\n\nOpen:\n" + warnings.map((w) => "  - " + w).j
       if (m && m[1] === "header") {
         const e2 = kb2.resolve(m[2], "type");
         if (!e2) throw new Error(`No documented type "${m[2]}".`);
-        const path2 = e2.data.header || `types/${e2.name.replace(/::/g, "/")}.h`;
-        ctx.project.headers[path2] = typeHeader(e2.data, e2.name);
+        const tree = headerTree(e2.name, e2.data);
+        for (const [p, text] of Object.entries(tree)) {
+          ctx.project.headers[p] = text;
+          await kb2.put({ kind: "header", name: p, data: { path: p, text }, evidence: [{ type: "compile", ref: p, note: "generated from the store" }] }, { by: "agent", merge: true });
+        }
         ctx.save?.();
-        await kb2.put({ kind: "header", name: path2, data: { path: path2, text: ctx.project.headers[path2], types: [e2.name] }, evidence: [{ type: "compile", ref: path2, note: "generated from type " + e2.name }] }, { by: "agent", merge: true });
-        return { output: `Wrote ${path2} (${ctx.project.headers[path2].split("\n").length} lines); include it with #include "${path2}".`, summary: "header written" };
+        const path2 = typeHeaderPath(e2.name);
+        return { output: `Wrote ${Object.keys(tree).join(", ")}; include it with #include "${path2}" (it includes the documented types it uses).`, summary: "header written" };
       }
       if (!a) {
         const ts = kb2.list("type");
         return { output: ts.length ? ts.map((e2) => `${e2.name}  ${e2.data.lang === "objc" ? "Objective-C " : ""}${e2.data.kind}${e2.data.size ? ", " + e2.data.size + " B" : ""}, ${(e2.data.fields || []).length} fields  ${e2.confidence}`).join("\n") : "No types documented yet. `todo` suggests where to start.", summary: `${ts.length} types` };
       }
-      const e = kb2.resolve(a, "type");
+      const e = kb2.resolve(a, "type") || kb2.resolve(await qualify(a), "type");
       if (e) return { output: `${e.name} \u2014 ${e.data.lang === "objc" ? "Objective-C " : ""}${e.data.kind}${e.data.size ? `, ${e.data.size} bytes` : ""} \u2014 ${e.confidence}
 ${(e.data.bases || []).length ? "bases: " + e.data.bases.map((b) => b.name + (b.offset ? " at +" + b.offset : "")).join(", ") + "\n" : ""}${ruler(e.data)}${(e.warnings || []).length ? "\n\nOpen:\n" + e.warnings.map((w) => "  - " + w).join("\n") : ""}
 
-${typeHeader(e.data, e.name)}`, summary: `${e.confidence}` };
+${headerTree(e.name, e.data)[typeHeaderPath(e.name)]}`, summary: `${e.confidence}` };
       const db2 = await CDB();
       const c = db2.resolve(a);
       const acc = db2.fields(c).filter((x) => !x.vptr && !(x.off === 0 && c.polymorphic) && !x.sub);

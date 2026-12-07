@@ -54,15 +54,22 @@ export function parseBlock(text) {
   const errors = [];
   let cur = null, sect = null, buf = [];
   const flush = () => { if (cur && sect) cur.sections[sect] = buf.join('\n').replace(/\s+$/, ''); sect = null; buf = []; };
+  const jsonDone = () => { const t = buf.join('\n').trim(); if (!t || !/^[\[{]/.test(t)) return false; try { JSON.parse(t); return true; } catch { return false; } };
   for (const line of lines) {
+    // a line that is only "===" (or "=== end") closes the current section
+    if (sect && /^===\s*(end)?\s*$/i.test(line)) { flush(); continue; }
     const m = /^===\s*([\w-]+)\s*$/.exec(line);
-    if (m) {
+    if (m && !/^end$/i.test(m[1])) {
       flush();
       if (!cur) { errors.push(`Section "=== ${m[1]}" has no command before it.`); continue; }
       sect = m[1].toLowerCase();
       continue;
     }
-    if (sect) { buf.push(line); continue; }
+    if (sect) {
+      // a JSON section ends when its value is complete, so more commands can follow it
+      if (sect === 'json' && jsonDone() && line.trim()) { flush(); }
+      else { buf.push(line); continue; }
+    }
     const t = line.trim();
     if (!t || t.startsWith('#') || t.startsWith('//')) continue;
     const mm = /^([A-Za-z_]+)\s*(.*)$/.exec(t);
@@ -93,7 +100,7 @@ You are reverse engineering a macOS game library into C++ source that compiles t
 - Compiler, confirmed by matching: **Apple clang 10.0.0 (Xcode 10.0/10.1)**, \`-x objective-c++ -std=c++14 -O3 -DNDEBUG -msse3 -mssse3 -fno-threadsafe-statics -fvisibility=hidden -fvisibility-inlines-hidden -mmacosx-version-min=10.9\`, libc++ (Xcode 10). \`check\` compiles with exactly this.
 
 ## Calling tools
-Put one or more fenced blocks with the language \`dc\` at the END of your reply. One command per line; a command that takes text is followed by \`=== section\` lines:
+Put one or more fenced blocks with the language \`dc\` at the END of your reply. One command per line; a command that takes text is followed by \`=== section\` lines. A section runs until the next \`=== name\` line, a line that is only \`===\`, or the end of the block; a \`=== json\` section also ends where its JSON value ends. So several \`type set\`/\`kb set\` commands with JSON can share one block, but after a source, text, content or ksy section put a lone \`===\` line before the next command:
 
 ${'```'}dc
 find GetBackerTierRank

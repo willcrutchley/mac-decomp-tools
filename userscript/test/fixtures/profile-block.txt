@@ -1,0 +1,33 @@
+type set ProfileData
+=== json
+{"kind": "struct", "size": 64, "bases": [], "fields": [
+ {"off": 0, "size": 8, "type": "uint64_t", "name": "id", "note": "ProfileId key, copied from ProfileId::id by the ctor"},
+ {"off": 8, "size": 8, "type": "double", "name": "startTime", "note": "seconds on the HrTime base; set by ScopedStart, read by StopHelper"},
+ {"off": 16, "size": 4, "type": "uint32_t", "name": "calls", "note": "sample count, incremented in StopHelper"},
+ {"off": 20, "size": 4, "type": "uint32_t", "name": "longCalls", "note": "samples longer than 1/60 s; name guessed"},
+ {"off": 24, "size": 4, "type": "float", "name": "duration", "note": "sum of sample times"},
+ {"off": 28, "size": 4, "type": "float", "name": "min", "note": "minimum sample time; FLT_MAX after Reset"},
+ {"off": 32, "size": 4, "type": "float", "name": "max", "note": "maximum sample time"},
+ {"off": 36, "size": 4, "type": "float", "name": "sumOfSquares", "note": "sum of squared sample times, for GetStandardDeviation"},
+ {"off": 40, "size": 24, "type": "std::string", "name": "name", "note": "copied from ProfileId::name"}
+]}
+type set ProfileId
+=== json
+{"kind": "struct", "size": 16, "bases": [], "fields": [
+ {"off": 0, "size": 8, "type": "uint64_t", "name": "id"},
+ {"off": 8, "size": 8, "type": "char const *", "name": "name"}
+]}
+type set ProfileThreadContext
+=== json
+{"kind": "struct", "size": 32, "bases": [], "fields": [
+ {"off": 0, "size": 24, "type": "std::vector<ProfileData>", "name": "profiles"},
+ {"off": 24, "size": 8, "type": "size_t", "name": "index", "note": "cache of the last profile indexed on this thread"}
+]}
+type set ProfileScopedState
+=== json
+{"kind": "struct", "size": 16, "bases": [], "fields": [
+ {"off": 0, "size": 8, "type": "ProfileThreadContext *", "name": "ctx"},
+ {"off": 8, "size": 8, "type": "size_t", "name": "index"}
+]}
+header boundless_types.h
+source turbulenz::boundless::ProfileData::operator-(turbulenz::boundless::ProfileData const&) const

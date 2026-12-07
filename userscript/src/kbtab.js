@@ -1,7 +1,7 @@
 // DC → Knowledge: what the agent has documented. Overview, search, lists by kind, entity pages (a byte ruler
 // for types), the agent's changes with revert, and an export of everything as a zip of plain files.
 import { h } from './ui.js';
-import { KINDS, parseId, refsOf, typeLayout, typeHeader } from './kb/model.js';
+import { KINDS, parseId, refsOf, typeLayout, typeHeader, typeDeps, typeHeaderPath } from './kb/model.js';
 import { exportFiles } from './kb/export.js';
 import { zipSync, strToU8 } from 'fflate';
 import { loadCompiler, compileKsy, runParser } from './kb/kaitai.js';
@@ -106,7 +106,7 @@ function entityPage(kb, e, open, toast) {
     if ((d.vtable || []).length) out.push(h('div.section', h('h3', `Vtable (${d.vtable.length} slots)`), h('div', d.vtable.map((v) => h('div.small', { style: { font: '12px/1.5 var(--mono)', wordBreak: 'break-all' } }, `[${v.slot}] ${v.name}`, v.owner && v.owner !== 'own' ? h('span.muted', ' — ' + v.owner) : null)))));
     if ((d.derived || []).length) out.push(h('div.section', h('h3', `Derived (${d.derived.length})`), h('div.row', d.derived.slice(0, 60).map((n) => { const t = kb.resolve(n, 'type'); return h('button.small', { disabled: !t, onclick: () => t && open(t.id) }, n.split('::').pop()); }))));
     if ((d.bases || []).length) out.push(h('div.section', h('h3', 'Bases'), h('div.row', d.bases.map((b) => { const t = kb.resolve(b.name, 'type'); return h('button.small', { disabled: !t, onclick: () => t && open(t.id) }, b.name); }))));
-    out.push(h('div.section', h('h3', 'Header'), h('pre', typeHeader(d, e.name))));
+    out.push(h('div.section', h('h3', 'Header'), h('pre', typeHeader(d, e.name, { includes: typeDeps(d, e.name, (id) => kb.resolve(id, 'type')).filter((x) => x.data.lang !== 'objc').map((x) => typeHeaderPath(x.name)) }))));
   } else if (e.kind === 'page' || d.notes || d.summary) {
     const text = d.text || d.notes || d.summary;
     const parts = []; let last = 0; const re = /\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/g; let m;

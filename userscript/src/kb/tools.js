@@ -1,7 +1,7 @@
 // Agent tools over the knowledge store. Every write is checked against the binary before it lands:
 // layouts against the field accesses seen in code (and the Objective-C metadata), headers by compiling them,
 // function references against the loaded images, prose links against the store.
-import { KINDS, entityId, parseId, refsOf, checkTypeShape, typeHeader, typeLayout, openQuestions } from './model.js';
+import { KINDS, entityId, parseId, refsOf, checkTypeShape, typeHeader, typeLayout, openQuestions, typeDeps, typeHeaderPath } from './model.js';
 import { entityMarkdown, exportFiles } from './export.js';
 import { interfaceFor, decodeType } from '../../../engine/src/objc.js';
 import { loadCompiler, compileKsy, runParser, treeText } from './kaitai.js';
@@ -105,7 +105,12 @@ export function makeKbTools(env) {
       const f = fs.find((x) => a.off >= x.off && a.off < x.off + (x.size || 1));
       const sz = Math.max(0, ...a.sizes);
       if (!f) warnings.push(`unexplained access at +${hex(a.off)}${sz ? ` (${sz} B)` : ''}: ${a.reads}r ${a.writes}w in ${[...a.by].slice(0, 2).map((n) => t.pretty(n)).join(', ')}`);
-      else if (sz && f.size && a.off + sz > f.off + f.size && !a.sub) warnings.push(`${f.name}: code accesses ${sz} B at +${hex(a.off)}, past its ${f.size} B`);
+      else if (sz && f.size && a.off + sz > f.off + f.size && !a.sub) {
+        // one wide load or store over several adjacent fields (e.g. two 4-byte counters zeroed with one 8-byte move) is fine
+        let at = a.off, ok = true;
+        while (at < a.off + sz) { const g = fs.find((x) => at >= x.off && at < x.off + (x.size || 1)); if (!g) { ok = false; break; } at = g.off + (g.size || 1); }
+        if (!ok || at !== a.off + sz) warnings.push(`${f.name}: code accesses ${sz} B at +${hex(a.off)}, past its ${f.size} B`);
+      }
       for (const b of a.by) byFns.add(b);
     }
     for (const f of fs) if (!acc.some((a) => a.off >= f.off && a.off < f.off + (f.size || 1))) warnings.push(`${f.name} (+${hex(f.off)}) is never accessed in the class's own methods (inherited, used elsewhere, or a guess)`);
@@ -119,14 +124,33 @@ export function makeKbTools(env) {
     return { errors, warnings, evidence };
   }
 
-  /** Compile the generated header with its offset asserts. */
+  /** A type's header and those of the documented types it uses, recursively: {path: text}. */
+  function headerTree(name, d, out = {}) {
+    const deps = typeDeps(d, name, (id) => KB().resolve(id, 'type'));
+    const path = typeHeaderPath(name);
+    out[path] = typeHeader(d, name, { includes: deps.filter((x) => x.data.lang !== 'objc').map((x) => typeHeaderPath(x.name)) });
+    for (const x of deps) if (x.data.lang !== 'objc' && !out[typeHeaderPath(x.name)]) headerTree(x.name, x.data, out);
+    return out;
+  }
+
+  /** Compile the generated header (with the documented types it uses) and its offset asserts. */
   async function compileHeader(name, d) {
     if (d.lang === 'objc' || !ctx.engine?.clang) return null;
-    const hdr = typeHeader(d, name);
-    const deps = {};
-    for (const [p, text] of Object.entries(ctx.project.headers || {})) deps[p] = text;
-    const r = await ctx.engine.compile(`#include "__kb_type.h"\n`, { headers: { ...deps, '__kb_type.h': hdr } });
+    const tree = headerTree(name, d);
+    const r = await ctx.engine.compile(`#include "${typeHeaderPath(name)}"\n`, { headers: { ...(ctx.project.headers || {}), ...tree } });
     return r.ok ? { ok: true } : { ok: false, error: r.errors.split('\n').filter((l) => /error/.test(l)).slice(0, 3).join('\n') };
+  }
+
+  /** The binary's full name for a type typed short ("ProfileData" -> "turbulenz::boundless::ProfileData"), from classes and demangled names. */
+  async function qualify(name) {
+    if (name.includes('::')) return name;
+    const known = KB().list('type').filter((e) => e.name.endsWith('::' + name));
+    if (known.length === 1) return known[0].name;
+    try { const c = (await CDB()).resolve(name); if (c && c.name.endsWith('::' + name)) return c.name; } catch {}
+    const counts = new Map(); const re = new RegExp(`((?:[A-Za-z_]\\w*::)+)${name}\\b`, 'g');
+    for (const f of T().functions) { const p = f.pretty || ''; if (!p.includes(name)) continue; for (const m of p.matchAll(re)) { if (/^std::|::(\$_|'lambda)/.test(m[1])) continue; const q = m[1] + name; counts.set(q, (counts.get(q) || 0) + 1); } }
+    const best = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+    return best ? best[0] : name;
   }
 
   function ruler(d) {
@@ -194,7 +218,8 @@ export function makeKbTools(env) {
       const kb = KB(); const a = (args || '').trim();
       const m = /^(set|header)\s+(.+)$/.exec(a);
       if (m && m[1] === 'set') {
-        const name = m[2].trim();
+        const typed = m[2].trim();
+        const name = await qualify(typed);
         const body = parseJSON(sections.json || sections.data || '', '`=== json` (the type)');
         const prev = kb.resolve(name, 'type');
         const { replace, ...given } = body;
@@ -209,21 +234,22 @@ export function makeKbTools(env) {
         const warnings = [...shape.warnings, ...bin.warnings, ...(comp && !comp.ok ? [`the generated header does not compile yet: ${comp.error}`] : [])];
         const evidence = [...bin.evidence, ...(comp?.ok ? [{ type: 'compile', ref: 'offsets asserted', note: 'the generated header compiles with static_asserts on every offset' }] : [])];
         const { entity, created } = await kb.put({ kind: 'type', name, data: d, evidence, warnings }, { by: 'agent' });
-        return { output: `${created ? 'Created' : 'Updated'} type ${name} (${entity.confidence}).\n${ruler(d)}${warnings.length ? '\n\nOpen:\n' + warnings.map((w) => '  - ' + w).join('\n') : ''}\n\n\`type header ${name}\` puts its header into the project for \`check\`.`, summary: `${created ? 'created' : 'updated'} ${entity.confidence}` };
+        return { output: `${created ? 'Created' : 'Updated'} type ${name}${name !== typed ? ` (the binary's name for ${typed})` : ''} (${entity.confidence}).\n${ruler(d)}${warnings.length ? '\n\nOpen:\n' + warnings.map((w) => '  - ' + w).join('\n') : ''}\n\n\`type header ${name}\` puts its header into the project for \`check\`.`, summary: `${created ? 'created' : 'updated'} ${entity.confidence}` };
       }
       if (m && m[1] === 'header') {
         const e = kb.resolve(m[2], 'type'); if (!e) throw new Error(`No documented type "${m[2]}".`);
-        const path = e.data.header || `types/${e.name.replace(/::/g, '/')}.h`;
-        ctx.project.headers[path] = typeHeader(e.data, e.name); ctx.save?.();
-        await kb.put({ kind: 'header', name: path, data: { path, text: ctx.project.headers[path], types: [e.name] }, evidence: [{ type: 'compile', ref: path, note: 'generated from type ' + e.name }] }, { by: 'agent', merge: true });
-        return { output: `Wrote ${path} (${ctx.project.headers[path].split('\n').length} lines); include it with #include "${path}".`, summary: 'header written' };
+        const tree = headerTree(e.name, e.data);
+        for (const [p, text] of Object.entries(tree)) { ctx.project.headers[p] = text; await kb.put({ kind: 'header', name: p, data: { path: p, text }, evidence: [{ type: 'compile', ref: p, note: 'generated from the store' }] }, { by: 'agent', merge: true }); }
+        ctx.save?.();
+        const path = typeHeaderPath(e.name);
+        return { output: `Wrote ${Object.keys(tree).join(', ')}; include it with #include "${path}" (it includes the documented types it uses).`, summary: 'header written' };
       }
       if (!a) {
         const ts = kb.list('type');
         return { output: ts.length ? ts.map((e) => `${e.name}  ${e.data.lang === 'objc' ? 'Objective-C ' : ''}${e.data.kind}${e.data.size ? ', ' + e.data.size + ' B' : ''}, ${(e.data.fields || []).length} fields  ${e.confidence}`).join('\n') : 'No types documented yet. `todo` suggests where to start.', summary: `${ts.length} types` };
       }
-      const e = kb.resolve(a, 'type');
-      if (e) return { output: `${e.name} — ${e.data.lang === 'objc' ? 'Objective-C ' : ''}${e.data.kind}${e.data.size ? `, ${e.data.size} bytes` : ''} — ${e.confidence}\n${(e.data.bases || []).length ? 'bases: ' + e.data.bases.map((b) => b.name + (b.offset ? ' at +' + b.offset : '')).join(', ') + '\n' : ''}${ruler(e.data)}${(e.warnings || []).length ? '\n\nOpen:\n' + e.warnings.map((w) => '  - ' + w).join('\n') : ''}\n\n${typeHeader(e.data, e.name)}`, summary: `${e.confidence}` };
+      const e = kb.resolve(a, 'type') || kb.resolve(await qualify(a), 'type');
+      if (e) return { output: `${e.name} — ${e.data.lang === 'objc' ? 'Objective-C ' : ''}${e.data.kind}${e.data.size ? `, ${e.data.size} bytes` : ''} — ${e.confidence}\n${(e.data.bases || []).length ? 'bases: ' + e.data.bases.map((b) => b.name + (b.offset ? ' at +' + b.offset : '')).join(', ') + '\n' : ''}${ruler(e.data)}${(e.warnings || []).length ? '\n\nOpen:\n' + e.warnings.map((w) => '  - ' + w).join('\n') : ''}\n\n${headerTree(e.name, e.data)[typeHeaderPath(e.name)]}`, summary: `${e.confidence}` };
       // not documented: show what the binary says, as a starting point for `type set`
       const db = await CDB(); const c = db.resolve(a);
       const acc = db.fields(c).filter((x) => !x.vptr && !(x.off === 0 && c.polymorphic) && !x.sub);

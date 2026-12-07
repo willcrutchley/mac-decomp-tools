@@ -96,6 +96,22 @@ export function checkTypeShape(t) {
   return { errors, warnings };
 }
 
+const STD_HEADERS = [[/std::(basic_)?string\b/, 'string'], [/std::vector\b/, 'vector'], [/std::(unique_ptr|shared_ptr|weak_ptr)\b/, 'memory'], [/std::map\b/, 'map'], [/std::unordered_map\b/, 'unordered_map'], [/std::(set|multiset)\b/, 'set'], [/std::unordered_set\b/, 'unordered_set'], [/std::(array)\b/, 'array'], [/std::(function)\b/, 'functional'], [/std::(atomic)\b/, 'atomic'], [/std::(mutex)\b/, 'mutex'], [/std::(pair)\b/, 'utility'], [/std::(deque)\b/, 'deque'], [/std::(list)\b/, 'list']];
+
+/** Where a type's generated header lives: types/turbulenz/boundless/ProfileData.h */
+export const typeHeaderPath = (name) => `types/${name.replace(/::/g, '/').replace(/[^\w./-]/g, '_')}.h`;
+
+/** Documented types a type's fields and bases name (resolve(name) -> entity|null), excluding itself. */
+export function typeDeps(t, name, resolve) {
+  const ids = new Set();
+  for (const s of [...(t.fields || []).map((f) => f.type || ''), ...(t.bases || []).map((b) => b.name)]) {
+    for (const m of s.matchAll(/(?:[A-Za-z_]\w*::)*[A-Za-z_]\w*/g)) { const id = m[0]; if (!/^(std|const|unsigned|signed|struct|class|enum|union|char|short|int|long|float|double|bool|void|size_t|u?int\d+_t)\b/.test(id)) ids.add(id); }
+  }
+  const out = [];
+  for (const id of ids) { const e = resolve(id); if (e && e.name !== name && !out.includes(e)) out.push(e); }
+  return out;
+}
+
 const CTYPE = { 1: 'uint8_t', 2: 'uint16_t', 4: 'uint32_t', 8: 'uint64_t' };
 const ident = (s) => String(s || '').replace(/[^A-Za-z0-9_]/g, '_');
 
@@ -103,10 +119,14 @@ const ident = (s) => String(s || '').replace(/[^A-Za-z0-9_]/g, '_');
  * A compilable C++ header for a C++ type: padding made explicit and every documented offset asserted, so
  * compiling it proves the layout (`static_assert(offsetof(...))`). Objective-C types return their @interface.
  */
-export function typeHeader(t, name) {
+export function typeHeader(t, name, { includes = [] } = {}) {
   if (t.lang === 'objc' && t.interface) return t.interface;
   const parts = name.split('::'); const last = parts.pop();
-  const L = ['#pragma once', '#include <stdint.h>', '#include <stddef.h>', ''];
+  const L = ['#pragma once', '#include <stdint.h>', '#include <stddef.h>'];
+  const used = (t.fields || []).map((f) => f.type || '').join(' ') + ' ' + (t.bases || []).map((b) => b.name).join(' ');
+  for (const [re, hdr] of STD_HEADERS) if (re.test(used)) L.push(`#include <${hdr}>`);
+  for (const inc of includes) L.push(`#include "${inc}"`);
+  L.push('');
   for (const ns of parts) L.push(`namespace ${ns} {`);
   if (t.kind === 'enum') {
     L.push(`enum ${last}${t.underlying ? ' : ' + t.underlying : ''} {`);
