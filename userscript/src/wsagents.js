@@ -72,7 +72,8 @@ export function agentsScreen(env) {
     const q = env.agents.quota();
     if (q.length) out.push(card(sec('Arena allowance', chip(`agents use ${Math.round(env.agents.share() * 100)}% of what’s left`)),
       q.map((x) => h('div.x-row', h('span.x-grow', { style: { fontSize: '13px', color: x.held ? 'var(--amber)' : 'var(--text2)' } }, x.name + (x.held ? ' (holding off)' : '')), h('span.x-m12', `${x.remaining}${x.limit ? ' of ' + x.limit : ''} left until ${new Date(x.reset).toTimeString().slice(0, 5)} · at most every ${x.every} s`))),
-      (() => { const st = env.agents.stats(); return st.streamed + st.reads ? h('div.x-m12', `replies picked up: ${st.streamed} from live updates (free), ${st.reads} by reading the chat`) : null; })()));
+      (() => { const st = env.agents.stats(); return st.streamed + st.reads ? h('div.x-m12', `replies picked up: ${st.streamed} from live updates (free), ${st.reads} by reading the chat`) : null; })(),
+      (() => { const st = env.agents.stats(); return h('div.x-m12', st.review === 'always' ? `Arena’s check-ins: answered on every reply (a run didn’t start without one) · ${st.reviewAnswered} this session` : `Arena’s check-ins: answered only if a run stalls · ${st.reviewSkipped} skipped, ${st.reviewAnswered} answered this session`); })()));
   }
   if (AG.list.length > 1 && !env.S.settings.agentFrames && env.agents.netlog) {
     const log = env.agents.netlog(); const recent = log.filter((x) => Date.now() - x.t < 600e3);

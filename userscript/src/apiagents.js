@@ -152,6 +152,7 @@ export function feedStream(st, text) {
   const chunk = (o) => {
     if (!o || !o.type) return;
     st.events++; st.types ||= {}; st.types[o.type] = (st.types[o.type] || 0) + 1;
+    if (o.type === 'data-agent-dispatch' || o.type === 'start') st.runAt = Date.now(); // a run began
     if (o.type === 'start' && o.messageId) { st.cur = o.messageId; msg(o.messageId); return; }
     const id = o.messageId || st.cur; if (!id) return;
     const M = msg(id);
@@ -265,6 +266,15 @@ export function fences(md) { const out = []; const re = /(^|\n)(`{3,}|~{3,})[ \t
  * deps: {runCmd(agentId, cmd), results(agentId, list, pager), parse(text), isDc(text, lang), brief(agent),
  *        nudge(n), paused(), onChange()}
  */
+/**
+ * Arena's check-ins ("was this task successful?"): answered only when it turns out to be needed. A message is sent
+ * without answering; if the agent's next run doesn't start, the check-in is answered then and from then on always.
+ */
+export const REVIEW = {
+  get mode() { try { return localStorage.getItem('dc:arenaReview') || 'lazy'; } catch { return 'lazy'; } },
+  set mode(v) { try { localStorage.setItem('dc:arenaReview', v); } catch {} },
+  answered: 0, skipped: 0,
+};
 /** How replies were picked up this session: from the live updates, or by reading the chat. */
 export const STATS = { streamed: 0, reads: 0 };
 export function makeRunner(deps) {
@@ -328,7 +338,8 @@ export function makeRunner(deps) {
   /** Run a finished reply's tool blocks and send the results (or a nudge, or notes). */
   async function act(a, { id, text, review, fromStream = false }) {
       a.handledFromStream = fromStream;
-      if (review && BUDGET.can('review')) { try { await keepWorking(a.chatId, id); } catch (e) { if (e.status === 429) throw e; } }
+      if (review && REVIEW.mode === 'always' && BUDGET.can('review')) { try { await keepWorking(a.chatId, id); REVIEW.answered++; } catch (e) { if (e.status === 429) throw e; } }
+      else if (review) { a.unreviewed = id; REVIEW.skipped++; }
       const last = { id }; a.handledKey = textKey(text);
       const blocks = fences(text).filter((b) => deps.isDc(b.text, b.lang));
       let msg;
@@ -362,7 +373,7 @@ export function makeRunner(deps) {
     set(a, { state: 'sending', current: 'sending' });
     try { a.lastSent = await sendText(a.chatId, a.pending.msg, { lastUserMessageId: a.lastSent }); }
     catch (e) {
-      if (e.status >= 400 && e.status < 500 && e.status !== 429 && !a.pending.reviewed && a.pending.reply && BUDGET.can('review')) { a.pending.reviewed = true; try { await keepWorking(a.chatId, a.pending.reply); } catch {} a.lastSent = await sendText(a.chatId, a.pending.msg, { lastUserMessageId: a.lastSent }); }
+      if (e.status >= 400 && e.status < 500 && e.status !== 429 && !a.pending.reviewed && a.pending.reply && BUDGET.can('review')) { a.pending.reviewed = true; try { await keepWorking(a.chatId, a.pending.reply); REVIEW.answered++; REVIEW.mode = 'always'; a.unreviewed = null; } catch {} a.lastSent = await sendText(a.chatId, a.pending.msg, { lastUserMessageId: a.lastSent }); }
       else throw e;
     }
     if (a.pending.reply) a.handled = a.pending.reply;
@@ -392,6 +403,13 @@ export function makeRunner(deps) {
     for (const a of ready) if (!a.waiting && !a.pending && (AG.inbox[a.id] || []).length && !R.busy.has(a.id) && BUDGET.can('input')) { a.pending = { msg: takeInbox(a.id), reply: null }; R.busy.add(a.id); jobs.push(sendPending(a).catch((e) => fail(a, e)).finally(() => R.busy.delete(a.id))); break; }
     // 4. waiting agents: listen (free), then at most one cheap check and one read for all of them
     const waiting = ready.filter((a) => a.waiting && !a.pending && !R.busy.has(a.id));
+    for (const a of waiting) {
+      if (!a.unreviewed || now - (a.sentAt || 0) < 90e3) continue;
+      if ((a.sx?.runAt || 0) > (a.sentAt || 0)) { a.unreviewed = null; continue; } // it ran without the answer
+      if (!BUDGET.can('review')) continue;
+      const id = a.unreviewed; a.unreviewed = null; R.busy.add(a.id);
+      jobs.push(keepWorking(a.chatId, id).then(() => { REVIEW.answered++; REVIEW.mode = 'always'; a.signal = true; set(a, { state: 'thinking', current: 'answered Arena’s check-in; the run hadn’t started without it' }); }).catch((e) => fail(a, e)).finally(() => R.busy.delete(a.id)));
+    }
     for (const a of waiting) { listenOn(a); touch(a); }
     // replies that arrived on the live updates need no read: act on all of them now
     for (const a of waiting) if (a.streamed && a.streamed.id !== a.handled) { R.busy.add(a.id); jobs.push(readAndAct(a).catch((e) => fail(a, e))); }
@@ -411,7 +429,7 @@ export function makeRunner(deps) {
   };
   const a_leafReset = (a) => { a.leafChanged = false; };
   R.report = () => BUDGET.report();
-  R.stats = () => ({ ...STATS });
+  R.stats = () => ({ ...STATS, review: REVIEW.mode, reviewAnswered: REVIEW.answered, reviewSkipped: REVIEW.skipped });
   R.netlog = () => NETLOG.slice();
   /** Everything needed to see what the runner is doing, without secrets (no tokens, no message text). */
   R.diagnostics = (agents) => JSON.stringify({ at: new Date().toISOString(), stats: { ...STATS }, share: BUDGET.share, firstPage: ORDER.first, holds: Object.fromEntries(Object.entries(HOLD).map(([k, v]) => [k, new Date(v).toISOString()])), quota: QUOTA, intervals: Object.fromEntries(Object.keys(ROUTES).map((r) => [r, Math.round(BUDGET.interval(r))])),

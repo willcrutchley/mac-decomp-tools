@@ -67,7 +67,7 @@ await run(1);
 ok(a.chatId === 'chat0' && posted[0].create.message.parts[0].text === 'BRIEF for Network' && posted[0].create.recaptchaV3Token === 'tok-agentic_chat_submit', 'a new agent’s chat is created with the brief');
 await run(6);
 ok(ran.map((r) => r[1]).join(',') === 'agents,task' && ran.every((r) => r[0] === a.id), 'its tool block ran as that agent');
-ok(posted.some((p) => p.review?.action === 'edit'), 'Arena’s check-in answered with keep working');
+ok(!posted.some((p) => p.review), 'Arena’s check-in is not answered by default');
 const res = posted.find((p) => p.payload);
 ok(/### agents[\s\S]*### task/.test(res.payload.message.parts[0].text) && res.payload.message.metadata.lastUserMessageId === posted[0].create.message.id && res.payload.metadata.recaptchaV3Token === 'tok-chat_submit', 'results sent back as the next message');
 await run(8);
@@ -102,7 +102,12 @@ ok(localStorage.getItem('dc:arenaPageOrder') === 'newest' && count.chat - reads0
   ok(n1 - n0 >= 3 && (count.chat || 0) === reads, `${n1 - n0} rounds ran from the live updates with ${(count.chat || 0) - reads} chat reads`);
   ok(Q.STATS.streamed >= 3, 'counted as streamed');
   ok(/^\d+$/.test(String(b.lastEventId)), 'resumes from the record sequence number: ' + b.lastEventId);
-  ok(posted.some((p) => p.review), 'the check-in flag from the finish chunk is answered');
+  ok(Q.REVIEW.skipped > 0 && Q.REVIEW.mode === 'lazy', 'check-ins skipped while runs keep starting without them');
+  // a run that doesn't start after a skipped check-in: answer it, then answer always
+  b.unreviewed = 'zzstall'; b.sentAt = Date.now() - 100e3; b.sx.runAt = 0; b.waiting = true; b.pending = null; BUDGET.interval = () => 0;
+  await R2.tick([b]); await sleep(20);
+  ok(posted.some((p) => p.review?.sessionNodeId === 'zzstall') && Q.REVIEW.mode === 'always', 'a stalled run gets its check-in answered and the mode switches to always');
+  BUDGET.interval = realInterval;
   STREAM = null; BUDGET.interval = realInterval; BUDGET.last = {}; Q.STATS.streamed = 0; Q.STATS.reads = 0;
 }
 // a 429 holds that kind for everyone, and the share halves
