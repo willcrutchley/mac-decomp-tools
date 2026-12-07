@@ -14,7 +14,9 @@ document.addEventListener('dc-page-req', (e) => {
   else {
     const { url, method, body } = req.args; const id = url.split('/')[3].split('?')[0];
     const c = (chats[id] ||= []);
-    if (method === 'POST' && url.endsWith('/input')) { const b = JSON.parse(body); posted.push(b); c.push({ id: b.payload.messageId, role: 'user', parts: b.payload.message.parts, metadata: {} });
+    if (url.endsWith('/create-chat')) { const b = JSON.parse(body); const nid = 'chat-0'; posted.push({ create: b }); chats[nid] = [{ id: b.message.id, role: 'user', parts: b.message.parts, metadata: {} }, { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: script(1), state: 'done' }], metadata: { timing: { completedAt: Date.now() }, requiresReview: true } }]; result = { status: 200, text: JSON.stringify({ id: nid }) }; }
+    else if (url.endsWith('/prewarm')) result = { status: 200, text: '{"ok":true}' };
+    else if (method === 'POST' && url.endsWith('/input')) { const b = JSON.parse(body); posted.push(b); c.push({ id: b.payload.messageId, role: 'user', parts: b.payload.message.parts, metadata: {} });
       const n = c.filter((m) => m.role === 'user').length; c.push({ id: 'a' + n, role: 'assistant', parts: [{ type: 'text', text: script(n), state: 'done' }], metadata: { timing: { completedAt: Date.now() }, requiresReview: n === 1 } });
       result = { status: 200, text: '{"ok":true,"seq":1}' }; }
     else if (method === 'POST') { posted.push({ review: url, body: JSON.parse(body) }); result = { status: 200, text: '{"success":true}' }; }
@@ -32,13 +34,13 @@ const ran = [];
 const T = AGm.makeAgentTools({ actor: () => a.id });
 const R = makeRunner({ paused: () => false, runCmd: async (id, c) => { ran.push([id, c.tool]); return T[c.tool]({ args: c.args }); }, results: (id, list, pager) => P.resultsMessage('pa', list), parse: P.parseBlock, isDc: P.isDcBlock, brief: (x) => 'BRIEF for ' + x.name, nudge: (n) => 'nudge ' + n, onChange: () => {} });
 await R.tick([a]);
-ok(a.chatId && posted[0].payload.message.parts[0].text === 'BRIEF for Network', 'a new agent’s chat starts with the brief');
-ok(posted[0].payload.metadata.recaptchaV3Token === 'tok-chat_submit' && posted[0].payload.chatId === 'agent-runner:' + a.chatId && posted[0].payload.metadata.cx === 'c1', 'the message carries the token and the page’s ids');
+ok(a.chatId === 'chat-0' && posted[0].create.message.parts[0].text === 'BRIEF for Network', 'a new agent’s chat is created with the brief as its first message');
+ok(posted[0].create.recaptchaV3Token === 'tok-agentic_chat_submit' && posted[0].create.cx === 'c1', 'create-chat carries the token and the page’s ids');
 await R.tick([a]);
 ok(ran.map((r) => r[1]).join(',') === 'agents,task' && ran.every((r) => r[0] === a.id), 'its dc block ran as that agent');
 ok(posted.some((p) => p.review && p.body.action === 'edit'), 'Arena’s check-in is answered with keep working');
 const res = posted.filter((p) => p.payload).at(-1);
-ok(/### agents[\s\S]*### task/.test(res.payload.message.parts[0].text) && res.payload.message.metadata.lastUserMessageId === posted[0].payload.messageId, 'results sent back as the next message');
+ok(/### agents[\s\S]*### task/.test(res.payload.message.parts[0].text) && res.payload.message.metadata.lastUserMessageId === posted[0].create.message.id && res.payload.chatId === 'agent-runner:chat-0' && res.payload.metadata.recaptchaV3Token === 'tok-chat_submit', 'results sent back as the next message');
 ok(a.round === 1 && a.status.state === 'thinking', 'status: round 1, thinking');
 await R.tick([a]);
 ok(posted.filter((p) => p.payload).at(-1).payload.message.parts[0].text === 'nudge 1', 'a reply without a block gets a nudge');

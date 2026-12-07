@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Mac Decomp page helper (for several agents)
 // @namespace    mac-decomp-arena-page
-// @version      1.0.0
+// @version      1.1.0
 // @description  Lets Mac Decomp run extra agents as Arena chats without opening them: asks Arena's own page for the reCAPTCHA token each message needs, and makes the chat requests from the page. Install next to Mac Decomp for Arena.
 // @match        https://arena.ai/*
 // @match        https://www.arena.ai/*
@@ -23,8 +23,9 @@
       const d = h.get('x-arena-web-deployment'); if (d) T.deployment = d;
       if (/\/api\/chat\/[^/]+\/input$/.test(url) && typeof init.body === 'string') {
         const b = JSON.parse(init.body); const m = b?.payload?.metadata;
-        if (m) T.meta = { timezone: m.timezone, arenaVisitId: m.arenaVisitId, clientPlatform: m.clientPlatform, cx: m.cx };
+        if (m) T.meta = { ...T.meta, timezone: m.timezone, arenaVisitId: m.arenaVisitId || T.meta?.arenaVisitId, clientPlatform: m.clientPlatform, cx: m.cx || T.meta?.cx };
       }
+      if (/\/stream\/create-chat$/.test(url) && typeof init.body === 'string') { const b = JSON.parse(init.body); T.meta = { ...T.meta, timezone: b.timezone, cx: b.cx || T.meta?.cx }; }
     } catch {}
     return ofetch.apply(this, arguments);
   };

@@ -29,8 +29,8 @@ export function uuid7(now = Date.now()) {
   return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
 }
 class HttpError extends Error { constructor(status, text, retryAfter) { super(`Arena answered HTTP ${status}${text ? ': ' + String(text).slice(0, 160) : ''}`); this.status = status; this.retryAfter = retryAfter; } }
-async function api(url, { method = 'GET', body = null } = {}) {
-  const r = await pageCall('fetch', { url, method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : null }, 60000);
+async function api(url, { method = 'GET', body = null, headers = {} } = {}) {
+  const r = await pageCall('fetch', { url, method, headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...headers }, body: body ? JSON.stringify(body) : null }, 60000);
   if (r.status >= 300 || r.status === 0) throw new HttpError(r.status, r.text, r.retryAfter);
   try { return JSON.parse(r.text || '{}'); } catch { return {}; }
 }
@@ -47,6 +47,21 @@ export async function sendText(chatId, text, { lastUserMessageId = null, first =
     chatId: `agent-runner:${chatId}`, trigger: 'submit-message', messageId: id }, kind: 'message' };
   await api(`/api/chat/${chatId}/input`, { method: 'POST', body });
   return id;
+}
+/**
+ * A new Agent chat, as Arena's home page starts one: POST /nextjs-api/stream/create-chat with the first message and a
+ * token for 'agentic_chat_submit'; Arena answers with the chat's id. Returns {chatId, messageId}.
+ */
+export async function createChat(text) {
+  const info = await pageCall('ping', {}, 3000);
+  const meta = info.meta || {};
+  try { await api('/api/chat/prewarm', { method: 'POST' }); } catch {}
+  const { token } = await pageCall('token', { action: 'agentic_chat_submit' }, 30000);
+  const id = uuid7();
+  const j = await api('/nextjs-api/stream/create-chat', { method: 'POST', headers: { 'x-agent-browser-attempt-id': uuid7() },
+    body: { message: { id, role: 'user', parts: [{ type: 'text', text }] }, recaptchaV3Token: token, ...(meta.cx ? { cx: meta.cx } : {}), clientPlatform: 'web', timezone: meta.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone } });
+  if (!j.id) throw new Error('Arena did not return the new chat’s id');
+  return { chatId: j.id, messageId: id };
 }
 /** Arena asks for a check-in on some replies ("was this task successful?"); answer "keep working" so the chat goes on. */
 export async function keepWorking(chatId, nodeId) {
@@ -73,8 +88,8 @@ export function makeRunner(deps) {
     try {
       if (!a.chatId) { // a new chat: its first message is the brief
         set(a, { state: 'starting', current: 'opening a new Agent chat' });
-        a.chatId = uuid7(); saveAgents();
-        a.lastSent = await sendText(a.chatId, deps.brief(a), { first: true }); a.sentAt = Date.now(); a.briefed = true; saveAgents();
+        const made = await createChat(deps.brief(a));
+        a.chatId = made.chatId; a.lastSent = made.messageId; a.sentAt = Date.now(); a.briefed = true; saveAgents();
         set(a, { state: 'thinking', current: 'reading the brief' });
         return;
       }
