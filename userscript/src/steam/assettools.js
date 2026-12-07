@@ -41,6 +41,7 @@ function strings(b, min) {
 /** One game file's bytes by path, downloaded from Steam first if needed: {f, b, fetched}. */
 export async function getAsset(path) {
   if (!S.manifest) throw new Error('No Steam file list on the device yet (DC → Assets).');
+  (S.asked ||= []); if (!S.asked.includes(path)) { S.asked.push(path); if (S.asked.length > 200) S.asked.shift(); } // shown under More → Assets
   const f = resolveFile(path);
   if (!f) { const near = S.manifest.files.filter((x) => !isDir(x) && x.name.toLowerCase().includes(path.toLowerCase())).slice(0, 8); throw new Error(`No file "${path}" in the file list.` + (near.length ? ' Did you mean:\n  ' + near.map((x) => x.name).join('\n  ') : '')); }
   if (isDir(f)) throw new Error(f.name + ' is a directory; use `assets ' + f.name + '`.');

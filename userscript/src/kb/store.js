@@ -101,18 +101,40 @@ export class KB {
     return true;
   }
 
-  async _log({ by, id, before, after, note }) {
-    const entry = { seq: ++this.seq, at: Date.now(), by, id, before, after, note, reverted: false };
+  async _log({ by, id, before, after, note, cmd = null }) {
+    const entry = { seq: ++this.seq, at: Date.now(), by, id, before, after, note, cmd, reverted: false };
     this.logEntries.push(entry);
     await this.backend.log(entry);
     return entry;
   }
 
+  /** A write the checks refused: kept in the log (no entity changes) so the user sees what the agent tried. */
+  async logRejected({ cmd, id = null, reason }) {
+    await this.load();
+    const entry = { seq: ++this.seq, at: Date.now(), by: 'agent', id, before: null, after: null, rejected: true, cmd, note: String(reason || '').slice(0, 600) };
+    this.logEntries.push(entry);
+    await this.backend.log(entry);
+    this._changed();
+    return entry;
+  }
+
+  /** The user accepts a change the agent made. */
+  async approve(seq) {
+    const l = this.logEntries.find((x) => x.seq === seq);
+    if (!l) return;
+    l.reviewed = true; await this.backend.log(l); this._changed();
+  }
+
+  /** Agent changes waiting for the user's review: not reverted, not approved, not verified by the checks. */
+  toReview() { return this.logEntries.filter((l) => l.by === 'agent' && !l.rejected && !l.reverted && !l.reviewed && l.after && l.after.confidence !== 'verified' && !/^reverted/.test(l.note || '')); }
+  rejectedLog(limit = 100) { return this.logEntries.filter((l) => l.rejected).slice(-limit).reverse(); }
+
   /** Changes, newest first (agent activity: filter by 'agent'). */
-  history({ by = null, id = null, limit = 100 } = {}) {
+  history({ by = null, id = null, limit = 100, rejected = false } = {}) {
     const out = [];
     for (let i = this.logEntries.length - 1; i >= 0 && out.length < limit; i--) {
       const l = this.logEntries[i];
+      if (!!l.rejected !== rejected) continue;
       if ((by && l.by !== by) || (id && l.id !== id)) continue;
       out.push(l);
     }
@@ -139,6 +161,7 @@ export class KB {
     await this.load();
     const base = new Map(); // id -> latest imported version
     for (const l of this.logEntries) {
+      if (l.rejected) continue;
       if (l.after && l.after.by === 'import') base.set(l.id, l.after);
       else if (!l.after && l.by === 'import') base.delete(l.id); // the scan itself removed it
     }

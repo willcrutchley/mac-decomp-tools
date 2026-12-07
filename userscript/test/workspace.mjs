@@ -15,18 +15,19 @@ const ok = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) process.exit
 const launcher = find('button.launcher'); ok(!!launcher, 'launcher button'); launcher?.click();
 await new Promise((r) => setTimeout(r, 300));
 ok(!!find('.ws') && /Set up the engine|Load the game binary/.test(find('.ws').textContent), 'workspace opens on Home (setup prompt with no engine)');
-for (const [label, re] of [['Code', /Files|Functions/], ['Types', /Documented|Classes|ECS/], ['Network', /Messages|Flows|Endpoints/], ['More', /Search everything[\s\S]*Settings/]]) {
+for (const label of ['Agent activity']) {}
+for (const [label, re] of [['Code', /Code|Set up the engine|Load the game binary/], ['Types', /Documented[\s\S]*Classes[\s\S]*ECS/], ['Network', /Messages[\s\S]*Flows[\s\S]*States/], ['More', /Explore[\s\S]*Search everything[\s\S]*Settings/]]) {
   find('.bnav button', new RegExp(label))?.click(); await new Promise((r) => setTimeout(r, 200));
   ok(re.test(find('.ws').textContent), 'section ' + label);
 }
-for (const label of ['Knowledge', 'Formats', 'Render', 'Assets', 'Console commands', 'Headers', 'Settings']) {
+for (const label of ['Search everything', 'Formats', 'Game data', 'GUI layouts', 'Render', 'Assets', 'Console commands', 'Strings', 'Audio events', 'HTTP endpoints', 'Knowledge', 'Headers', 'Settings']) {
   find('.bnav button', /More/)?.click(); await new Promise((r) => setTimeout(r, 100));
-  find('.ws button.item', new RegExp('^' + label))?.click(); await new Promise((r) => setTimeout(r, 200));
-  ok(/‹ More/.test(find('.ws').textContent), 'More → ' + label);
+  [...hosts()].flatMap((hst) => [...hst.shadowRoot.querySelectorAll('.ws .x-list > button')]).find((b) => b.textContent.startsWith(label))?.click(); await new Promise((r) => setTimeout(r, 200));
+  ok(/‹ Back/.test(find('.ws').textContent) && !/hit an error/.test(find('.ws').textContent), 'More → ' + label);
 }
 // reset: armed by the first tap, done by the second
 find('.bnav button', /More/)?.click(); await new Promise((r) => setTimeout(r, 100));
-find('.ws button.item', /^Settings/)?.click(); await new Promise((r) => setTimeout(r, 200));
+[...hosts()].flatMap((hst) => [...hst.shadowRoot.querySelectorAll('.ws .x-list > button')]).find((b) => b.textContent.startsWith('Settings'))?.click(); await new Promise((r) => setTimeout(r, 200));
 find('.ws button', /^Reset agent work$/)?.click(); await new Promise((r) => setTimeout(r, 100));
 ok(!!find('.ws button', /Tap again to remove it all/), 'reset asks for a second tap');
 find('.ws button', /Tap again to remove it all/)?.click(); await new Promise((r) => setTimeout(r, 400));

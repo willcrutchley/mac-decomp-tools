@@ -9729,6 +9729,11 @@ function strings(b, min) {
 }
 async function getAsset(path) {
   if (!S.manifest) throw new Error("No Steam file list on the device yet (DC \u2192 Assets).");
+  S.asked ||= [];
+  if (!S.asked.includes(path)) {
+    S.asked.push(path);
+    if (S.asked.length > 200) S.asked.shift();
+  }
   const f = resolveFile(path);
   if (!f) {
     const near = S.manifest.files.filter((x) => !isDir(x) && x.name.toLowerCase().includes(path.toLowerCase())).slice(0, 8);

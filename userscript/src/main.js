@@ -5,8 +5,9 @@ import { isDcBlock, parseBlock, brief, resultsMessage, foldSummary, marker } fro
 import { makeTools } from './tools.js';
 import { loadProject, saveProject, loadSettings, saveSettings, blobGet, blobSet, blobDel, kvGet, kvSet, Project, kbBackend } from './store.js';
 import { KB } from './kb/store.js';
-import { knowledgeTab, kbShow } from './kbtab.js';
+import { knowledgeTab, kbShow, sequenceSvg } from './kbtab.js';
 import { getAsset } from './steam/assettools.js';
+import { loadCompiler, compileKsy, runParser } from './kb/kaitai.js';
 const KBASE = new KB(kbBackend);
 // The Kaitai compiler: downloaded on first use (jsDelivr, ~6 MB) and kept on the device.
 const KAITAI = {
@@ -18,7 +19,8 @@ import { Engine } from '../../engine/src/engine.js';
 import { LIBS, libById, classifyAll, libManifest } from './libs.js';
 import { fetchLibSource, libSourceGet } from './assets.js';
 import { toU8 } from '../../engine/src/tar.js';
-import { classesTab } from './classview.js';
+import { classesTab, ensureClassDB } from './classview.js';
+import * as WS from './ws.js';
 import { parseFunctionName } from '../../engine/src/classes.js';
 import { assetsTab } from './assetstab.js';
 import * as SteamSession from './steam/session.js';
@@ -159,7 +161,7 @@ async function runBlocks(cards, { auto }) {
   try {
     const t = tools();
     for (const card of cards) {
-      card.state = 'running'; drawCard(card);
+      card.state = 'running'; card.startedAt = Date.now(); drawCard(card);
       const out = [];
       for (const e of card.parsed.errors) out.push({ tool: 'parse', args: '', error: e });
       for (const c of card.parsed.cmds) {
@@ -176,7 +178,10 @@ async function runBlocks(cards, { auto }) {
           out.push({ tool: c.tool, args: c.args, error: String(e.message || e) });
         }
       }
-      card.results = out; card.state = 'done'; card.current = null;
+      card.results = out; card.state = 'done'; card.current = null; card.ms = Date.now() - (card.startedAt || Date.now());
+      // the run log behind Home's status card and the chat cards' timing
+      (S.project.log ||= []).push({ at: Date.now(), ms: Date.now() - (card.startedAt || Date.now()), cmds: out.map((r) => ({ tool: r.tool, args: (r.args || '').slice(0, 80), summary: r.summary || '', error: r.error ? String(r.error).slice(0, 160) : '' })) });
+      if (S.project.log.length > 300) S.project.log.splice(0, S.project.log.length - 300);
       S.project.ran[card.key] = { at: Date.now(), results: out.map((r) => ({ tool: r.tool, args: r.args, summary: r.summary, error: r.error, output: (r.output || '').slice(0, 20000), data: r.data })) };
       results.push(...out);
       drawCard(card);
@@ -196,6 +201,7 @@ async function runBlocks(cards, { auto }) {
       return;
     }
   }
+  for (const c of cards) { c.sent = true; c.sig = null; drawCard(c); }
   enqueue(msg);
 }
 
@@ -429,8 +435,8 @@ function drawCard(card) {
   const tag = { pending: ['…', ''], ready: ['queued', 'run'], running: ['running', 'run'], done: ['done', 'ok'], old: ['not run', 'warn'] }[card.state] || ['', ''];
   const rows = p.cmds.map((c, i) => {
     const r = card.results?.[i + p.errors.length] || card.results?.find((x) => x.tool === c.tool && x.args === c.args);
-    const sum = r ? (r.error ? h('span.tag.bad', 'error') : h('span.tag.ok', r.summary || 'ok')) : null;
-    return h('div.row', h('div.cmd.grow', `${c.tool} ${c.args.length > 70 ? c.args.slice(0, 70) + '…' : c.args}`), sum);
+    const sum = r ? h('span.small', { style: { color: r.error ? 'var(--bad)' : /rejected|fail/i.test(r.summary || '') ? 'var(--warn)' : 'var(--ok)', whiteSpace: 'nowrap' } }, r.error ? 'error' : r.summary || 'done') : null;
+    return h('div.row', { style: { gap: '10px' } }, h('div.cmd.grow', `${c.tool} ${c.args.length > 60 ? c.args.slice(0, 60) + '…' : c.args}`), sum);
   });
   const body = [];
   if (card.open && card.results) {
@@ -446,7 +452,7 @@ function drawCard(card) {
   if (card.state === 'old' || (card.state === 'ready' && !S.settings.autoRun)) actions.push(h('button.small.primary', { onclick: () => runBlocks([card], { auto: false }) }, 'Run'));
   if (card.state === 'done') actions.push(h('button.small', { onclick: () => { delete S.project.ran[card.key]; card.results = null; runBlocks([card], { auto: false }); } }, 'Run again'));
   card.box.replaceChildren(h('div.card',
-    h('div.row', h('span.tag', 'dc'), h('div.grow.small.muted', card.current ? 'Running ' + card.current : `${p.cmds.length} command${p.cmds.length === 1 ? '' : 's'}`), h('span.tag.' + tag[1], tag[0])),
+    h('div.row', h('span.tag', { style: { fontWeight: 700 } }, 'DC'), h('div.grow.small.muted', card.current ? 'Running ' + card.current : `${p.cmds.length} command${p.cmds.length === 1 ? '' : 's'}${card.state === 'done' && card.ms ? ` · done in ${(card.ms / 1000).toFixed(1)} s` : ''}`), h('span.tag.' + tag[1], card.state === 'done' ? (card.sent ? 'results sent' : 'done') : tag[0])),
     card.state === 'running' && S.progress ? h('div', { style: { margin: '6px 0' } }, h('div.small.muted', S.progress.label), h('div.bar', h('i', { style: { width: Math.round(S.progress.f * 100) + '%' } }))) : null,
     rows, p.errors.map((e) => h('div.small', { style: { color: 'var(--bad)' } }, e)),
     body,
@@ -465,58 +471,117 @@ function drawLauncher() {
 
 function openSheet(tab) {
   if (tab) S.tab = tab;
-  if (!S.sheet) { S.sheet = makeHost('sheet'); document.body.append(S.sheet.host); }
+  if (!S.sheet) { S.sheet = makeHost('sheet'); S.sheet.root.prepend(h('style', WS.WS_CSS)); document.body.append(S.sheet.host); }
   drawSheet();
 }
 function closeSheet() { S.sheet?.host.remove(); S.sheet = null; }
 function drawAll() { drawLauncher(); drawSheet(); redrawCards(); }
 
-// The workspace: full screen over Arena, five sections in a bottom bar (Home, Code, Types, Network, More),
-// each with its own sub-pages. Old tab names still work (e.g. S.tab = 'fns' from a function link).
-const LEGACY = { fns: ['code', 'fns'], classes: ['types', 'classes'], headers: ['more', 'headers'], assets: ['more', 'assets'], setup: ['more', 'settings'], kb: ['more', 'kb'] };
-const SUBS = {
-  code: [['files', 'Files'], ['fns', 'Functions'], ['runtime', 'Commands']],
-  types: [['documented', 'Documented'], ['classes', 'Classes'], ['ecs', 'ECS']],
-  net: [['messages', 'Messages'], ['flows', 'Flows'], ['endpoints', 'Endpoints']],
-};
-const MORE = [
-  ['search', 'Search everything', 'every documented entry'], ['kb', 'Knowledge', 'coverage, all entries, the agent’s changes, export'],
-  ['formats', 'Formats', 'Kaitai specs and their parses'], ['frame', 'Render', 'the frame: passes in order'],
-  ['assets', 'Assets', 'Steam builds, binaries, files'], ['commands', 'Console commands', 'debug console catalogue'],
-  ['headers', 'Headers', 'project headers used by check'], ['settings', 'Settings', 'engine, binaries, compilers, loop, status'],
-];
+// The workspace, built to the design canvas (ws.js has the screens). Five sections in a bottom bar; each keeps
+// a stack of pages opened from it (an entry, a function, a class), with Back.
+const LEGACY = { fns: ['code', null], classes: ['types', null], headers: ['more', 'headers'], assets: ['more', 'assets'], setup: ['more', 'settings'], kb: ['more', 'knowledge'] };
+S.ui = S.ui || {}; S.stack = S.stack || {};
+const page = () => (S.stack[S.tab] || []).slice(-1)[0] || null;
+const push = (p) => { (S.stack[S.tab] ||= []).push(p); drawSheet(); };
+const wsState = { parse: {}, records: {}, asked: [], storage: null };
+function wsEnv() {
+  const t = () => S.engine?.target || null;
+  const env = {
+    S, kb: KBASE, kaitai: KAITAI, steam: SteamSession, toast, send,
+    target: t,
+    redraw: () => drawSheet(), redrawAll: () => drawAll(),
+    go: (tab, sub) => { S.tab = tab; S.stack[tab] = sub ? [{ kind: 'sub', id: sub }] : []; drawSheet(); },
+    tabState: (k) => S.ui[k], setTabState: (k, v) => { S.ui[k] = v; drawSheet(); },
+    isGame: (f) => !libTagsOf(t()).has(f.name), libOf: (f) => libTagsOf(t()).get(f.name) || null, libName: (id) => libById(id)?.name || id,
+    openEntity: (id) => { const e = KBASE.get(id) || KBASE.resolve(id); if (!e) return toast('Not in the store yet.'); push({ kind: 'entity', id: e.id }); },
+    openFunction: (name) => push({ kind: 'fn', id: name }),
+    openClass: (name) => push({ kind: 'class', id: name }),
+    classDB: () => { const tt = t(); if (!tt) return null; if (tt.classDB) return tt.classDB; ensureClassDB(S, () => drawSheet()); return null; },
+    vtableSlotOf: (fn) => { const db = t()?.classDB; if (!db) return null; for (const c of db.classes.values()) { const g = c.vtable?.groups?.[0]; if (!g) continue; const i = g.slots.findIndex((x) => x.name === fn); if (i >= 0) return i; } return null; },
+    fileOfClass: (name) => KBASE.resolve(name, 'type')?.data?.file || null,
+    callersOf: (f) => { const x = t()?.xrefs; if (!x) return null; const ks = new Set([...(x.callers[f.name] || []), ...(f.aliases || []).flatMap((a) => x.callers[a] || [])]); const om = /^[-+]\[\S+ (\S+)\]$/.exec(f.name); if (om) for (const k of x.callers['sel:' + om[1]] || []) ks.add(k); return [...ks].map((k) => t().functions[k]).filter(Boolean); },
+    indexCallers: () => tools().xrefs({ args: t().functions[0].name }).then(() => drawSheet()).catch((e) => toast(e.message)),
+    homeTodo: () => { if (KBASE.ready && !homeTodoBusy && (!homeTodo || Date.now() - homeTodoAt > 300e3)) { homeTodoAt = Date.now(); homeTodoBusy = true; setTimeout(() => tools().todo({ args: 'quick' }).then((r) => { homeTodo = r.output.split('\n').slice(1, 4).map((l) => l.replace(/^\s*\d+\.\s*/, '')); }).catch(() => { homeTodo = []; }).finally(() => { homeTodoBusy = false; if (S.tab === 'home') drawSheet(); }), 800); } return homeTodo; },
+    buildCatalogues: () => kbCtx.buildCatalogues(),
+    branch: () => SteamSession.S.branch || 'public',
+    sequence: (f) => sequenceSvg(KBASE, f, (id) => env.openEntity(id)),
+    parseState: (id) => wsState.parse[id] || null,
+    runParse: async (e, path) => {
+      const st = (wsState.parse[e.id] = { asset: path, busy: true }); drawSheet();
+      try { const { b } = await getAsset(path); const ksc = await loadCompiler(KAITAI); const { Parser } = await compileKsy(ksc, e.data.ksy, (n) => KBASE.getKind('format', n)?.data?.ksy || null); st.bytes = b; st.res = runParser(Parser, b); } catch (err) { st.err = err.message; }
+      st.busy = false; drawSheet();
+    },
+    recordsState: (id) => wsState.records[id] || null,
+    loadRecords: (e) => { wsState.records[e.id] = null; getAsset(e.data.asset).then(({ b }) => { wsState.records[e.id] = WS.decodeRecords(b, e.data.asset); }).catch((err) => { wsState.records[e.id] = { err: err.message }; }).finally(() => drawSheet()); wsState.records[e.id] = undefined; },
+    loadLayout: (e) => { const k = 'layout:' + e.id; if (wsState.records[k] !== undefined) return; wsState.records[k] = null; getAsset(e.data.asset).then(({ b }) => { wsState.records[k] = { root: JSON.parse(new TextDecoder().decode(b)) }; }).catch((err) => { wsState.records[k] = { err: err.message }; }).finally(() => drawSheet()); },
+    manifestFiles: (re) => (SteamSession.S.manifest?.files || []).filter((f) => re.test(f.name)),
+    isOnDevice: (name) => !!SteamSession.S.have[name],
+    images: () => S.engine?.images ? [...S.engine.images.entries()].map(([n, im]) => ({ name: n === 'main' ? (S.project.binary?.name || 'boundless.dylib').replace(/^.*\//, '') : n, file: n, functions: im.functions.length })) : [],
+    asked: () => SteamSession.S.asked || [],
+    storage: () => { if (!wsState.storage && navigator.storage?.estimate) { wsState.storage = {}; navigator.storage.estimate().then((x) => { wsState.storage = x; drawSheet(); }).catch(() => {}); } return wsState.storage && wsState.storage.quota ? wsState.storage : null; },
+    classesTab: () => classesTab(S, classCtx),
+  };
+  return env;
+}
+let wsEnvCache = null;
+
 function drawSheet() {
   if (!S.sheet) return;
-  if (LEGACY[S.tab]) { const [t, sub] = LEGACY[S.tab]; S.tab = t; S.sub[t] = sub; }
-  const go = (tab, sub) => { S.tab = tab; if (sub !== undefined) S.sub[tab] = sub; drawSheet(); };
+  if (LEGACY[S.tab]) { const [tb, sub] = LEGACY[S.tab]; S.tab = tb; S.stack[tb] = sub ? [{ kind: 'sub', id: sub }] : []; }
+  if (!['home', 'code', 'types', 'net', 'more'].includes(S.tab)) S.tab = 'home';
+  if (!KBASE.ready) KBASE.load().then(() => drawSheet());
   kbImportOnce();
-  let title = '', body, subnav = null;
-  const tab = S.tab;
-  if (SUBS[tab]) {
-    const cur = S.sub[tab] || SUBS[tab][0][0];
-    subnav = h('div.seg', SUBS[tab].map(([id, label]) => h('button' + (cur === id ? '.on' : ''), { onclick: () => go(tab, id) }, label)));
-    title = { code: 'Code', types: 'Types', net: 'Network' }[tab];
-    body = tab === 'code' ? (cur === 'fns' ? fnsTab() : cur === 'runtime' ? kbShow(kbCtx, 'code/commands', { view: 'list', kind: 'command' }) : kbShow(kbCtx, 'code/files', { view: 'list', kind: 'file' }))
-      : tab === 'types' ? (cur === 'classes' ? classesTab(S, classCtx) : cur === 'ecs' ? kbShow(kbCtx, 'types/ecs', { view: 'ecs' }) : kbShow(kbCtx, 'types/doc', { view: 'list', kind: 'type' }))
-      : (cur === 'flows' ? kbShow(kbCtx, 'net/flows', { view: 'list', kind: 'flow' }) : cur === 'endpoints' ? kbShow(kbCtx, 'net/endpoints', { view: 'list', kind: 'endpoint' }) : kbShow(kbCtx, 'net/messages', { view: 'messages' }));
-  } else if (tab === 'more') {
-    const sub = S.sub.more;
-    if (!sub) { title = 'More'; body = moreHub(go); }
-    else {
-      title = (MORE.find((m) => m[0] === sub) || [, 'More'])[1];
-      const back = h('button.small.ghost', { style: { marginBottom: '6px' }, onclick: () => go('more', null) }, '‹ More');
-      const inner = sub === 'kb' ? kbShow(kbCtx, 'more/kb', {}) : sub === 'search' ? kbShow(kbCtx, 'more/search', { view: 'list', q: '' }) : sub === 'formats' ? kbShow(kbCtx, 'more/formats', { view: 'list', kind: 'format' })
-        : sub === 'frame' ? kbShow(kbCtx, 'more/frame', { view: 'frame' }) : sub === 'commands' ? kbShow(kbCtx, 'more/commands', { view: 'list', kind: 'command' }) : sub === 'assets' ? assetsTab(assetsCtx) : sub === 'headers' ? headersTab() : setupTab();
-      body = [back, ...[].concat(inner)];
-    }
-  } else { title = 'Home'; body = homeTab(go); }
+  const env = (wsEnvCache ||= wsEnv());
+  const p = page();
+  let body;
+  try { body = p ? pageBody(env, p) : S.tab === 'code' ? WS.code(env) : S.tab === 'types' ? WS.types(env) : S.tab === 'net' ? WS.network(env) : S.tab === 'more' ? WS.moreHub(env) : WS.home(env); }
+  catch (e) { console.error('[DC] screen', e); body = [h('div', { style: { color: 'var(--red)', padding: '12px' } }, 'This screen hit an error: ' + e.message)]; }
+  const back = p ? h('button.x-link', { style: { fontSize: '14px', margin: '0 4px 10px' }, onclick: () => { S.stack[S.tab].pop(); drawSheet(); } }, '‹ Back') : null;
   const nav = [['home', 'Home', '⌂'], ['code', 'Code', '{ }'], ['types', 'Types', '▤'], ['net', 'Network', '⇄'], ['more', 'More', '⋯']];
-  S.sheet.box.replaceChildren(h('div.ws',
-    h('header', h('div.grow', { style: { fontWeight: 700, fontSize: '17px' } }, title), h('span.small.muted', S.engine?.target ? (S.engine.target.imageName && S.engine.target.imageName !== 'main' ? S.engine.target.imageName : S.project.binary?.name || '') : ''), h('button.small.ghost', { onclick: closeSheet }, 'Close')),
-    subnav,
-    h('div.body', body),
-    h('nav.bnav', nav.map(([id, label, icon]) => h('button' + (tab === id ? '.on' : ''), { onclick: () => { if (id === 'more' && tab === 'more') S.sub.more = null; go(id); } }, h('span.ic', icon), h('span', label)))),
+  S.sheet.box.replaceChildren(h('div.ws.wsx',
+    h('div.wsbar', h('span.x-m12.x-grow', S.engine?.target && S.engine.target.imageName && S.engine.target.imageName !== 'main' ? 'image: ' + S.engine.target.imageName : ''), h('button.x-link', { style: { fontSize: '14px' }, onclick: closeSheet }, 'Close')),
+    h('div.body', back, body),
+    h('nav.bnav', nav.map(([id, label, icon]) => h('button' + (S.tab === id ? '.on' : ''), { onclick: () => { if (S.tab === id) S.stack[id] = []; S.tab = id; drawSheet(); } }, h('span.ic', icon), h('span', label)))),
   ));
+}
+
+/** A page opened from a section: an entry (specialised by kind), a function, a class, or a More sub-page. */
+function pageBody(env, p) {
+  if (p.kind === 'fn') return WS.functionPage(env, p.id);
+  if (p.kind === 'class') return WS.classPage(env, p.id);
+  if (p.kind === 'entity') {
+    const e = KBASE.get(p.id); if (!e) return [h('div.x-t2', 'That entry no longer exists.')];
+    if (e.kind === 'type') return WS.classPage(env, e.name);
+    if (e.kind === 'component') return [...WS.componentPage(env, e), ...kbShow(kbCtx, 'entity:' + e.id, { view: 'entity', sel: e.id }).slice(1)];
+    if (e.kind === 'message') return [...WS.messagePage(env, e), ...kbShow(kbCtx, 'entity:' + e.id, { view: 'entity', sel: e.id }).slice(1)];
+    if (e.kind === 'format') return WS.formatPage(env, e);
+    if (e.kind === 'schema') return WS.schemaPage(env, e);
+    if (e.kind === 'layout') return WS.layoutPage(env, e);
+    return kbShow(kbCtx, 'entity:' + e.id, { view: 'entity', sel: e.id });
+  }
+  if (p.kind === 'sub') {
+    const id = p.id;
+    if (id === 'activity') return WS.activity(env);
+    if (id === 'formats') return WS.formats(env);
+    if (id === 'gamedata') return listOf(env, 'schema', 'Game data', 'JSON and msgpack data the game reads');
+    if (id === 'layouts') return listOf(env, 'layout', 'GUI layouts', 'layouts and the screen classes that load them');
+    if (id === 'render') return WS.render(env);
+    if (id === 'console') return WS.consoleCatalogue(env);
+    if (id === 'strings') return listOf(env, 'string', 'Strings', 'localised GUI_ ids');
+    if (id === 'sounds') return listOf(env, 'sound', 'Audio events', 'Wwise events and banks');
+    if (id === 'endpoints') return listOf(env, 'endpoint', 'HTTP endpoints', 'method, path, caller');
+    if (id === 'knowledge') return kbShow(kbCtx, 'more/kb', {});
+    if (id === 'search') return kbShow(kbCtx, 'more/search', { view: 'list', q: '' });
+    if (id === 'assets') return [...WS.assetsSummary(env), h('div.wsclassic', assetsTab(assetsCtx))];
+    if (id === 'headers') return [h('div.wsclassic', headersTab())];
+    if (id === 'settings') return [h('div.wsclassic', setupTab())];
+  }
+  return [h('div.x-t2', 'Unknown page.')];
+}
+function listOf(env, kind, title, sub) {
+  const items = KBASE.ready ? KBASE.list(kind).sort((a, b) => a.name.localeCompare(b.name)) : [];
+  return [h('div.x-head', h('div.x-grow', h('div.x-title', title), h('div.x-sub', `${items.length} · ${sub}`))),
+    h('div.x-card', items.length ? h('div.x-list', items.map((e) => h('button', { onclick: () => env.openEntity(e.id) }, h('div.x-row', h('span.x-grow.x-mono', { style: { fontSize: '13px', wordBreak: 'break-all' } }, e.name), h('span.x-tag', e.confidence))))) : h('div.x-t2', `None yet. The agent records these with kb set ${kind} (kb kinds says what each holds).`))];
 }
 
 /**
@@ -545,39 +610,8 @@ function resetSection() {
       armed ? h('button.small.ghost', { onclick: () => { resetArmed = 0; drawSheet(); } }, 'Cancel') : null));
 }
 
-function moreHub(go) {
-  return [h('div.list', MORE.map(([id, label, about]) => h('button.item', { onclick: () => go('more', id) }, h('div.row', h('div.grow', h('div', { style: { fontWeight: 600 } }, label), h('div.small.muted', about)), h('span.muted', '›')))))];
-}
 
-// Home: the loop, what is documented, what is next, what the agent found.
 let homeTodo = null, homeTodoAt = 0, homeTodoBusy = false;
-function homeTab(go) {
-  const t = S.engine?.target;
-  if (!t) return [h('div.card', h('b', S.engineState === 'ready' ? 'Load the game binary' : 'Set up the engine'), h('div.small.muted', { style: { margin: '4px 0 8px' } }, 'The compiler, disassembler and the game’s dylib are needed before the agent can work.'), h('button.primary', { onclick: () => go('more', 'settings') }, 'Open settings'))];
-  const kb = KBASE, st = kb.ready ? kb.stats() : { total: 0, kinds: {}, confidence: {} };
-  const p = S.project.progress(gameTotal(t));
-  const last = (S.project.log || []).slice(-1)[0];
-  const state = S.paused ? 'Paused' : S.running ? 'Running' : 'Idle';
-  if (kb.ready && !homeTodoBusy && (!homeTodo || Date.now() - homeTodoAt > 300e3)) {
-    homeTodoAt = Date.now(); homeTodoBusy = true;
-    setTimeout(() => tools().todo({ args: 'quick' }).then((r) => { homeTodo = r.output.split('\n').slice(1, 4).map((l) => l.replace(/^\s*\d+\.\s*/, '')); }).catch((e) => { homeTodo = ['(could not work it out: ' + e.message + ')']; }).finally(() => { homeTodoBusy = false; if (S.tab === 'home') drawSheet(); }), 800);
-  }
-  const task = h('input', { type: 'text', placeholder: 'Give the agent a task' });
-  const verified = {}; if (kb.ready) for (const e of kb.map.values()) if (e.confidence === 'verified') verified[e.kind] = (verified[e.kind] || 0) + 1;
-  const area = (label, kind, total) => { const n = st.kinds[kind] || 0; const done = verified[kind] || 0; return h('div', { style: { margin: '6px 0' } }, h('div.row', h('span.small.grow', label), h('span.small.muted', `${done} verified / ${n}${total ? ' of ' + total : ''}`)), h('div.bar', h('i', { style: { width: Math.max(0.5, (100 * done) / Math.max(1, total || n)) + '%' } }))); };
-  return [
-    h('div.card', h('div.row', h('span.tag.' + (S.paused ? 'warn' : S.running ? 'run' : ''), state), h('span.small.muted.grow', `round ${S.project.autoSteps || 0}`), h('button.small', { onclick: () => { S.paused = !S.paused; drawAll(); } }, S.paused ? 'Resume' : 'Pause')),
-      last ? h('div.small.cmd', { style: { margin: '6px 0' } }, last.summary || last.text || '') : null,
-      h('div.row', { style: { marginTop: '6px' } }, h('div.grow', task), h('button.primary', { onclick: async () => { const v = task.value.trim(); if (!v) return; const r = await send(v); if (r?.ok) { task.value = ''; toast('Sent to the agent.'); } } }, 'Send'))),
-    h('div.section', h('h3', 'Documented'),
-      area('ECS components', 'component'), area('Systems', 'system'), area('Network messages', 'message'), area('Types', 'type'), area('Data formats', 'format'), area('Render passes', 'pass'),
-      h('div', { style: { margin: '6px 0' } }, h('div.row', h('span.small.grow', 'Functions matched'), h('span.small.muted', `${p.matched} / ${p.total}`)), h('div.bar', h('i', { style: { width: Math.max(0.5, (100 * p.matched) / Math.max(1, p.total)) + '%' } }))),
-      !st.kinds.component ? h('button.small.primary', { style: { marginTop: '6px' }, onclick: () => kbCtx.buildCatalogues() }, 'Build catalogues from the binary') : null),
-    h('div.section', h('h3', 'Next up'), homeTodo ? homeTodo.map((x) => h('div.small', { style: { margin: '4px 0' } }, '• ' + x)) : h('div.small.muted', 'Working it out…')),
-    h('div.section', h('div.row', h('h3.grow', { style: { margin: 0 } }, 'Recent findings'), h('button.small.ghost', { onclick: () => go('more', 'kb') }, 'All activity')),
-      kb.ready ? kb.history({ by: 'agent', limit: 5 }).map((l) => h('div.small', { style: { margin: '4px 0' } }, h('span.tag.' + ({ verified: 'ok', partial: 'warn', unverified: 'bad' }[l.after?.confidence] || ''), l.after?.confidence || 'removed'), ' ', l.id)) : null),
-  ];
-}
 
 let steamTimer = null;
 function steamRedraw() { if (S.sheet && S.tab === 'assets' && !steamTimer) { steamTimer = setTimeout(() => { steamTimer = null; drawSheet(); }, 250); } }

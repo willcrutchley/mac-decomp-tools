@@ -49605,18 +49605,26 @@ function client() {
   S.steam.codes = S.codes;
   return S.steam;
 }
-async function run(label, fn) {
-  if (S.busy) throw new Error("Busy: " + S.busy);
-  set({ busy: label, err: "" });
-  try {
-    return await fn();
-  } catch (e) {
-    set({ err: String(e.message || e) });
-    note("error: " + (e.message || e));
-    throw e;
-  } finally {
-    set({ busy: "", progress: null });
-  }
+var chain = Promise.resolve();
+function run(label, fn) {
+  S.queued = (S.queued || 0) + 1;
+  S.onChange();
+  const job = chain.then(async () => {
+    S.queued--;
+    set({ busy: label, err: "" });
+    try {
+      return await fn();
+    } catch (e) {
+      set({ err: String(e.message || e) });
+      note("error: " + (e.message || e));
+      throw e;
+    } finally {
+      set({ busy: "", progress: null });
+    }
+  });
+  chain = job.catch(() => {
+  });
+  return job;
 }
 var reconnect = () => run("Reconnecting\u2026", async () => {
   if (!S.remembered) throw new Error("No saved sign-in. Sign in with your password once.");
@@ -49639,7 +49647,6 @@ async function ensureOnline() {
   if (S.steam && S.steam.loggedOn) return;
   if (!S.remembered) throw new Error("Not signed in to Steam. Open DC \u2192 Assets and sign in.");
   S.signedIn = false;
-  if (S.busy) throw new Error("Busy: " + S.busy);
   await reconnect();
 }
 async function forget() {
@@ -49924,6 +49931,11 @@ function strings(b, min) {
 }
 async function getAsset(path2) {
   if (!S.manifest) throw new Error("No Steam file list on the device yet (DC \u2192 Assets).");
+  S.asked ||= [];
+  if (!S.asked.includes(path2)) {
+    S.asked.push(path2);
+    if (S.asked.length > 200) S.asked.shift();
+  }
   const f = resolveFile(path2);
   if (!f) {
     const near = S.manifest.files.filter((x) => !isDir(x) && x.name.toLowerCase().includes(path2.toLowerCase())).slice(0, 8);
@@ -53405,7 +53417,10 @@ ${treeText(res)}`, summary: res.ok ? `parsed ${Math.round(100 * res.coverage)}%`
       await ensureImported();
       const t = ctx.engine.images?.get("main") || T2();
       const x = env.xrefIndex ? await env.xrefIndex() : t.xrefs;
-      const n = await buildCatalogues(KB2(), t, { onProgress: (l, f) => ctx.onProgress?.(l, f), strings: x?.strings, isLibrary: (f) => !isGame(f) });
+      const n = await buildCatalogues(KB2(), t, { onProgress: (l, f) => ctx.onProgress?.(l, f), strings: x?.strings, isLibrary: (f) => {
+        const l = env.libOf ? env.libOf(f) : isGame(f) ? null : "lib";
+        return !!l && l !== "std" && l !== "runtime";
+      } });
       ctx.project.kbCatalogues = Date.now();
       ctx.save?.();
       return { output: `Catalogues built from the binary's names: ${n.components} ECS components, ${n.systems} systems (with the components their methods touch), ${n.messages} network messages (handlers and senders), ${n.endpoints} HTTP endpoints, ${n.passes} render passes, ${n.commands} console commands. Each has open questions (packed fields, message ids and payloads, read vs write, update order): fill them with \`kb set\`. Entries you have edited are never overwritten.`, summary: `${n.components} components, ${n.systems} systems, ${n.messages} messages` };
@@ -53537,6 +53552,14 @@ ${paths.slice(0, 40).map((p) => "  " + p).join("\n")}${paths.length > 40 ? `
   \u2026 ${paths.length - 40} more` : ""}`, summary: `${paths.length} files` };
     }
   };
+  for (const [name, fn] of Object.entries(tools2)) {
+    tools2[name] = async (a) => {
+      const r = await fn(a);
+      if (r && r.summary === "rejected" && ctx.kb) await ctx.kb.logRejected({ cmd: `${name} ${(a?.args || "").trim()}`.slice(0, 120), id: null, reason: r.output.replace(/^Not saved(, it contradicts the binary)?: /, "") }).catch(() => {
+      });
+      return r;
+    };
+  }
   return { tools: tools2, ensureImported };
 }
 
@@ -54214,7 +54237,7 @@ ${recent.map(([n, v]) => `  ${v.status === "matched" ? "\u2713" : pct(v.best || 
     }
   };
   Object.assign(tools2, makeAssetTools());
-  if (ctx.kb) Object.assign(tools2, makeKbTools({ ctx, T: T2, CDB, tuMap, isGame, line, statusOf, tools: tools2, xrefIndex: ensureXrefs }).tools);
+  if (ctx.kb) Object.assign(tools2, makeKbTools({ ctx, T: T2, CDB, tuMap, isGame, libOf, line, statusOf, tools: tools2, xrefIndex: ensureXrefs }).tools);
   return tools2;
 }
 function splitRefs(s) {
@@ -54356,17 +54379,42 @@ var KB = class {
     this._changed();
     return true;
   }
-  async _log({ by, id, before, after, note: note2 }) {
-    const entry = { seq: ++this.seq, at: Date.now(), by, id, before, after, note: note2, reverted: false };
+  async _log({ by, id, before, after, note: note2, cmd = null }) {
+    const entry = { seq: ++this.seq, at: Date.now(), by, id, before, after, note: note2, cmd, reverted: false };
     this.logEntries.push(entry);
     await this.backend.log(entry);
     return entry;
   }
+  /** A write the checks refused: kept in the log (no entity changes) so the user sees what the agent tried. */
+  async logRejected({ cmd, id = null, reason }) {
+    await this.load();
+    const entry = { seq: ++this.seq, at: Date.now(), by: "agent", id, before: null, after: null, rejected: true, cmd, note: String(reason || "").slice(0, 600) };
+    this.logEntries.push(entry);
+    await this.backend.log(entry);
+    this._changed();
+    return entry;
+  }
+  /** The user accepts a change the agent made. */
+  async approve(seq) {
+    const l = this.logEntries.find((x) => x.seq === seq);
+    if (!l) return;
+    l.reviewed = true;
+    await this.backend.log(l);
+    this._changed();
+  }
+  /** Agent changes waiting for the user's review: not reverted, not approved, not verified by the checks. */
+  toReview() {
+    return this.logEntries.filter((l) => l.by === "agent" && !l.rejected && !l.reverted && !l.reviewed && l.after && l.after.confidence !== "verified" && !/^reverted/.test(l.note || ""));
+  }
+  rejectedLog(limit = 100) {
+    return this.logEntries.filter((l) => l.rejected).slice(-limit).reverse();
+  }
   /** Changes, newest first (agent activity: filter by 'agent'). */
-  history({ by = null, id = null, limit = 100 } = {}) {
+  history({ by = null, id = null, limit = 100, rejected = false } = {}) {
     const out = [];
     for (let i = this.logEntries.length - 1; i >= 0 && out.length < limit; i--) {
       const l = this.logEntries[i];
+      if (!!l.rejected !== rejected) continue;
       if (by && l.by !== by || id && l.id !== id) continue;
       out.push(l);
     }
@@ -54387,6 +54435,47 @@ var KB = class {
     l.reverted = true;
     await this.backend.log(l);
     await this._log({ by, id: l.id, before: l.after, after: l.before, note: `reverted change #${seq}` });
+    this._changed();
+  }
+  /**
+   * Undo everything the agent and the user wrote, keeping the baseline from the import and the catalogue
+   * scan: imported entries the agent edited, renamed or deleted get their imported version back; entries
+   * the agent created are removed; the change log starts over.
+   */
+  async resetToBaseline() {
+    await this.load();
+    const base = /* @__PURE__ */ new Map();
+    for (const l of this.logEntries) {
+      if (l.rejected) continue;
+      if (l.after && l.after.by === "import") base.set(l.id, l.after);
+      else if (!l.after && l.by === "import") base.delete(l.id);
+    }
+    for (const e of this.map.values()) if (e.by === "import") base.set(e.id, e);
+    const counts = { kept: 0, restored: 0, removed: 0 };
+    for (const e of this.map.values()) {
+      if (e.by === "import") counts.kept++;
+      else if (base.has(e.id)) counts.restored++;
+      else counts.removed++;
+    }
+    for (const [id, e] of base) if (!this.map.has(id)) counts.restored++;
+    await this.backend.clear();
+    this.map.clear();
+    this.logEntries = [];
+    this.seq = 0;
+    for (const e of base.values()) {
+      this.map.set(e.id, e);
+      await this.backend.put(e);
+    }
+    this._changed();
+    return counts;
+  }
+  /** Remove every entry and the change log. */
+  async reset() {
+    await this.load();
+    await this.backend.clear();
+    this.map.clear();
+    this.logEntries = [];
+    this.seq = 0;
     this._changed();
   }
   /** Counts per kind and per confidence. */

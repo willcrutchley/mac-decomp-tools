@@ -172,7 +172,7 @@ You produce two things, and both must be work a team could keep and build on:
 | document a **binary file format or network payload** | \`ksy set <name>\` + \`=== ksy\` (a Kaitai spec, required), then \`ksy test <name> <asset>\` on a real file; readers and notes with \`kb set format\` |
 | document **JSON or msgpack data** (archetypes, settings, GUI) | \`kb set schema\` with a JSON Schema in \`"schema"\`; read the file with \`asset <path> json\` / \`msgpack\` first |
 | document an ECS component / system | \`kb set component <name>\` (packed and persisted fields, versions) / \`kb set system <name>\` (order, thread, reads, writes) |
-| document a network message, an exchange of messages, an HTTP call | \`kb set message\` (payload = a format with its KSY), \`kb set flow\` (ordered steps), \`kb set endpoint\` |
+| document a network message, an exchange of messages, a state machine, an HTTP call | \`kb set message\` (payload = a format with its KSY), \`kb set flow\` (ordered steps), \`kb set states\` (states and transitions, e.g. the connection), \`kb set endpoint\` |
 | document rendering | \`kb set pass\` (a render pass: order, targets, technique), \`kb set technique\` (a **render technique**: one \`.tzfx.json\` effect, its parameters and passes) |
 | document anything else | \`kb set <kind>\` (\`kb kinds\` lists every kind with what it is for and not for: thread, command, setting, layout, string, sound…) |
 | explain behaviour across entries | \`doc set <page>\` + \`=== text\`, linking entries with \`[[kind:name]]\` |

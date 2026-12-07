@@ -319,7 +319,7 @@ export function makeKbTools(env) {
       await ensureImported();
       const t = ctx.engine.images?.get('main') || T();
       const x = env.xrefIndex ? await env.xrefIndex() : t.xrefs;
-      const n = await buildCatalogues(KB(), t, { onProgress: (l, f) => ctx.onProgress?.(l, f), strings: x?.strings, isLibrary: (f) => !isGame(f) });
+      const n = await buildCatalogues(KB(), t, { onProgress: (l, f) => ctx.onProgress?.(l, f), strings: x?.strings, isLibrary: (f) => { const l = env.libOf ? env.libOf(f) : (isGame(f) ? null : 'lib'); return !!l && l !== 'std' && l !== 'runtime'; } }); // std::function wrappers of the game's own lambdas are not library code
       ctx.project.kbCatalogues = Date.now(); ctx.save?.();
       return { output: `Catalogues built from the binary's names: ${n.components} ECS components, ${n.systems} systems (with the components their methods touch), ${n.messages} network messages (handlers and senders), ${n.endpoints} HTTP endpoints, ${n.passes} render passes, ${n.commands} console commands. Each has open questions (packed fields, message ids and payloads, read vs write, update order): fill them with \`kb set\`. Entries you have edited are never overwritten.`, summary: `${n.components} components, ${n.systems} systems, ${n.messages} messages` };
     },
@@ -420,5 +420,13 @@ export function makeKbTools(env) {
       return { output: `${paths.length} files, ${(bytes / 1024).toFixed(0)} KB (the user saves them as a zip from DC → Knowledge → Export):\n${paths.slice(0, 40).map((p) => '  ' + p).join('\n')}${paths.length > 40 ? `\n  … ${paths.length - 40} more` : ''}`, summary: `${paths.length} files` };
     },
   };
+  // record refused writes so the user sees them under Activity → Rejected
+  for (const [name, fn] of Object.entries(tools)) {
+    tools[name] = async (a) => {
+      const r = await fn(a);
+      if (r && r.summary === 'rejected' && ctx.kb) await ctx.kb.logRejected({ cmd: `${name} ${(a?.args || '').trim()}`.slice(0, 120), id: null, reason: r.output.replace(/^Not saved(, it contradicts the binary)?: /, '') }).catch(() => {});
+      return r;
+    };
+  }
   return { tools, ensureImported };
 }

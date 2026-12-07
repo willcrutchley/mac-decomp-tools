@@ -224,7 +224,7 @@ function messagesView(kb, open) {
 }
 
 // ---- a flow as a sequence diagram: one lane per participant, one arrow per step ----
-function sequenceSvg(kb, e, open) {
+export function sequenceSvg(kb, e, open) {
   const steps = e.data?.steps || [];
   if (!steps.length) return h('div.small.muted', 'No steps yet.');
   const parts = [];

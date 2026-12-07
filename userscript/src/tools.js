@@ -520,7 +520,7 @@ export function makeTools(ctx) {
     },
   };
   Object.assign(tools, makeAssetTools());
-  if (ctx.kb) Object.assign(tools, makeKbTools({ ctx, T, CDB, tuMap, isGame, line, statusOf, tools, xrefIndex: ensureXrefs }).tools);
+  if (ctx.kb) Object.assign(tools, makeKbTools({ ctx, T, CDB, tuMap, isGame, libOf, line, statusOf, tools, xrefIndex: ensureXrefs }).tools);
   return tools;
 }
 
