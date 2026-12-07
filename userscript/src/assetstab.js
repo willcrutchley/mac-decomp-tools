@@ -64,7 +64,7 @@ export function assetsTab(ctx) {
   out.push(g);
 
   // ---- progress / errors
-  if (S.busy) out.push(h('div.section', h('div.small.muted', S.busy + (S.progress ? ' ' + S.progress.label : '')), S.progress ? h('div.bar', h('i', { style: { width: Math.round(S.progress.f * 100) + '%' } })) : null));
+  if (S.busy) out.push(h('div.section', h('div.small.muted', S.busy + (S.progress ? ' ' + S.progress.label : '') + (S.queued ? ` · ${S.queued} more waiting` : '')), S.progress ? h('div.bar', h('i', { style: { width: Math.round(S.progress.f * 100) + '%' } })) : null));
   if (S.err) out.push(h('div.small', { style: { color: 'var(--bad)', margin: '0 0 12px', whiteSpace: 'pre-wrap' } }, S.err));
 
   // ---- files

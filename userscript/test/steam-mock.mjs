@@ -179,6 +179,10 @@ r = await tl.asset({ args: 'Info.plist' }); ok(/downloaded/.test(r.output) && /h
 r = await tl.asset({ args: 'Info.plist hex 0 32' }); ok(/68 65 6c 6c 6f/.test(r.output), 'asset hex dump');
 r = await tl.assetfetch({ args: 'code' }); ok(/downloaded 1/.test(r.output), 'assetfetch code downloaded the executable: ' + r.output.split('\n')[0]);
 const exeBytes = await SS.readFile('Boundless.app/Contents/MacOS/Boundless'); ok(exeBytes && exeBytes.length === vzData.length, 'executable stored on the device');
+// two requests at once: the second waits for the first instead of failing with "Busy"
+await SS.deleteFile('Boundless.app/Contents/Info.plist'); await SS.deleteFile('Boundless.app/Contents/MacOS/Boundless');
+const both = await Promise.all([tl.asset({ args: 'Info.plist' }), tl.asset({ args: 'Boundless.app/Contents/MacOS/Boundless info' })]);
+ok(both.every((x) => /downloaded/.test(x.output)), 'two asset requests at once are queued and both download'); if (!both.every((x) => /downloaded/.test(x.output))) console.log(both.map((x) => x.output.slice(0, 200)));
 r = await tl.steam(); ok(/signed in as tester/.test(r.output) && /Boundless/.test(r.output), 'steam status tool');
 // forget / reconnect round trip
 SS.signOut(); await SS.reconnect(); ok(SS.S.signedIn, 'reconnect with the saved token (no password)');

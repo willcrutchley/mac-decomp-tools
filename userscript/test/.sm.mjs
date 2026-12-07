@@ -9068,24 +9068,30 @@ async function init() {
   });
   S.onChange();
 }
-async function run(label, fn) {
-  if (S.busy) throw new Error("Busy: " + S.busy);
-  set({ busy: label, err: "" });
-  try {
-    return await fn();
-  } catch (e) {
-    set({ err: String(e.message || e) });
-    note("error: " + (e.message || e));
-    throw e;
-  } finally {
-    set({ busy: "", progress: null });
-  }
+function run(label, fn) {
+  S.queued = (S.queued || 0) + 1;
+  S.onChange();
+  const job = chain.then(async () => {
+    S.queued--;
+    set({ busy: label, err: "" });
+    try {
+      return await fn();
+    } catch (e) {
+      set({ err: String(e.message || e) });
+      note("error: " + (e.message || e));
+      throw e;
+    } finally {
+      set({ busy: "", progress: null });
+    }
+  });
+  chain = job.catch(() => {
+  });
+  return job;
 }
 async function ensureOnline() {
   if (S.steam && S.steam.loggedOn) return;
   if (!S.remembered) throw new Error("Not signed in to Steam. Open DC \u2192 Assets and sign in.");
   S.signedIn = false;
-  if (S.busy) throw new Error("Busy: " + S.busy);
   await reconnect();
 }
 async function forget() {
@@ -9326,7 +9332,7 @@ async function testConnection() {
   }
   return steps;
 }
-var gmApi, net, DEFAULT_APP, fileKey, S, note, set, hooks, saveSel, signIn, reconnect, loadApp, fetchManifest, findFile, downloadFiles, isCode, codeFiles;
+var gmApi, net, DEFAULT_APP, fileKey, S, note, set, hooks, saveSel, chain, signIn, reconnect, loadApp, fetchManifest, findFile, downloadFiles, isCode, codeFiles;
 var init_session = __esm({
   "src/steam/session.js"() {
     init_client();
@@ -9408,6 +9414,7 @@ var init_session = __esm({
     };
     hooks = { make: () => new SteamWeb({ net, log: note }) };
     saveSel = () => kvSet("steam:sel", { appId: S.appId, branch: S.branch, depotId: S.depotId, manifestId: S.manifestId, app: S.app });
+    chain = Promise.resolve();
     signIn = (username, password, onGuard) => run("Signing in\u2026 (approve it in the Steam app if it asks)", async () => {
       const c = client();
       c.logout();
@@ -10153,6 +10160,11 @@ r = await tl.assetfetch({ args: "code" });
 ok(/downloaded 1/.test(r.output), "assetfetch code downloaded the executable: " + r.output.split("\n")[0]);
 var exeBytes = await SS.readFile("Boundless.app/Contents/MacOS/Boundless");
 ok(exeBytes && exeBytes.length === vzData.length, "executable stored on the device");
+await SS.deleteFile("Boundless.app/Contents/Info.plist");
+await SS.deleteFile("Boundless.app/Contents/MacOS/Boundless");
+var both = await Promise.all([tl.asset({ args: "Info.plist" }), tl.asset({ args: "Boundless.app/Contents/MacOS/Boundless info" })]);
+ok(both.every((x) => /downloaded/.test(x.output)), "two asset requests at once are queued and both download");
+if (!both.every((x) => /downloaded/.test(x.output))) console.log(both.map((x) => x.output.slice(0, 200)));
 r = await tl.steam();
 ok(/signed in as tester/.test(r.output) && /Boundless/.test(r.output), "steam status tool");
 SS.signOut();

@@ -98,10 +98,17 @@ export async function init() {
 }
 const saveSel = () => kvSet('steam:sel', { appId: S.appId, branch: S.branch, depotId: S.depotId, manifestId: S.manifestId, app: S.app });
 
-async function run(label, fn) {
-  if (S.busy) throw new Error('Busy: ' + S.busy);
-  set({ busy: label, err: '' });
-  try { return await fn(); } catch (e) { set({ err: String(e.message || e) }); note('error: ' + (e.message || e)); throw e; } finally { set({ busy: '', progress: null }); }
+// Steam work runs one job at a time: a request that arrives while another runs waits its turn (a queue),
+// so the agent can ask for several files while a download is in progress.
+let chain = Promise.resolve();
+function run(label, fn) {
+  S.queued = (S.queued || 0) + 1; S.onChange();
+  const job = chain.then(async () => {
+    S.queued--; set({ busy: label, err: '' });
+    try { return await fn(); } catch (e) { set({ err: String(e.message || e) }); note('error: ' + (e.message || e)); throw e; } finally { set({ busy: '', progress: null }); }
+  });
+  chain = job.catch(() => {});
+  return job;
 }
 
 export const signIn = (username, password, onGuard) => run('Signing in… (approve it in the Steam app if it asks)', async () => {
@@ -131,8 +138,7 @@ export async function ensureOnline() {
   if (S.steam && S.steam.loggedOn) return;
   if (!S.remembered) throw new Error('Not signed in to Steam. Open DC → Assets and sign in.');
   S.signedIn = false;
-  if (S.busy) throw new Error('Busy: ' + S.busy);
-  await reconnect();
+  await reconnect(); // queued behind any running Steam job
 }
 
 export async function forget() {
