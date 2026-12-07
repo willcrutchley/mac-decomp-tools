@@ -11,6 +11,7 @@ let script = (n) => n === 1 ? 'Taking on the network.\n\n```dc\nagents\ntask\n``
 const reply = (c, text, extra = {}) => c.push({ id: 'zz' + String(c.length).padStart(4, '0'), role: 'assistant', parts: [{ type: 'tool-web_search', state: 'output-available' }, { type: 'text', text, state: 'done' }], metadata: { timing: { completedAt: Date.now() }, ...extra } });
 document.addEventListener('dc-page-req', (e) => {
   const req = JSON.parse(e.detail); let result;
+  if (req.op === 'stream') req.op = 'fetch', req.streamed = true;
   const kind = req.op !== 'fetch' ? req.op : /create-chat/.test(req.args.url) ? 'create' : /workspace\/latest/.test(req.args.url) ? 'leaf' : /\/events$/.test(req.args.url) ? 'events' : /\/input$/.test(req.args.url) ? 'input' : /review-feedback/.test(req.args.url) ? 'review' : /prewarm/.test(req.args.url) ? 'prewarm' : 'chat';
   count[kind] = (count[kind] || 0) + 1;
   if (req.op === 'ping') result = { ok: true, meta: { timezone: 'Europe/London', arenaVisitId: 'v1', cx: 'c1' } };
@@ -39,6 +40,7 @@ document.addEventListener('dc-page-req', (e) => {
       result = { status: 200, text: JSON.stringify({ messages: pg, lastEventId: '9', pagination: { hasMore: end - 20 > 0, cursor: end - 20 > 0 ? String(cur + 20) : null, limit: 20 } }), rl: { limit: 200, remaining: 150, reset: Math.round(Date.now() / 1000) + 3000 } };
     }
   }
+  if (req.streamed && result) result.ended = /turn-complete/.test(result.text || '') ? 'turn-complete' : 'time';
   setTimeout(() => document.dispatchEvent(new dom.window.CustomEvent('dc-page-res', { detail: JSON.stringify({ id: req.id, ok: true, result }) })), 2);
 });
 const AGm = await import('../src/agents.js'); await AGm.loadAgents('pa');
@@ -84,7 +86,7 @@ ok(a.status.state === 'thinking' || a.status.state === 'running' || a.round >= 2
 // paging: a long chat costs at most two requests per read once the order is known
 const ch = chats.chat0; const reads0 = count.chat;
 a.waiting = true; a.signal = true; a.handled = null; await run(1);
-ok(localStorage.getItem('dc:arenaFirstPage') === 'newest' && count.chat - reads0 <= 2, `first page holds the newest messages: one read costs ${count.chat - reads0} request(s) for ${ch.length} messages`);
+ok(localStorage.getItem('dc:arenaPageOrder') === 'newest' && count.chat - reads0 <= 2, `first page holds the newest messages: one read costs ${count.chat - reads0} request(s) for ${ch.length} messages`);
 // replies from the live updates: no chat reads at all
 {
   const { feedStream, streamedReply } = Q;

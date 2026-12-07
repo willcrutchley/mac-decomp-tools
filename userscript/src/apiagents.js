@@ -110,7 +110,7 @@ async function api(url, { method = 'GET', body = null, headers = {} } = {}) {
  * Which end of a chat Arena's first page holds, learned once from a chat with more than one page:
  * 'newest' (only page 1 is ever needed) or 'oldest' (the newest page is found from the last cursor).
  */
-export const ORDER = { get first() { try { return localStorage.getItem('dc:arenaFirstPage') || null; } catch { return null; } }, set first(v) { try { localStorage.setItem('dc:arenaFirstPage', v); } catch {} } };
+export const ORDER = { get first() { try { return localStorage.getItem('dc:arenaPageOrder') || null; } catch { return null; } }, set first(v) { try { localStorage.setItem('dc:arenaPageOrder', v); } catch {} } };
 /**
  * The chat's newest messages, in order, for one request in the usual case. `hint` is {cursor} of the page that held
  * the newest messages last time (chats whose first page is the oldest). Returns {messages, pages, cursor}.
@@ -129,7 +129,9 @@ export async function readChat(chatId, hint = null) {
   // more than one page and the order isn't known yet (or no hint): one more page tells which way they run
   const second = await api(base + '&cursor=' + encodeURIComponent(first.pagination.cursor));
   const a = first.messages || [], b = second.messages || [];
-  if (b.length && a.length && minId(b) < minId(a)) { ORDER.first = 'newest'; return { ...first, messages: [...b, ...a], pages: 2, cursor: null }; }
+  // the first page holds the newest messages unless the second page has a newer one (an empty page says nothing)
+  const maxId = (ms) => ms.reduce((x, m) => (m.id > x ? m.id : x), '');
+  if (!b.length || !a.length || maxId(b) <= maxId(a)) { if (b.length && a.length) ORDER.first = 'newest'; return { ...first, messages: [...b.filter((m) => !a.some((x) => x.id === m.id)), ...a], pages: 2, cursor: null }; }
   ORDER.first = 'oldest';
   let page = second, cursor = first.pagination.cursor; const pages = [a, b]; let n = 2;
   while (page.pagination?.hasMore && page.pagination.cursor && n < 40) { cursor = page.pagination.cursor; page = await api(base + '&cursor=' + encodeURIComponent(cursor)); pages.push(page.messages || []); n++; }
@@ -192,12 +194,23 @@ export const textKey = (t) => { const x = String(t || '').replace(/\s+/g, ' ').t
  * Wait on the chat's live updates (up to `seconds`), as an open chat does. Resolves when Arena ends the stream:
  * {early: true} when it ended well before the timeout (usually a finished run), the events seen and the last event id.
  */
-export async function listen(chatId, lastEventId, seconds = 45) {
-  const t0 = Date.now();
-  const r = await api(`/api/chat/${chatId}/events`, { headers: { accept: 'text/event-stream', 'timeout-seconds': String(seconds), ...(lastEventId ? { 'last-event-id': String(lastEventId) } : {}) } });
+export async function listen(chatId, lastEventId, seconds = 40) {
+  const t0 = Date.now(); const url = `/api/chat/${chatId}/events`;
+  const headers = { accept: 'text/event-stream', 'timeout-seconds': '120', ...(lastEventId ? { 'last-event-id': String(lastEventId) } : {}) };
+  let r;
+  if ((HOLD.events || 0) > Date.now()) { const e = new HttpError(429, 'holding off live updates'); e.route = 'events'; e.held = true; throw e; }
+  try {
+    // the helper reads the stream as it comes and stops at the end of a turn (or after `seconds`)
+    r = await pageCall('stream', { url, headers, until: ['turn-complete', 'data: [DONE]'], maxMs: seconds * 1000 }, (seconds + 15) * 1000);
+  } catch (e) {
+    if (/stream|not a function|did not answer/.test(e.message || '')) throw new Error('update the page helper script (1.4 or later) to get replies from the live updates');
+    throw e;
+  }
+  NETLOG.push({ t: t0, route: 'events', status: r.status, ms: Date.now() - t0, size: (r.text || '').length, ended: r.ended }); if (NETLOG.length > 200) NETLOG.shift();
+  if (r.status === 429) { BUDGET.hit('events', 60); const e = new HttpError(429, 'too many live-updates requests'); e.route = 'events'; throw e; }
   const text = String(r.text || ''); const ids = [...text.matchAll(/^id:\s*(\d+)/gm)].map((m) => m[1]); // "id: 760,2,83": the first number is the record's sequence
   const ms = Date.now() - t0;
-  return { ms, text, early: ms < (seconds - 5) * 1000, events: (text.match(/^data:/gm) || []).length, lastId: ids[ids.length - 1] || null, finished: /"(finish|done|complete|completed|run[-_]?(end|finished))"|finish-step|"state":"done"/i.test(text) };
+  return { ms, text, ended: r.ended, early: r.ended === 'turn-complete' || r.ended === 'data: [DONE]' || r.ended === 'closed', events: (text.match(/^data:/gm) || []).length, lastId: ids[ids.length - 1] || null, finished: /turn-complete|"type":"finish"/.test(text) };
 }
 export async function sendText(chatId, text, { lastUserMessageId = null, first = false } = {}) {
   const info = await pageCall('ping', {}, 3000);
@@ -279,8 +292,8 @@ export function makeRunner(deps) {
       a.quickEnds = ev.ms < 2000 && !ev.events ? (a.quickEnds || 0) + 1 : 0; // an empty stream that ends at once: don't hammer it
       // the stream ended (a run finished) but no complete reply could be rebuilt from it: worth a read
       if ((ev.early || ev.finished) && !a.streamed) a.signal = true;
-      a.seen = { ...(a.seen || {}), live: `${ev.events} update${ev.events === 1 ? '' : 's'} in ${Math.round(ev.ms / 1000)} s${ev.early ? ', stream ended' : ''}; reply ${got ? 'rebuilt' : 'not complete'} (${a.sx.events} chunks so far, seq ${a.sx.seq ?? '?'})` };
-    }).catch((e) => { if (e.status === 429 || e.status === 404) a.quickEnds = 3; }).finally(() => R.listening.delete(a.id));
+      a.seen = { ...(a.seen || {}), live: `${ev.events} update${ev.events === 1 ? '' : 's'} in ${Math.round(ev.ms / 1000)} s (${ev.ended}); reply ${got ? 'rebuilt' : 'not complete'} (${a.sx.events} chunks so far, seq ${a.sx.seq ?? '?'})` };
+    }).catch((e) => { a.seen = { ...(a.seen || {}), live: 'live updates failed: ' + (e.message || e) }; if (e.status === 429 || e.status === 404 || /page helper/.test(e.message || '')) a.quickEnds = 3; }).finally(() => R.listening.delete(a.id));
   }
 
   /** Read the chat and act on it: run a finished reply's tool blocks and send the results, or a nudge. */

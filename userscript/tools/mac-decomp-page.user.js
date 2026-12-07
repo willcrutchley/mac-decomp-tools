@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Mac Decomp page helper (for several agents)
 // @namespace    mac-decomp-arena-page
-// @version      1.3.0
+// @version      1.4.0
 // @description  Lets Mac Decomp run extra agents as Arena chats without opening them: asks Arena's own page for the reCAPTCHA token each message needs, and makes the chat requests from the page. Install next to Mac Decomp for Arena.
 // @match        https://arena.ai/*
 // @match        https://www.arena.ai/*
@@ -34,6 +34,32 @@
   const ops = {
     ping: async () => ({ ok: true, version: 1, deployment: T.deployment, meta: T.meta }),
     token: async ({ action }) => { const x = await ready(); return { token: await x.execute(T.siteKey, { action }) }; },
+    /**
+     * Read a streaming response as it arrives and stop by itself: when any `until` text appears (Arena's
+     * "turn-complete" marker), or after `maxMs`, whichever comes first. Arena keeps its live-updates stream open
+     * far longer than asked, so the caller must never wait for the server to close it.
+     */
+    stream: async ({ url, headers = {}, until = [], maxMs = 40000 }) => {
+      const h = { ...headers }; if (T.deployment) { h['x-arena-web-deployment'] = T.deployment; h['x-deployment-id'] = T.deployment; }
+      const ctl = new AbortController(); const t0 = Date.now(); let text = '', hit = null;
+      const timer = setTimeout(() => ctl.abort(), maxMs);
+      let status = 0;
+      try {
+        const r = await window.fetch(url, { method: 'GET', headers: h, credentials: 'include', signal: ctl.signal });
+        status = r.status;
+        if (!r.ok || !r.body) { clearTimeout(timer); return { status, text: r.ok ? '' : await r.text().catch(() => ''), ended: 'error', ms: Date.now() - t0 }; }
+        const rd = r.body.getReader(); const dec = new TextDecoder();
+        for (;;) {
+          const { done, value } = await rd.read(); if (done) { hit = 'closed'; break; }
+          text += dec.decode(value, { stream: true });
+          const u = until.find((x) => text.includes(x)); if (u) { hit = u; break; }
+          if (text.length > 2e6) { hit = 'size'; break; }
+        }
+        try { ctl.abort(); } catch {}
+      } catch (err) { if (!hit) hit = ctl.signal.aborted ? 'time' : 'error:' + (err?.message || err); }
+      clearTimeout(timer);
+      return { status, text, ended: hit || 'time', ms: Date.now() - t0 };
+    },
     fetch: async ({ url, method = 'GET', headers = {}, body = null }) => {
       const h = { ...headers }; if (T.deployment) { h['x-arena-web-deployment'] = T.deployment; h['x-deployment-id'] = T.deployment; }
       // through the page's current fetch, so a network recorder sees these requests too
