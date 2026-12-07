@@ -29,6 +29,8 @@ import { setTeamLead, teamOf, teamLead, AG, loadAgents, saveAgents, makeAgentToo
 import * as KA from './keepalive.js';
 import { makeHark } from './hark.js';
 import * as WA from './wsagents.js';
+import { makeRunner, readChat, replyText, helperReady } from './apiagents.js';
+import { parseBlock as parseB, isDcBlock as isDcB } from './protocol.js';
 import { PAGER } from './protocol.js';
 
 const VERSION = '__VERSION__';
@@ -574,6 +576,7 @@ function drawSheet() {
 function pageBody(env, p) {
   if (p.kind === 'fn') return WS.functionPage(env, p.id);
   if (p.kind === 'agent') return WA.agentPage(env, p.id);
+  if (p.kind === 'chat') return WA.chatPage(env, p.id);
   if (p.kind === 'class') return WS.classPage(env, p.id);
   if (p.kind === 'entity') {
     const e = KBASE.get(p.id); if (!e) return [h('div.x-t2', 'That entry no longer exists.')];
@@ -1030,11 +1033,32 @@ const agentsApi = {
   pause: (id, on) => { if (id === 'lead') S.paused = on; else { const a = agentById(id); a.paused = on; saveAgents(); toFrame(id, { dc: 'pause', on }); } drawAll(); },
   pauseAll: (on) => { S.paused = on; for (const a of workers()) { a.paused = on; toFrame(a.id, { dc: 'pause', on }); } saveAgents(); drawAll(); },
   say: (id, text) => deliver(id, `**Note from the user:** ${text}`),
-  openChat: (id) => { shownChat = id; syncFrames(); closeSheet(); layoutFrames(); },
+  openChat: (id) => { if (S.settings.agentFrames) { shownChat = id; syncFrames(); closeSheet(); layoutFrames(); } else { loadChatView(id); push({ kind: 'chat', id }); } },
+  chatView: (id) => chatView[id] || null, reloadChat: (id) => loadChatView(id), helperReady,
+  restart: (id) => { const a = agentById(id); if (!a) return; a.backoffUntil = 0; a.fails = 0; a.nudges = 0; a.handled = null; a.status = { ...(a.status || {}), state: 'thinking', err: null }; saveAgents(); runAgents(); drawSheet(); },
   answer: (qid, status, text) => { answerAsk(qid, status, text); saveAgents(); drawSheet(); },
   addTask: (title) => { const n = AG.tasks.reduce((x, y) => Math.max(x, y.n), 0) + 1; AG.tasks.push({ n, title, entity: null, agent: null, state: 'open', by: 'user', at: Date.now() }); deliver('lead', `**The user added task #${n}:** ${title}`); saveAgents(); drawSheet(); },
   removeWish: (id) => { AG.wishes = AG.wishes.filter((w) => w.id !== id); saveAgents(); drawSheet(); },
 };
+
+// ---------------- extra agents through Arena's chat requests (the default)
+const RUNNER = makeRunner({
+  paused: () => S.paused,
+  runCmd: (agentId, c) => { if (!S.engine?.target) throw new Error('The binary is not loaded in the workspace yet.'); const t = tools(); if (!t[c.tool]) throw new Error(`Unknown tool "${c.tool}".`); return asActor(agentId, () => t[c.tool]({ args: c.args, sections: c.sections })).then((r) => { (S.project.log ||= []).push({ at: Date.now(), ms: 0, agent: agentId, cmds: [{ tool: c.tool, args: (c.args || '').slice(0, 80), summary: r.summary || '' }] }); if (S.project.log.length > 300) S.project.log.splice(0, S.project.log.length - 300); return r; }); },
+  results: (agentId, list, pager) => { const n = PAGER.length; const m = resultsMessage(S.project.id, list, S.settings.resultBudget === 14000 ? 40000 : S.settings.resultBudget); pager.push(...PAGER.splice(n)); return m; },
+  parse: (t) => parseB(t), isDc: (t, l) => isDcB(t, l),
+  brief: (a) => { const t = S.engine?.target; return brief({ projectId: S.project.id, info: t.info(), progress: S.project.progress(gameTotal(t)), headers: Object.keys(S.project.headers), focus: '' }) + roleBrief(a); },
+  nudge: (n) => nudgeMessage(n),
+  onChange: () => agentsRedraw(),
+});
+let runnerBusy = false;
+function runAgents() {
+  if (S.worker || runnerBusy || S.settings.agentFrames || !S.engine?.target) return;
+  const list = workers(); if (!list.length) return;
+  runnerBusy = true; RUNNER.tick(list).finally(() => { runnerBusy = false; });
+}
+const chatView = {};
+function loadChatView(id) { const a = agentById(id); if (!a?.chatId) return; chatView[id] = chatView[id] || { loading: true }; readChat(a.chatId).then((c) => { chatView[id] = { at: Date.now(), messages: c.messages || [] }; }).catch((e) => { chatView[id] = { err: e.message }; }).finally(() => drawSheet()); }
 
 // ---------------- hub tick: keep running, deliveries to idle agents, the lock screen status
 let harkLast = { key: '', at: 0 };
@@ -1110,7 +1134,7 @@ async function boot() {
   startEngine();
   new MutationObserver(() => { clearTimeout(boot.t); boot.t = setTimeout(scan, 250); }).observe(document.body, { childList: true, subtree: true, characterData: true });
   setInterval(() => { scan(); if (!launcher?.host.isConnected) drawLauncher(); }, 900);
-  setInterval(() => { try { hubTick(); syncFrames(); } catch (e) { console.error('[DC] tick', e); } }, 5000);
+  setInterval(() => { try { hubTick(); syncFrames(); runAgents(); } catch (e) { console.error('[DC] tick', e); } }, 5000);
   scan(); syncFrames();
 }
 

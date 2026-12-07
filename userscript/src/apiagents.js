@@ -1,0 +1,137 @@
+// Extra agents as Arena chats that are never drawn: the workspace page sends each agent's messages and reads its
+// replies through Arena's own chat requests (POST /api/chat/<id>/input, GET /api/chat/<id>), runs the tool blocks
+// in the shared engine as that agent, and sends the results back. Only the lead's chat is on screen.
+//
+// Arena wants a reCAPTCHA token with every message, which only its own page code can make; the page helper
+// userscript (tools/mac-decomp-page.user.js) answers token and request calls over DOM events.
+import { AG, agentById, saveAgents, takeInbox } from './agents.js';
+
+// ---------------------------------------------------------------- the page helper
+let reqSeq = 0; const waiting = new Map();
+if (typeof document !== 'undefined') document.addEventListener('dc-page-res', (e) => { let r; try { r = JSON.parse(e.detail); } catch { return; } const w = waiting.get(r.id); if (w) { waiting.delete(r.id); r.ok ? w.res(r.result) : w.rej(new Error(r.error)); } });
+export function pageCall(op, args = {}, ms = 30000) {
+  const id = 'r' + ++reqSeq + Date.now().toString(36);
+  return new Promise((res, rej) => {
+    const timer = setTimeout(() => { waiting.delete(id); rej(new Error(op === 'ping' ? 'the page helper script is not installed or not running' : `the page helper did not answer (${op})`)); }, ms);
+    waiting.set(id, { res: (v) => { clearTimeout(timer); res(v); }, rej: (e) => { clearTimeout(timer); rej(e); } });
+    document.dispatchEvent(new CustomEvent('dc-page-req', { detail: JSON.stringify({ id, op, args }) }));
+  });
+}
+export const helperReady = () => pageCall('ping', {}, 2500).then(() => true, () => false);
+
+// ---------------------------------------------------------------- Arena's chat requests
+/** A time-ordered id like Arena's (UUID v7). */
+export function uuid7(now = Date.now()) {
+  const b = new Uint8Array(16); crypto.getRandomValues(b);
+  let t = now; for (let i = 5; i >= 0; i--) { b[i] = t % 256; t = Math.floor(t / 256); }
+  b[6] = (b[6] & 0x0f) | 0x70; b[8] = (b[8] & 0x3f) | 0x80;
+  const x = [...b].map((v) => v.toString(16).padStart(2, '0')).join('');
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
+}
+class HttpError extends Error { constructor(status, text, retryAfter) { super(`Arena answered HTTP ${status}${text ? ': ' + String(text).slice(0, 160) : ''}`); this.status = status; this.retryAfter = retryAfter; } }
+async function api(url, { method = 'GET', body = null } = {}) {
+  const r = await pageCall('fetch', { url, method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : null }, 60000);
+  if (r.status >= 300 || r.status === 0) throw new HttpError(r.status, r.text, r.retryAfter);
+  try { return JSON.parse(r.text || '{}'); } catch { return {}; }
+}
+export async function readChat(chatId) {
+  return api(`/api/chat/${chatId}?recoverRun=false`);
+}
+export async function sendText(chatId, text, { lastUserMessageId = null, first = false } = {}) {
+  const info = await pageCall('ping', {}, 3000);
+  const { token } = await pageCall('token', { action: 'chat_submit' }, 30000);
+  const id = uuid7();
+  const meta = info.meta || {};
+  const body = { payload: { metadata: { timezone: meta.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone, ...(meta.arenaVisitId ? { arenaVisitId: meta.arenaVisitId } : {}), clientPlatform: 'web', submissionSource: 'chat_input', ...(meta.cx ? { cx: meta.cx } : {}), moveOnSend: true, recaptchaV3Token: token, timingInputId: id },
+    message: { parts: [{ type: 'text', text }], id, role: 'user', metadata: lastUserMessageId ? { lastUserMessageId } : {} },
+    chatId: `agent-runner:${chatId}`, trigger: 'submit-message', messageId: id }, kind: 'message' };
+  await api(`/api/chat/${chatId}/input`, { method: 'POST', body });
+  return id;
+}
+/** Arena asks for a check-in on some replies ("was this task successful?"); answer "keep working" so the chat goes on. */
+export async function keepWorking(chatId, nodeId) {
+  const { token } = await pageCall('token', { action: 'review_feedback' }, 30000);
+  await api(`/api/chat/${chatId}/review-feedback`, { method: 'POST', body: { sessionNodeId: nodeId, recaptchaV3Token: token, action: 'edit' } });
+}
+export const replyText = (m) => (m?.parts || []).filter((p) => p.type === 'text').map((p) => p.text).join('\n\n');
+export const replyDone = (m) => m && m.role === 'assistant' && !m.metadata?.pending && !!m.metadata?.timing?.completedAt && (m.parts || []).every((p) => !p.state || p.state === 'done');
+/** ```lang … ``` blocks in a reply's markdown. */
+export function fences(md) { const out = []; const re = /(^|\n)(`{3,}|~{3,})[ \t]*([\w+-]*)[^\n]*\n([\s\S]*?)\n\2[ \t]*(?=\n|$)/g; let m; while ((m = re.exec(md))) out.push({ lang: m[3] || '', text: m[4] }); return out; }
+
+// ---------------------------------------------------------------- the runner
+/**
+ * deps: {runCmd(agentId, cmd) → result, results(agentId, list) → message text, parse(text) → {cmds, errors},
+ *        isDc(text, lang), brief(agent) → text, nudge(n) → text, paused() → bool, onChange()}
+ */
+export function makeRunner(deps) {
+  const R = { busy: new Set(), helper: null, helperAt: 0, pagers: {} };
+  const set = (a, st) => { a.status = { ...(a.status || {}), ...st, at: Date.now() }; saveAgents(); deps.onChange?.(); };
+  async function step(a) {
+    if (R.busy.has(a.id) || a.paused || deps.paused()) { if (a.paused || deps.paused()) set(a, { state: 'paused' }); return; }
+    if (a.backoffUntil && Date.now() < a.backoffUntil) return;
+    R.busy.add(a.id);
+    try {
+      if (!a.chatId) { // a new chat: its first message is the brief
+        set(a, { state: 'starting', current: 'opening a new Agent chat' });
+        a.chatId = uuid7(); saveAgents();
+        a.lastSent = await sendText(a.chatId, deps.brief(a), { first: true }); a.sentAt = Date.now(); a.briefed = true; saveAgents();
+        set(a, { state: 'thinking', current: 'reading the brief' });
+        return;
+      }
+      const chat = await readChat(a.chatId);
+      const msgs = chat.messages || [];
+      const last = msgs[msgs.length - 1];
+      if (!last) { if (Date.now() - (a.sentAt || 0) > 120e3) { a.chatId = null; saveAgents(); } return; }
+      a.path = '/agent/' + a.chatId;
+      if (last.role === 'user' || !replyDone(last)) { set(a, { state: 'thinking' }); if (Date.now() - (a.sentAt || 0) > 20 * 60e3 && last.role === 'user') { set(a, { state: 'stopped', current: 'no reply for 20 minutes', err: 'no reply' }); } return; }
+      if (a.handled === last.id) { // answered already; deliver notes when idle
+        const notes = takeInbox(a.id);
+        if (notes) { a.lastSent = await sendText(a.chatId, notes, { lastUserMessageId: a.lastSent }); a.sentAt = Date.now(); a.nudges = 0; saveAgents(); set(a, { state: 'thinking' }); }
+        else set(a, { state: 'idle' });
+        return;
+      }
+      if (last.metadata?.requiresReview) { try { await keepWorking(a.chatId, last.id); } catch (e) { console.warn('[DC] review', e); } }
+      const text = replyText(last);
+      const blocks = fences(text).filter((b) => deps.isDc(b.text, b.lang));
+      let msg;
+      if (blocks.length) {
+        a.nudges = 0;
+        const out = [];
+        for (const b of blocks) {
+          const p = deps.parse(b.text);
+          for (const e of p.errors) out.push({ tool: 'parse', args: '', error: e });
+          for (const c of p.cmds) {
+            set(a, { state: 'running', current: `${c.tool} ${c.args}`.trim().slice(0, 120) });
+            if (c.tool === 'more') { const pg = (R.pagers[a.id] ||= []).shift(); out.push({ tool: 'more', args: '', output: pg ? `(continued from: ${pg.tool})\n` + pg.rest : 'Nothing more is waiting.' }); continue; }
+            try { const r = await deps.runCmd(a.id, c); out.push({ tool: c.tool, args: c.args, output: r.output, summary: r.summary }); } catch (e) { out.push({ tool: c.tool, args: c.args, error: String(e.message || e) }); }
+          }
+        }
+        const notes = takeInbox(a.id); if (notes) out.unshift({ tool: 'messages', args: '', output: notes });
+        msg = deps.results(a.id, out, (R.pagers[a.id] ||= []));
+        a.round = (a.round || 0) + 1;
+      } else {
+        const notes = takeInbox(a.id);
+        if (notes) msg = notes;
+        else if ((a.nudges || 0) < 5) { a.nudges = (a.nudges || 0) + 1; msg = deps.nudge(a.nudges); }
+        else { a.handled = last.id; saveAgents(); set(a, { state: 'idle', current: 'replied without a tool block five times; waiting for you' }); return; }
+      }
+      set(a, { state: 'sending', current: 'sending results' });
+      a.lastSent = await sendText(a.chatId, msg, { lastUserMessageId: a.lastSent });
+      a.handled = last.id; a.sentAt = Date.now(); a.err = null; saveAgents();
+      set(a, { state: 'thinking', current: '', round: a.round || 0, err: null });
+    } catch (e) {
+      const wait = e.status === 429 ? (e.retryAfter || 60) * 1000 : Math.min(5 * 60e3, 15000 * 2 ** Math.min(4, a.fails || 0));
+      a.fails = (a.fails || 0) + 1; a.backoffUntil = Date.now() + wait;
+      set(a, { state: e.status === 429 ? 'limit' : 'error', err: e.message, current: (e.status === 429 ? 'Arena limit: ' : '') + e.message.slice(0, 100) });
+      return;
+    } finally { R.busy.delete(a.id); }
+    a.fails = 0;
+  }
+  R.tick = async (agents) => {
+    if (!agents.length) return;
+    if (Date.now() - R.helperAt > 30000 || !R.helper) { R.helper = await helperReady(); R.helperAt = Date.now(); }
+    if (!R.helper) { for (const a of agents) if (a.status?.state !== 'nohelper') set(a, { state: 'nohelper', current: 'install the page helper script (More → Settings)' }); return; }
+    await Promise.all(agents.map((a) => step(a).catch((e) => console.error('[DC] agent', e))));
+  };
+  return R;
+}

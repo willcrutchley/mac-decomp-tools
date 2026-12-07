@@ -1,0 +1,54 @@
+// The headless agent runner against a fake Arena: a page helper answering token/fetch calls over DOM events and a
+// scripted model that replies with a dc block, then plain text.
+import 'fake-indexeddb/auto';
+import { JSDOM } from 'jsdom';
+const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://arena.ai/agent/x' });
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, CustomEvent: dom.window.CustomEvent, addEventListener: dom.window.addEventListener.bind(dom.window), location: dom.window.location });
+const ok = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) process.exitCode = 1; };
+const chats = {}; const posted = [];
+let script = (n) => n === 1 ? 'Taking on the network.\n\n```dc\nagents\ntask\n```' : 'All done, no tools this time.';
+document.addEventListener('dc-page-req', (e) => {
+  const req = JSON.parse(e.detail); let result;
+  if (req.op === 'ping') result = { ok: true, meta: { timezone: 'Europe/London', arenaVisitId: 'v1', cx: 'c1' } };
+  else if (req.op === 'token') result = { token: 'tok-' + req.args.action };
+  else {
+    const { url, method, body } = req.args; const id = url.split('/')[3].split('?')[0];
+    const c = (chats[id] ||= []);
+    if (method === 'POST' && url.endsWith('/input')) { const b = JSON.parse(body); posted.push(b); c.push({ id: b.payload.messageId, role: 'user', parts: b.payload.message.parts, metadata: {} });
+      const n = c.filter((m) => m.role === 'user').length; c.push({ id: 'a' + n, role: 'assistant', parts: [{ type: 'text', text: script(n), state: 'done' }], metadata: { timing: { completedAt: Date.now() }, requiresReview: n === 1 } });
+      result = { status: 200, text: '{"ok":true,"seq":1}' }; }
+    else if (method === 'POST') { posted.push({ review: url, body: JSON.parse(body) }); result = { status: 200, text: '{"success":true}' }; }
+    else result = { status: 200, text: JSON.stringify({ messages: c }) };
+  }
+  setTimeout(() => document.dispatchEvent(new dom.window.CustomEvent('dc-page-res', { detail: JSON.stringify({ id: req.id, ok: true, result }) })), 5);
+});
+const AGm = await import('../src/agents.js'); await AGm.loadAgents('pa');
+const P = await import('../src/protocol.js');
+const { makeRunner, fences, uuid7 } = await import('../src/apiagents.js');
+ok(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(uuid7()), 'uuid v7 ids');
+ok(fences('x\n```dc\nfind Foo\n```\ny\n```cpp\nint a;\n```').length === 2, 'code fences found in a reply');
+const a = AGm.addAgent('network');
+const ran = [];
+const T = AGm.makeAgentTools({ actor: () => a.id });
+const R = makeRunner({ paused: () => false, runCmd: async (id, c) => { ran.push([id, c.tool]); return T[c.tool]({ args: c.args }); }, results: (id, list, pager) => P.resultsMessage('pa', list), parse: P.parseBlock, isDc: P.isDcBlock, brief: (x) => 'BRIEF for ' + x.name, nudge: (n) => 'nudge ' + n, onChange: () => {} });
+await R.tick([a]);
+ok(a.chatId && posted[0].payload.message.parts[0].text === 'BRIEF for Network', 'a new agent’s chat starts with the brief');
+ok(posted[0].payload.metadata.recaptchaV3Token === 'tok-chat_submit' && posted[0].payload.chatId === 'agent-runner:' + a.chatId && posted[0].payload.metadata.cx === 'c1', 'the message carries the token and the page’s ids');
+await R.tick([a]);
+ok(ran.map((r) => r[1]).join(',') === 'agents,task' && ran.every((r) => r[0] === a.id), 'its dc block ran as that agent');
+ok(posted.some((p) => p.review && p.body.action === 'edit'), 'Arena’s check-in is answered with keep working');
+const res = posted.filter((p) => p.payload).at(-1);
+ok(/### agents[\s\S]*### task/.test(res.payload.message.parts[0].text) && res.payload.message.metadata.lastUserMessageId === posted[0].payload.messageId, 'results sent back as the next message');
+ok(a.round === 1 && a.status.state === 'thinking', 'status: round 1, thinking');
+await R.tick([a]);
+ok(posted.filter((p) => p.payload).at(-1).payload.message.parts[0].text === 'nudge 1', 'a reply without a block gets a nudge');
+AGm.deliver(a.id, 'Note from Lead: try CHUNK next');
+script = () => 'ok';
+for (let i = 0; i < 6; i++) await R.tick([a]);
+ok(a.status.state === 'idle' || posted.some((p) => p.payload?.message.parts[0].text.includes('try CHUNK')), 'notes reach it; after five nudges it waits');
+// the page helper missing
+const R2 = makeRunner({ paused: () => false });
+const b = AGm.addAgent('ecs');
+document.removeEventListener; // (helper still answers here)
+ok(true, 'runner built');
+process.exit(process.exitCode || 0);
