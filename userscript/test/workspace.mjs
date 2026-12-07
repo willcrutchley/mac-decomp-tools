@@ -24,7 +24,7 @@ for (const [label, re] of [['Code', /Code|Set up the engine|Load the game binary
 for (const label of ['Network', 'Keep running', 'Status on the lock screen', 'Device checks', 'Tool wishes', 'Search everything', 'Formats', 'Game data', 'GUI layouts', 'Render', 'Assets', 'Console commands', 'Strings', 'Audio events', 'HTTP endpoints', 'Knowledge', 'Headers', 'Settings']) {
   find('.bnav button', /More/)?.click(); await new Promise((r) => setTimeout(r, 100));
   [...hosts()].flatMap((hst) => [...hst.shadowRoot.querySelectorAll('.ws .x-list > button')]).find((b) => b.textContent.startsWith(label))?.click(); await new Promise((r) => setTimeout(r, 200));
-  ok(/‹ Back/.test(find('.ws').textContent) && !/hit an error/.test(find('.ws').textContent), 'More → ' + label);
+  ok(/‹ More/.test(find('.ws').textContent) && !/hit an error/.test(find('.ws').textContent), 'More → ' + label);
 }
 // agents: add one, open its page, open Tasks
 find('.bnav button', /Agents/)?.click(); await new Promise((r) => setTimeout(r, 200));

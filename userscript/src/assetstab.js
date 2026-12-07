@@ -1,4 +1,5 @@
 // DC → Assets: sign in to Steam, pick app / branch / depot / manifest, list files, download code first, then anything on request.
+import { makeZip } from './zip.js';
 import { h } from './ui.js';
 import * as SS from './steam/session.js';
 import { isDir } from './steam/manifest.js';
@@ -93,12 +94,54 @@ export function assetsTab(ctx) {
     sec.append(list);
     if (hits.length > ui.limit) sec.append(h('button.small', { style: { marginTop: '6px' }, onclick: () => { ui.limit += 120; redraw(); } }, `Show more (${hits.length - ui.limit} left)`));
     if (!hits.length) sec.append(h('div.small.muted', ui.query ? 'No paths match.' : 'No files.'));
+    // hand-over: what to attach to a chat when someone (or an agent in another session) needs real game files
+    const share = h('div.section', h('h3', 'Hand-over bundle'),
+      h('div.small.muted', 'To give files to someone else: first save the file list (small), they pick what they need, then zip the matching files here.'),
+      h('div.row', { style: { margin: '8px 0' } },
+        h('button.small', { onclick: () => saveBlob('file-list.txt', new TextEncoder().encode(files.map((f) => `${f.size}\t${f.name}`).join('\n')), toast) }, `Save the file list (${files.length.toLocaleString()} paths)`),
+        h('button.small.primary', { disabled: busy || !re || !hits.length, onclick: () => bg(zipHits(hits, ctx), toast) }, re && hits.length ? `Zip the ${hits.length} files matching the search (${mb(hits.reduce((a, f) => a + f.size, 0))})` : 'Zip the files matching the search')),
+      ui.zip ? h('div.card', h('div.small', ui.zip.msg), ui.zip.file ? h('div.row', { style: { marginTop: '6px' } }, h('button.primary', { onclick: () => shareFile(ui.zip.file, toast) }, 'Share the zip')) : null) : null,
+      h('div.small.muted', 'Missing files are downloaded first. Limit 250 MB per zip; narrow the search if it is bigger.'));
+    out.push(share);
     sec.append(h('div.small.muted', { style: { marginTop: '8px' } }, 'The AI can also search and request files itself with the assets, asset and assetfetch tools, so you rarely need to pick by hand.'));
     out.push(sec);
   }
   if (S.log.length) out.push(h('div.section', h('h3', 'Log'), h('pre.small', { style: { maxHeight: '140px' } }, S.log.slice(-25).join('\n'))));
   return out;
 }
+
+const ZIP_CAP = 250e6;
+// The zip is built in steps with visible progress, then handed over by a separate button: iOS only opens the share sheet
+// from a tap, and a tap that started a long download is long gone by the time the zip is ready.
+async function zipHits(hits, ctx) {
+  const { toast, redraw } = ctx;
+  const say = (msg, file = null) => { ui.zip = { msg, file }; redraw(); };
+  const total = hits.reduce((a, f) => a + f.size, 0);
+  if (total > ZIP_CAP) { say(`That is ${mb(total)}; narrow the search below 250 MB.`); return; }
+  say('Starting…');
+  const todo = hits.filter((f) => !S.have[f.name]);
+  if (todo.length) {
+    say(`Downloading ${todo.length} files from Steam (${mb(todo.reduce((a, f) => a + f.size, 0))})…`);
+    const r = await SS.downloadFiles(todo.map((f) => f.name));
+    if (r.failed.length) { say(`${r.failed.length} files failed: ${r.failed[0]}`); return; }
+  }
+  const entries = [];
+  for (let i = 0; i < hits.length; i++) {
+    if (i % 20 === 0) { say(`Reading files ${i} of ${hits.length}…`); await new Promise((r) => setTimeout(r, 0)); }
+    const b = await SS.readFile(hits[i].name); if (b) entries.push({ name: hits[i].name, bytes: b });
+  }
+  if (!entries.length) { say('Nothing could be read from the device storage.'); return; }
+  say(`Packing ${entries.length} files…`); await new Promise((r) => setTimeout(r, 0));
+  const bytes = makeZip(entries); const name = `game-files-${entries.length}.zip`;
+  say(`Ready: ${name} (${mb(bytes.length)}, ${entries.length} of ${hits.length} files).`, new File([bytes], name, { type: 'application/zip' }));
+  toast('The zip is ready: tap Share the zip.');
+}
+async function shareFile(file, toast) { // called straight from a tap
+  try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: file.name }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+  const url = URL.createObjectURL(file); const a = document.createElement('a'); a.href = url; a.download = file.name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000); toast('Saved as ' + file.name + ' (check Downloads in the Files app)');
+}
+async function saveBlob(name, bytes, toast, type = 'application/octet-stream') { return shareFile(new File([bytes], name, { type }), toast); }
 
 // The downloaded files live in the script's own storage; this hands one to the phone (share sheet → Save to Files, or a normal download).
 async function saveToPhone(path, toast) {

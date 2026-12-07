@@ -9,6 +9,7 @@ import { brief } from './protocol.js';
 import { saveProject, saveSettings, Project } from './store.js';
 import { kbShow, sequenceSvg } from './kbtab.js';
 import { getAsset } from './steam/assettools.js';
+import { importGameData, isTableFile, isLayoutFile, isShaderFile } from './kb/gamedata.js';
 import { loadCompiler, compileKsy, runParser } from './kb/kaitai.js';
 import { inlineSample, isInline, derefOf } from './kb/samples.js';
 import { installEngine, installEngineFromFiles } from './assets.js';
@@ -39,7 +40,8 @@ function drawLauncher() { return time('drawLauncher', drawLauncherNow); }
 function drawLauncherNow() {
   if (!launcher) { launcher = makeHost('launcher'); document.body.append(launcher.host); }
   if (!launcher.host.isConnected) document.body.append(launcher.host);
-  launcher.box.replaceChildren(h('button.launcher', { onclick: () => (S.sheet ? closeSheet() : openSheet()) , title: 'Mac Decomp' }, 'DC', S.engineState !== 'ready' || !S.engine?.target ? h('span.dot') : null));
+  const ready = S.engineState === 'ready' && S.engine?.target; const round = S.project?.autoSteps;
+  launcher.box.replaceChildren(h('button.launcher', { onclick: () => (S.sheet ? closeSheet() : openSheet()), title: 'Mac Decomp' }, h('span.dot' + (S.paused ? '.off' : ready ? '' : '.load')), h('b', 'Decomp'), round ? h('span.rd', 'round ' + round) : null));
 }
 
 function openSheet(tab) {
@@ -77,6 +79,16 @@ function wsEnv() {
     indexCallers: () => tools().xrefs({ args: t().functions[0].name }).then(() => drawSheet()).catch((e) => toast(e.message)),
     homeTodo: () => { if (KBASE.ready && !homeTodoBusy && (!homeTodo || Date.now() - homeTodoAt > 300e3)) { homeTodoAt = Date.now(); homeTodoBusy = true; setTimeout(() => tools().todo({ args: 'quick' }).then((r) => { homeTodo = r.output.split('\n').slice(1, 4).map((l) => l.replace(/^\s*\d+\.\s*/, '')); }).catch(() => { homeTodo = []; }).finally(() => { homeTodoBusy = false; if (S.tab === 'home') drawSheet(); }), 800); } return homeTodo; },
     buildCatalogues: () => kbCtx.buildCatalogues(),
+    // turn the downloaded game files into schema and layout entries (fields inferred from the records, layout trees)
+    importGameData: async () => {
+      const have = Object.keys(SteamSession.S.have || {}).filter((p) => isTableFile(p) || isLayoutFile(p) || isShaderFile(p));
+      if (!have.length) { toast('No game data downloaded yet (Assets: search assets/archetypes and download).'); return; }
+      const tt = t(); const strs = tt?.xrefs?.strings ? Object.keys(tt.xrefs.strings) : [];
+      const readersOf = (p) => { const base = p.split('/').pop(); const keys = strs.filter((s) => s.includes(base)); return [...new Set(keys.flatMap((k) => tt.xrefs.strings[k] || []))].slice(0, 6).map((k) => tt.functions[k]?.name).filter(Boolean); };
+      const files = []; for (const p of have) { try { const { b } = await getAsset(p); files.push({ path: p, bytes: b }); } catch {} }
+      const r = await importGameData(KBASE, files, { readersOf });
+      toast(`Imported ${r.schemas} data tables, ${r.layouts} layouts and ${r.techniques || 0} effect files${r.failed.length ? `; ${r.failed.length} could not be read` : ''}.`); drawSheet();
+    },
     branch: () => SteamSession.S.branch || 'public',
     sequence: (f) => sequenceSvg(KBASE, f, (id) => env.openEntity(id)),
     parseState: (id) => wsState.parse[id] || null,
@@ -117,7 +129,11 @@ function drawSheetNow() {
   let body;
   try { body = p ? pageBody(env, p) : S.tab === 'code' ? WS.code(env) : S.tab === 'types' ? WS.types(env) : S.tab === 'agents' ? WA.agentsScreen(env) : S.tab === 'more' ? WS.moreHub(env) : homeWithAgents(env); }
   catch (e) { console.error('[DC] screen', e); body = [h('div', { style: { color: 'var(--red)', padding: '12px' } }, 'This screen hit an error: ' + e.message)]; }
-  const back = p ? h('button.x-link', { style: { fontSize: '14px', margin: '0 4px 10px' }, onclick: () => { S.stack[S.tab].pop(); drawSheet(); } }, '‹ Back') : null;
+  // the label is where Back goes: the page below this one in the stack, else the tab itself
+  const stk = S.stack[S.tab] || []; const below = stk[stk.length - 2];
+  const tabName = { home: 'Home', agents: 'Agents', code: 'Code', types: 'Types', more: 'More' }[S.tab] || 'Back';
+  const backTo = !p ? '' : !below ? tabName : below.kind === 'sub' ? (WS.MORE_ITEMS.find((m) => m[0] === below.id)?.[1] || tabName) : below.kind === 'entity' ? (KBASE.get(below.id)?.name || 'Back').replace(/^.*::/, '') : below.kind === 'fn' ? 'Function' : below.kind === 'class' ? String(below.id).replace(/^.*::/, '') : 'Back';
+  const back = p ? h('button.x-link', { style: { fontSize: '14px', margin: '0 4px 10px', color: 'var(--muted)' }, onclick: () => { S.stack[S.tab].pop(); drawSheet(); } }, '‹ ' + backTo) : null;
   const nav = [['home', 'Home', '⌂'], ['agents', 'Agents', '⚇'], ['code', 'Code', '{ }'], ['types', 'Types', '▤'], ['more', 'More', '⋯']];
   S.sheet.box.replaceChildren(h('div.ws.wsx',
     h('div.wsbar', h('span.x-m12.x-grow', S.engine?.target && S.engine.target.imageName && S.engine.target.imageName !== 'main' ? 'image: ' + S.engine.target.imageName : ''), h('button.x-link', { style: { fontSize: '14px' }, onclick: closeSheet }, 'Close')),
@@ -172,8 +188,11 @@ function pageBody(env, p) {
 function homeWithAgents(env) { const out = WS.home(env); const extra = WA.homeAgents(env); if (extra.length && out.length > 1) out.splice(2, 0, ...extra); return out; }
 function listOf(env, kind, title, sub) {
   const items = KBASE.ready ? KBASE.list(kind).sort((a, b) => a.name.localeCompare(b.name)) : [];
+  const importable = kind === 'schema' || kind === 'layout';
+  const note = (e) => (kind === 'schema' && e.data.records != null ? `${e.data.records} records · ${e.data.fields} fields` : kind === 'layout' && e.data.objects != null ? `${e.data.objects} objects` : '');
   return [h('div.x-head', h('div.x-grow', h('div.x-title', title), h('div.x-sub', `${items.length} · ${sub}`))),
-    h('div.x-card', items.length ? h('div.x-list', items.map((e) => h('button', { onclick: () => env.openEntity(e.id) }, h('div.x-row', h('span.x-grow.x-mono', { style: { fontSize: '13px', wordBreak: 'break-all' } }, e.name), h('span.x-tag', e.confidence))))) : h('div.x-t2', `None yet. The agent records these with kb set ${kind} (kb kinds says what each holds).`))];
+    importable ? h('button.x-btn.sm' + (items.length ? '' : '.amber'), { style: { width: '100%', marginBottom: '10px' }, onclick: () => env.importGameData() }, items.length ? 'Re-import from the downloaded files' : 'Import from the downloaded files') : null,
+    h('div.x-card', items.length ? h('div.x-list', items.map((e) => h('button', { onclick: () => env.openEntity(e.id) }, h('div.x-row', h('span.x-grow.x-mono', { style: { fontSize: '13px', wordBreak: 'break-all' } }, e.name), note(e) ? h('span.x-m12', note(e)) : null, h('span.x-tag', e.confidence))))) : h('div.x-t2', `None yet. ${importable ? 'Download the game data in Assets (search assets/archetypes and assets/gui/layouts), then import it here.' : 'The agent records them as it documents them.'}`))];
 }
 
 /**

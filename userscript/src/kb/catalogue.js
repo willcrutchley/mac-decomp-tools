@@ -47,6 +47,35 @@ function touched(t, fns, compNames) {
   return [...out].sort();
 }
 
+/** Component type ids: GetType() returns the byte of a static `<Component>::type`, whose initial value in the binary is the id. */
+function typeIds(t, comps) {
+  const ids = new Map();
+  for (const [name, c] of comps) {
+    const f = c.fns.GetType && t.fnByName.get(c.fns.GetType); if (!f || f.size > 64) continue;
+    const lea = t.disasm(f).find((i) => /^lea r\w+, \[rip\+/.test(i.text) && i.ref);
+    const d = lea && t.byName?.get(lea.ref.norm); if (!d) continue;
+    const sect = t.m.sections.find((x) => d.addr >= x.addr && d.addr < x.addr + x.size);
+    if (!sect || [0x1, 0xc, 0x12].includes(sect.type)) continue;
+    ids.set(t.m.u8[sect.offset + (d.addr - sect.addr)], name);
+  }
+  return ids;
+}
+/** Components a system marks dirty: the ComponentType immediate passed to GameWorld::SetEntityComponentDirty (a write). */
+function written(t, fns, ids) {
+  const out = new Set();
+  for (const f of fns.slice(0, 40)) {
+    if (f.size > 40000) continue;
+    let imm = null;
+    for (const i of t.disasm(f)) {
+      let m = /^mov (?:edx|r8d|r9d|ecx|esi), (0x[0-9a-f]+|\d+)$/.exec(i.text);
+      if (/^mov edx, /.test(i.text) && m) imm = Number(m[1]);
+      else if (/^call/.test(i.text) && i.ref && /SetEntityComponentDirty/.test(t.pretty(i.ref.norm)) && imm != null && ids.has(imm)) out.add(ids.get(imm));
+      else if (/^call/.test(i.text)) imm = null;
+    }
+  }
+  return out;
+}
+
 /**
  * Build the catalogues into the store. onProgress(label, f). Returns counts.
  * Existing entries written by the agent are left alone; imported ones are refreshed.
@@ -57,6 +86,7 @@ export async function buildCatalogues(kb, t, { onProgress = () => {}, strings = 
   const keep = (kind, name) => { const e = kb.getKind(kind, name); return e && e.by !== 'import'; };
   const counts = { components: 0, systems: 0, messages: 0, endpoints: 0 };
   const compNames = new Set(comps.keys());
+  const ids = typeIds(t, comps);
 
   let i = 0;
   for (const [name, c] of comps) {
@@ -80,9 +110,10 @@ export async function buildCatalogues(kb, t, { onProgress = () => {}, strings = 
     const methods = sysMethods.get(name) || [];
     const update = methods.find((m) => m.name === 'Update');
     const uses = touched(t, methods.map((m) => m.fn), compNames);
+    const wr = [...written(t, methods.map((m) => m.fn), ids)].filter((c) => uses.includes(c) || true).sort();
     for (const u of uses) (usesBy.get(u) || usesBy.set(u, []).get(u)).push(name);
     if (keep('system', name)) continue;
-    await kb.put({ kind: 'system', name, data: { update: update?.fn.name || null, uses, reads: [], writes: [], methods: methods.length },
+    await kb.put({ kind: 'system', name, data: { update: update?.fn.name || null, uses, reads: wr.length ? uses.filter((c) => !wr.includes(c)) : [], writes: wr, methods: methods.length },
       evidence: [{ type: 'fn', ref: s.reg, note: 'registered with EntitySystems' }, ...(update ? [{ type: 'fn', ref: update.fn.name, note: 'update' }] : [])],
       warnings: openQuestions('system', { uses }) }, { by: 'import' });
     counts.systems++;

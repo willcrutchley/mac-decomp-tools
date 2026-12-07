@@ -10,7 +10,7 @@ import { renderTargetOwners } from './rendermap.js';
 import { loadCompiler, compileKsy } from './kb/kaitai.js';
 import { sampleLabel } from './kb/samples.js';
 import { formatBoard } from './formatview.js';
-import { decodeMsgpack } from './steam/msgpack.js';
+import { decodeTable, decoded, rowsOf, inferSchema, fieldNote, layoutModel, layoutKind } from './kb/gamedata.js';
 
 // ---------------------------------------------------------------- design tokens (from the canvas)
 export const WS_CSS = `
@@ -542,23 +542,23 @@ export function schemaPage(env, e) {
   const props = item?.properties || {};
   const tab = env.tabState('schema') || 'schema';
   const rec = env.recordsState(e.id);
-  const out = [head(e.name, `${d.asset || ''}${d.readers?.length ? ' · read by ' + d.readers.slice(0, 2).map((r) => short(env.target()?.pretty(r).replace(/\(.*$/, '').replace(/::[^:]+$/, '') || r)).join(', ') : ''}`), seg(env, 'schema', [['schema', 'Schema'], ['records', 'Records'], ['used', 'Used by']])];
+  const out = [head(e.name, `${d.asset || ''}${d.inferred ? ` · ${d.records} records · ${d.fields} fields` + (d.interned ? ' · keys read through its name table' : '') : ''}${d.readers?.length ? ' · read by ' + d.readers.slice(0, 2).map((r) => short(env.target()?.pretty(r).replace(/\(.*$/, '').replace(/::[^:]+$/, '') || r)).join(', ') : ''}`), seg(env, 'schema', [['schema', 'Schema'], ['records', 'Records'], ['used', 'Used by']])];
+  if (d.inferred) out[0].querySelector('.x-grow')?.after(chip('inferred schema'));
   if (tab === 'records') {
     if (!d.asset) return [...out, card(empty('No asset named in the entry yet.'))];
     if (!rec) { env.loadRecords(e); return [...out, empty('Reading the file…')]; }
     if (rec.err) return [...out, card(h('div', { style: { color: 'var(--red)', fontSize: '12px' } }, rec.err))];
-    const keys = Object.keys(props).length ? Object.keys(props).slice(0, 5) : Object.keys(rec.rows[0] || {}).slice(0, 5);
+    const all = Object.keys(props).length ? Object.keys(props) : Object.keys(rec.rows[0] || {}); const pref = ['_key', 'id', 'name'].filter((k) => all.includes(k) || k === '_key' && rec.rows[0]?._key !== undefined); const keys = [...new Set([...pref, ...all])].slice(0, 5);
     return [...out, card(sec('Records', chip(`${rec.total} items`)), h('div', { style: { overflow: 'auto' } }, h('table.x-matrix', { style: { borderCollapse: 'collapse', width: '100%' } }, h('thead', h('tr', keys.map((k) => h('th', k)))), h('tbody', rec.rows.slice(0, 60).map((r) => h('tr', keys.map((k) => h('td', { style: { textAlign: 'left' } }, cellText(r?.[k]))))))))) ];
   }
   if (tab === 'used') return [...out, card(sec('Read by'), (d.readers || []).length ? h('div.x-list', d.readers.map((fn) => { const f = env.target()?.fnByName.get(fn); return f ? fnRow(env, f) : h('div.x-m12', fn); })) : empty('Not linked yet.')), (d.references || []).length ? card(sec('References'), d.references.map((r) => h('button.x-link', { style: { display: 'block', margin: '4px 0' }, onclick: () => env.openEntity('schema:' + r) }, '→ ' + r))) : null];
-  return [...out, card(sec(item?.title || 'Record', chip(e.confidence === 'verified' ? 'validates all records' : e.confidence)),
-    Object.keys(props).length ? Object.entries(props).map(([k, v]) => h('div', { style: { display: 'grid', gridTemplateColumns: '96px 76px 1fr', gap: '8px', fontSize: '12.5px', padding: '5px 0', borderBottom: '1px solid var(--line)' } }, h('span.x-mono', k), h('span.x-mono.t-teal', [].concat(v.type || (v.$ref ? 'ref' : '?')).join('|')), h('span.x-t2', v.description || (v.$ref ? '→ ' + v.$ref : '')))) : empty('No properties in the schema yet.'))];
+  return [...out, card(sec(item?.title || 'Record', chip(d.inferred ? `inferred from ${d.records ?? '?'} records` : e.confidence === 'verified' ? 'validates all records' : e.confidence)),
+    Object.keys(props).length ? Object.entries(props).map(([k, v]) => h('div', { style: { display: 'grid', gridTemplateColumns: '128px 66px 1fr', gap: '8px', fontSize: '12.5px', padding: '5px 0', alignItems: 'baseline', borderBottom: '1px solid var(--line)' } }, h('span.x-mono', { style: { wordBreak: 'break-all' } }, k), h('span.x-mono.t-teal', [].concat(v.type || (v.$ref ? 'ref' : '?')).join('|')), h('span.x-t2', v.description || (v.$ref ? '→ ' + v.$ref : '')))) : empty('No properties in the schema yet.'))];
 }
 const cellText = (v) => (v == null ? '' : typeof v === 'object' ? JSON.stringify(v).slice(0, 40) : String(v).slice(0, 40));
 export function decodeRecords(bytes, path) {
-  const v = /\.json$/i.test(path) ? JSON.parse(new TextDecoder().decode(bytes)) : decodeMsgpack(bytes);
-  const arr = Array.isArray(v) ? v : v && typeof v === 'object' ? Object.entries(v).map(([k, x]) => (x && typeof x === 'object' && !Array.isArray(x) ? { _key: k, ...x } : { _key: k, value: x })) : [v];
-  return { rows: arr.slice(0, 200), total: arr.length };
+  const d = decoded(decodeTable(bytes, path)); const all = rowsOf(d.value);
+  return { rows: all.slice(0, 200), total: all.length, fields: inferSchema(all), interned: d.interned };
 }
 
 /** GUI layout: a wireframe of the layout JSON, its element tree, and what fills each element. */
@@ -566,17 +566,23 @@ export function layoutPage(env, e) {
   const d = e.data || {}; const rec = env.recordsState('layout:' + e.id);
   if (d.asset && !rec) env.loadLayout(e);
   const sel = env.tabState('layoutSel');
-  const kids = (n) => { for (const k of ['children', 'elements', 'items', 'nodes', 'controls']) if (Array.isArray(n?.[k])) return n[k]; return []; };
-  const label = (n, i) => n?.id || n?.name || n?.type || n?.kind || `node ${i}`;
-  const draw = (n, depth, i, path) => h('div', { style: { border: '1px solid ' + (sel === path ? 'var(--teal)' : 'var(--line)'), borderRadius: '6px', padding: '4px', margin: '3px', minHeight: '18px', background: depth % 2 ? 'var(--raised)' : 'var(--sunk)', fontSize: '10px', color: 'var(--muted)', flex: '1 1 40%' }, onclick: (ev) => { ev.stopPropagation(); env.setTabState('layoutSel', path); } }, h('div', label(n, i)), kids(n).length ? h('div', { style: { display: 'flex', flexWrap: 'wrap' } }, kids(n).slice(0, 40).map((c, j) => draw(c, depth + 1, j, path + '/' + j))) : null);
-  const tree = (n, depth, i, path) => [h('button', { style: { paddingLeft: depth * 14 + 4 + 'px', fontSize: '12.5px', color: sel === path ? 'var(--teal)' : 'var(--fg)' }, onclick: () => env.setTabState('layoutSel', path) }, `${label(n, i)}${n?.type && n?.id ? ' · ' + n.type : ''}${kids(n).length ? ` (${kids(n).length})` : ''}`), ...kids(n).slice(0, 60).flatMap((c, j) => tree(c, depth + 1, j, path + '/' + j))];
-  const root = rec?.root;
-  const selNode = sel && root ? sel.split('/').slice(1).reduce((n, j) => kids(n)[+j], root) : null;
-  const info = selNode ? (d.elements || []).find((x) => x.id === (selNode.id || selNode.name)) : null;
-  return [head(e.name, `${d.asset || 'no asset named'}${d.screen ? ' · loaded by ' + short(d.screen) : ''}`),
-    root ? card(sec('Wireframe', chip(`${countNodes(root, kids)} elements`)), h('div', { style: { display: 'flex', flexWrap: 'wrap' } }, draw(root, 0, 0, ''))) : card(empty(rec?.err || (d.asset ? 'Reading the layout…' : 'No asset named yet.'))),
-    root ? card(sec('Elements'), h('div.x-list', tree(root, 0, 0, ''))) : null,
-    selNode ? card(sec('Selected'), h('pre', JSON.stringify(Object.fromEntries(Object.entries(selNode).filter(([k]) => !['children', 'elements', 'items', 'nodes', 'controls'].includes(k))), null, 1).slice(0, 1200)), info ? h('div.x-t2', `${info.binding ? 'Filled by ' + info.binding : ''}${info.code ? ' · ' + info.code : ''}`) : h('div.x-t2', 'Which code fills this element is not documented yet.')) : null];
+  const model = rec?.root ? layoutModel(rec.root) : null;
+  const total = env.kb.list('layout').length;
+  const flat = []; const walk = (n, depth, path) => { flat.push({ n, depth, path }); n.kids.forEach((k, i) => walk(k, depth + 1, path + '/' + i)); };
+  if (model) model.roots.forEach((r, i) => walk(r, 0, String(i)));
+  const cur = flat.find((x) => x.path === sel)?.n || null; const curPath = cur ? sel : null;
+  const under = (path, p) => p === path || p.startsWith(path + '/');
+  const box = (n, depth, path) => h('div', { onclick: (ev) => { ev.stopPropagation(); env.setTabState('layoutSel', path); }, style: { border: (curPath && path === curPath ? '1.5px solid var(--amber)' : '1px ' + (n.real ? 'solid' : 'dashed') + ' var(--line)'), borderRadius: '6px', padding: '4px', margin: '3px', background: n.real ? (depth % 2 ? 'var(--raised)' : 'var(--sunk)') : 'transparent', flex: n.kids.length ? '1 1 100%' : '1 1 76px', minWidth: 0, fontSize: '10px', color: n.real ? 'var(--text2)' : 'var(--dim)', cursor: 'pointer' } },
+    h('div', { style: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, n.name.replace(/^.*?_/, (m) => (n.real ? m : '')) , n.real ? h('span', { style: { color: 'var(--dim)' } }, ' · ' + layoutKind(n.o)) : null),
+    n.kids.length ? h('div', { style: { display: 'flex', flexWrap: 'wrap' } }, n.kids.map((k, i) => box(k, depth + 1, path + '/' + i))) : null);
+  const exprCode = (x) => { const t = env.target(); const strs = t?.xrefs?.strings; if (!strs || !strs[x]) return []; return strs[x].slice(0, 3).map((k) => t.functions[k]).filter(Boolean); };
+  return [head(e.name, `${d.asset ? d.asset.split('/').slice(-1)[0] + ' · ' : ''}1 of ${total} layouts${d.screen ? ' · loaded by ' + short(d.screen) : ''}${model ? ` · ${model.count} objects, ${model.templates.length} templates` : ''}`, chip('structure')),
+    model ? card(sec('Wireframe', chip(`${flat.length} elements`)), h('div', { style: { display: 'flex', flexWrap: 'wrap' } }, model.roots.map((r, i) => box(r, 0, String(i))))) : card(empty(rec?.err || (d.asset ? 'Reading the layout…' : 'No asset named yet.'))),
+    model ? card(sec('Elements'), h('div.x-list', flat.slice(0, 160).map(({ n, depth, path }) => h('button', { style: { paddingLeft: depth * 14 + 4 + 'px', fontSize: '12.5px', color: path === curPath ? 'var(--amber)' : n.real ? 'var(--fg)' : 'var(--muted)' }, onclick: () => env.setTabState('layoutSel', path) }, h('span.x-mono', n.name), h('span.x-m12', ' · ' + layoutKind(n.o)))), flat.length > 160 ? h('div.x-t2', `${flat.length - 160} more elements`) : null)) : null,
+    cur?.o ? card(sec(cur.name, chip(layoutKind(cur.o))),
+      Object.keys(cur.o.scope || {}).length ? h('div', Object.entries(cur.o.scope).slice(0, 24).map(([k, v]) => h('div', { style: { display: 'grid', gridTemplateColumns: '130px 1fr', gap: '8px', fontSize: '12px', padding: '4px 0', borderBottom: '1px solid var(--line)' } }, h('span.x-mono', k), h('span.x-mono.t-teal', { style: { wordBreak: 'break-all' } }, typeof v === 'object' ? JSON.stringify(v) : String(v))))) : h('div.x-t2', 'No scope variables of its own.'),
+      (cur.o.expressions || []).length ? h('div', { style: { marginTop: '8px' } }, h('div.x-t2', 'Expressions'), cur.o.expressions.map((x) => { const fs = exprCode(x); return h('div.x-row', h('span.x-mono', x), fs.length ? h('button.x-link', { onclick: () => env.openFunction(fs[0].name) }, '→ ' + short((fs[0].pretty || fs[0].name).replace(/\(.*$/, ''))) : h('span.x-m12', 'defined in the layout files')); })) : null) : null,
+    model ? h('div.x-t2', { style: { margin: '10px 4px' } }, `Layouts are templates with variables, not coordinates: the wireframe shows how objects nest (dashed boxes are parts that a template creates). ${model.expressions.length ? 'Expressions here: ' + model.expressions.join(', ') + '.' : ''}`) : null];
 }
 const countNodes = (n, kids) => 1 + kids(n).reduce((a, c) => a + countNodes(c, kids), 0);
 
@@ -601,7 +607,7 @@ export function render(env) {
   return [...out, card(sec('Passes × render targets', chip(passes.some((p) => p.data.order != null) ? 'documented order' : 'draft · from class names')),
     targets.length ? h('div', { style: { overflow: 'auto' } }, h('table.x-matrix', { style: { borderCollapse: 'collapse', width: '100%' } }, h('thead', h('tr', h('th', ''), targets.map((x) => h('th', x)))),
       h('tbody', passes.map((p, i) => h('tr', h('td.l', { style: { cursor: 'pointer' }, onclick: () => env.openEntity(p.id) }, `${p.data.order ?? i + 1}. ${p.name.replace(/Effect$/, '')}`), targets.map((x) => { const v = cell(p, x); return h('td', { class: v.includes('W') ? 'w' : v ? 'r' : '' }, v); })))))) :
-      h('div.x-list', passes.map((p, i) => { const own = (env.target()?.xrefs?.callers ? renderTargetOwners(env.target(), env.target().xrefs) : []).find((o) => o.owner.split('::').pop() === p.name || o.owner.split('::').pop() === p.name.replace(/Effect$/, '') + 'Effect'); return h('button', { onclick: () => env.openEntity(p.id) }, h('div.x-row', h('span.x-m12', { style: { width: '26px' } }, `${p.data.order ?? i + 1}.`), h('span.x-grow', p.name.replace(/Effect$/, '')), own ? tag(`creates ${own.targets} target${own.targets === 1 ? '' : 's'}`, 't-teal') : null)); })),
+      h('div.x-list', passes.map((p, i) => { const fx = env.kb.list('technique').find((x) => x.name.toLowerCase() === p.name.toLowerCase().replace(/effect$/, '') || x.name.toLowerCase() === p.name.toLowerCase().replace(/(effect|renderdata)$/, '')); const own = (env.target()?.xrefs?.callers ? renderTargetOwners(env.target(), env.target().xrefs) : []).find((o) => o.owner.split('::').pop() === p.name || o.owner.split('::').pop() === p.name.replace(/Effect$/, '') + 'Effect'); return h('button', { onclick: () => env.openEntity(p.id) }, h('div.x-row', h('span.x-m12', { style: { width: '26px' } }, `${p.data.order ?? i + 1}.`), h('span.x-grow', p.name.replace(/Effect$/, '')), own ? tag(`creates ${own.targets} target${own.targets === 1 ? '' : 's'}`, 't-teal') : null), fx ? h('div.x-m12', { style: { marginLeft: '34px', fontSize: '11px' } }, `${fx.name}.tzfx.json · ${fx.data.techniques.length} techniques, ${fx.data.samplers.length} textures sampled`) : null); })),
     !targets.length ? h('div.x-t2', 'Pass inputs and outputs are not documented yet (kb set pass … {"inputs": [...], "outputs": [...]}). The card below is what the binary shows about who owns the targets.') : null),
     (() => { const t = env.target(); const rows = t?.xrefs?.callers ? renderTargetOwners(t, t.xrefs).map((r) => ({ ...r, owner: r.owner.replace(/^std::__1::__function::__func<.*$/, 'TexturePacker (lambda)') })) : []; if (!rows.length) return t?.xrefs?.callers || !env.indexCallers ? null : card(sec('Render targets by owner'), h('div.x-t2', 'Index the binary to see which classes create render targets.'), h('button.x-btn', { onclick: () => env.indexCallers() }, 'Index the binary'));
       return card(sec('Render targets by owner', chip('from the binary')), h('div.x-list', rows.map((r) => h('div', { style: { padding: '7px 2px', borderBottom: '1px solid var(--line)' } }, h('div.x-row', h('span.x-grow.x-mono', { style: { fontSize: '12px' } }, r.owner), tag(`${r.targets}× target`, 'm')), h('div.x-t2', `${r.textures} textures${r.buffers ? `, ${r.buffers} depth buffers` : ''} · ${r.fns.map((f) => f.name).join(', ')}`)))), h('div.x-t2', 'Creation sites, not runtime counts. Which pass draws into each target: xrefs BeginRenderTarget.')); })()];

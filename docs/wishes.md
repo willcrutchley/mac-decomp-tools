@@ -31,3 +31,13 @@ Not done
 - Wish: per-thread measured timing (needs a profiler build; out of reach), so lane block widths stay unmeasured.
 - Wish: `check` header scaffolding for std::function members (sizeof is 48 in this libc++, the call reads its pointer at +0x20).
 - Wish: check could report "local stack slot is 8 bytes where yours is 4" as a hint to alignas(8) wrapper types (found on JOIN_GAME).
+
+## 0.24.0 pass (game files from the Steam depot, 294 files, used locally only)
+
+- **Key-interned msgpack.** Archetype tables are `[records, nameTable]` where the name table is an *array* id→name. Reading it first is what turns 120 files into real schemas; a schema tool should do this for any unknown msgpack automatically.
+- **Layouts are templates, not coordinates.** `{templates, objects}` with `parent` as a name, so the Layout board's wireframe can only show nesting, not geometry. If real positions are wanted they come from running the game (or from the template content), so a "resolve template" step in the tool would help.
+- **Expressions → code links.** Only some expression names exist as strings in the binary; the rest are built at runtime. The board links the ones it can and says so.
+- **Effect files.** `.tzfx.json` files name techniques, programs, samplers and render states, which is what the Render board's Techniques tab and the passes list now show. Mapping a pass to its effect file is by class name (`HdrEffect` → `hdr`), a heuristic.
+- **Systems reads/writes.** The ECS matrix can derive writes only for ~10 of 90 systems (the ones that pass a ComponentType immediate to `SetEntityComponentDirty`). Reads come from type-id use. A dataflow tool over component accessors would fill the rest.
+- **Back label.** Detail pages now say where Back goes (‹ Types, ‹ More), as the design does.
+- **Still wanted:** other-language string tables, the `atlas` png sheets, and the Wwise banks to join audio events to their sounds.

@@ -460,7 +460,7 @@ function redrawCards() { for (const c of S.cards.values()) drawCard(c); }
 function drawCard(card) { return time('drawCard', drawCardNow, null, [card]); }
 function drawCardNow(card) {
   const p = card.parsed || { cmds: [], errors: [] };
-  const sig = JSON.stringify([card.state, card.current, card.results?.length, card.open, card.raw?.length, S.progress?.f?.toFixed(2), S.engineState]);
+  const sig = JSON.stringify([card.state, card.current, card.results?.length, card.sent, card.open, card.raw?.length, S.progress?.f?.toFixed(2), S.engineState]);
   if (sig === card.sig) return;
   card.sig = sig;
   const tag = { pending: ['…', ''], ready: ['queued', 'run'], running: ['running', 'run'], done: ['done', 'ok'], old: ['not run', 'warn'] }[card.state] || ['', ''];
@@ -482,10 +482,18 @@ function drawCardNow(card) {
   if (card.results) actions.push(h('button.small.ghost', { onclick: () => { card.open = !card.open; drawCard(card); } }, card.open ? 'Hide output' : 'Show output'));
   if (card.state === 'old' || (card.state === 'ready' && !S.settings.autoRun)) actions.push(h('button.small.primary', { onclick: () => runBlocks([card], { auto: false }) }, 'Run'));
   if (card.state === 'done') actions.push(h('button.small', { onclick: () => { delete S.project.ran[card.key]; card.results = null; runBlocks([card], { auto: false }); } }, 'Run again'));
-  card.box.replaceChildren(h('div.card',
-    h('div.row', h('span.tag', { style: { fontWeight: 700 } }, 'DC'), h('div.grow.small.muted', card.current ? 'Running ' + card.current : `${p.cmds.length} command${p.cmds.length === 1 ? '' : 's'}${card.state === 'done' && card.ms ? ` · done in ${(card.ms / 1000).toFixed(1)} s` : ''}`), h('span.tag.' + tag[1], card.state === 'done' ? (card.sent ? 'results sent' : 'done') : tag[0])),
+  const waiting = card.state === 'pending';
+  const status = card.state === 'done' ? (card.sent ? ['results sent', ''] : ['done', '']) : card.state === 'running' ? ['running', 'warn'] : card.state === 'old' ? ['not run', 'warn'] : card.state === 'ready' ? ['queued', 'warn'] : ['', ''];
+  const title = card.current ? 'Running ' + card.current : waiting ? 'waiting for the reply to finish' : `${p.cmds.length} command${p.cmds.length === 1 ? '' : 's'}${card.state === 'done' && card.ms ? ` · done in ${(card.ms / 1000).toFixed(1)} s` : ''}`;
+  const lines = p.cmds.map((c, i) => {
+    const r = card.results?.[i + p.errors.length] || card.results?.find((x) => x.tool === c.tool && x.args === c.args);
+    const tone = r ? (r.error ? 'bad' : /rejected|fail|left|error/i.test(r.summary || '') ? 'bad' : 'ok') : '';
+    return h('div', `${c.tool} ${c.args.length > 60 ? c.args.slice(0, 60) + '…' : c.args}`, r ? ' ' : null, r ? h('span' + (tone ? '.' + tone : ''), r.error ? 'error' : r.summary || 'done') : null);
+  });
+  card.box.replaceChildren(h('div.card' + (waiting ? '.dashed' : ''),
+    h('div.dchead', h('span.dcchip', 'DC'), h('span.t' + (waiting ? '.dim' : ''), title), status[0] ? h('span.st' + (status[1] ? '.' + status[1] : ''), status[0]) : null),
     card.state === 'running' && S.progress ? h('div', { style: { margin: '6px 0' } }, h('div.small.muted', S.progress.label), h('div.bar', h('i', { style: { width: Math.round(S.progress.f * 100) + '%' } }))) : null,
-    rows, p.errors.map((e) => h('div.small', { style: { color: 'var(--bad)' } }, e)),
+    lines.length ? h('div.dccmds', lines) : null, p.errors.map((e) => h('div.small', { style: { color: 'var(--bad)' } }, e)),
     body,
     actions.length ? h('div.row.end', { style: { marginTop: '6px' } }, actions) : null,
   ));
