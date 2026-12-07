@@ -1,4 +1,5 @@
 // Node test: a model reply's dc blocks -> parse -> tools -> results message, with the real engine.
+import 'fake-indexeddb/auto';
 import fs from 'node:fs';
 import { Engine } from '../../engine/src/engine.js';
 import { readDirInto } from '../../engine/test/load-sys.mjs';
@@ -54,3 +55,33 @@ console.log('summary', r.summary, 'project fn', JSON.stringify(project.fns[t.res
 console.log('splitRefs', JSON.stringify(splitRefs('foo(int, char) bar baz<int, 3>(x)')));
 const b = brief({ projectId: project.id, info: t.info(), progress: project.progress(t.functions.length), headers: [] });
 console.log('brief chars', b.length);
+// --- the agents' wishes: variants, file=/line=, disasm grep, globals
+{
+  const ok = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) process.exitCode = 1; };
+  const v = parseBlock(`check turbulenz::boundless::GetBackerTierRank(turbulenz::boundless::BackerTier)
+=== variant
+namespace turbulenz { namespace boundless {
+enum class BackerTier : int { None, A, B, C, D, E };
+int GetBackerTierRank(BackerTier t) { return (int)t; }
+} }
+=== variant
+this is not C++
+=== variant
+namespace turbulenz { namespace boundless {
+enum class BackerTier : int { None, A, B, C, D, E };
+int GetBackerTierRank(BackerTier t) { return (int)t + 1; }
+} }`).cmds[0];
+  ok(v.sections.variants?.length === 3, 'three === variant sections parsed');
+  const rv = await tools.check(v);
+  ok(/3 variants compiled:\nvariant 1: [\d.]+%[^\n]*\nvariant 2: compile error\nvariant 3: [\d.]+%/.test(rv.output) && /← best/.test(rv.output) && /=== variant \d ===/.test(rv.output), 'variants: each scored, the best shown in full\n' + rv.output.slice(0, 300));
+  const rf = await tools.check({ args: 'file=/Users/autobuild/x/macosxentry.mm line=40', sections: { source: 'const char* WhereFile() { return __FILE__; }\nint WhereLine() { return __LINE__; }' } });
+  ok(/Compiled as \/Users\/autobuild\/x\/macosxentry\.mm, first line numbered 40/.test(rf.output), 'check file= line= reported');
+  const c = await eng.compile('#line 40 "/Users/autobuild/x/macosxentry.mm"\nconst char* WhereFile() { return __FILE__; }\nint WhereLine() { return __LINE__; }', {});
+  ok(c.ok && Buffer.from(c.objBytes).includes('/Users/autobuild/x/macosxentry.mm') && /mov\s+eax, 0x29/.test(c.obj.disasm(c.obj.functionByName('__Z9WhereLinev'), t).map((i) => i.text).join('\n')), '__FILE__ and __LINE__ follow file=/line=');
+  const g = await tools.disasm({ args: 'EntityComponents::StaticInitialize grep Health::type' });
+  ok(/1 instruction match[\s\S]*Health::type <address>[\s\S]*call/.test(g.output) && g.output.split('\n').length < 20, 'disasm grep: only the match, its lead-up and its call');
+  const d = await tools.xrefs({ args: 'Health::type' });
+  ok(/initial bytes: 15 [\s\S]*referenced by \d+ functions; 0 write it[\s\S]*StaticInitialize/.test(d.output), 'xrefs on a global: its value and who uses it');
+  const w = await tools.xrefs({ args: 'data:sComponentMap' });
+  ok(/^WRITES .*__GLOBAL__sub_I_entitycomponents/m.test(w.output), 'xrefs on a global lists its writers first');
+}

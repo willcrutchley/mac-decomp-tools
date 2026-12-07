@@ -44,8 +44,19 @@ let CUR_ACTOR = 'lead';
 KBASE.guard = (actor, id) => guardWrite(actor, id);
 KBASE.actor = 'lead';
 let actorQ = Promise.resolve();
+// Each agent has its own active image (`image boundless` switches only that agent): the engine is switched to the
+// agent's image while its command runs, and back afterwards.
 function asActor(actor, fn) {
-  const run = actorQ.then(async () => { CUR_ACTOR = actor; KBASE.actor = actor; try { return await fn(); } finally { CUR_ACTOR = 'lead'; KBASE.actor = 'lead'; } });
+  const run = actorQ.then(async () => {
+    CUR_ACTOR = actor; KBASE.actor = actor;
+    const e = S.engine, prev = e?.target, imgs = (S.project.actorImage ||= {});
+    if (e?.images?.get(imgs[actor] || 'main')) e.target = e.images.get(imgs[actor] || 'main');
+    try { return await fn(); }
+    finally {
+      if (e?.target) { const now = e.target.imageName || 'main'; if ((imgs[actor] || 'main') !== now) { imgs[actor] = now; save(); } if (prev) e.target = prev; }
+      CUR_ACTOR = 'lead'; KBASE.actor = 'lead';
+    }
+  });
   actorQ = run.catch(() => {});
   return run;
 }
@@ -153,7 +164,7 @@ const MAX_NUDGES = 5; // consecutive AI replies without a tool block that are an
 function nudgeMessage(n) {
   return [marker(S.project.id, 'results'), '### (no tool block)', '```',
     `Your last message had no \`dc\` tool block, so nothing ran (automatic reply ${n} of ${MAX_NUDGES} in a row).`,
-    'Keep going: pick the next function or step and send a `dc` block. Results always come back automatically.',
+    'Keep going: pick the next function or step and send a `dc` block at the end of your reply, then end the reply. `dc` runs here on my device after your reply ends; your own bash or code tools cannot run or test it, so do not use them for that. Results always come back automatically.',
     '```'].join('\n');
 }
 

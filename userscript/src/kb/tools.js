@@ -156,7 +156,9 @@ export function makeKbTools(env) {
   async function compileHeader(name, d) {
     if (d.lang === 'objc' || !ctx.engine?.clang) return null;
     const tree = headerTree(name, d);
-    const r = await ctx.engine.compile(`#include "${typeHeaderPath(name)}"\n`, { headers: { ...(ctx.project.headers || {}), ...tree } });
+    // bundled libraries' headers the generated headers include (<mpack/mpack.h>, <json/json.h>, …), as check finds them
+    const lh = env.libHeadersFor ? await env.libHeadersFor([...Object.values(tree), ...Object.values(ctx.project.headers || {})]) : { headers: {}, extra: [] };
+    const r = await ctx.engine.compile(`#include "${typeHeaderPath(name)}"\n`, { headers: { ...lh.headers, ...(ctx.project.headers || {}), ...tree }, extra: lh.extra });
     return r.ok ? { ok: true } : { ok: false, error: r.errors.split('\n').filter((l) => /error/.test(l)).slice(0, 3).join('\n') };
   }
 

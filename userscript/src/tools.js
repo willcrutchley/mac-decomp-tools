@@ -105,29 +105,112 @@ export function makeTools(ctx) {
 
   async function ensureXrefs() {
     const t = T();
-    if (t.xrefs) return t.xrefs;
-    const key = "xrefs2:" + (t.sha || ctx.project.binary?.sha);
+    if (t.xrefs?.data) return t.xrefs; // (an index without globals is from an older build: redo it)
+    const key = "xrefs3:" + (t.sha || ctx.project.binary?.sha);
     const cached = await kvGet(key);
     if (cached) { t.xrefs = cached; return cached; }
     ctx.onProgress?.('Indexing calls and strings (once)…', 0);
     // Yield between chunks so the page stays responsive.
-    const fns = t.functions, callers = new Map(), strings = new Map();
+    const fns = t.functions, callers = new Map(), strings = new Map(), data = new Map();
     for (let k = 0; k < fns.length; k++) {
       for (const i of t.disasm(fns[k])) {
         if (!i.ref) continue;
         const n = i.ref.norm;
         if (n.startsWith('str:')) { const s = n.slice(4); if (!strings.has(s)) strings.set(s, new Set()); strings.get(s).add(k); }
         else if (n.startsWith('sel:') || /^(call|jmp)\b/.test(i.text)) { if (!callers.has(n)) callers.set(n, new Set()); callers.get(n).add(k); }
+        else if (!i.ref.import && !n.startsWith('cls:') && !t.fnByName.has(n)) { if (!data.has(n)) data.set(n, new Set()); data.get(n).add(k); } // globals: who reads, writes or takes their address
       }
       if (k % 400 === 0) { ctx.onProgress?.('Indexing calls and strings (once)…', k / fns.length); await new Promise((r) => setTimeout(r, 0)); }
     }
-    const x = { callers: {}, strings: {} };
+    const x = { callers: {}, strings: {}, data: {} };
     for (const [n, s] of callers) x.callers[n] = [...s];
+    for (const [n, s] of data) x.data[n] = [...s];
     for (const [n, s] of strings) x.strings[n] = [...s];
     t.xrefs = x;
     await kvSet(key, x);
     ctx.onProgress?.('', 1);
     return x;
+  }
+
+  /** Demangled names of symbols (data or code), cached per image. */
+  async function demangleSyms(names) {
+    const t = T(); const c = (t.symPretty ||= new Map());
+    const need = [...new Set(names)].filter((n) => !c.has(n));
+    for (let i = 0; i < need.length; i += 4000) {
+      const part = need.slice(i, i + 4000); const out = await ctx.engine.demangle(part);
+      part.forEach((n, j) => c.set(n, out[j] && out[j] !== n ? out[j] : n.replace(/^_/, '')));
+    }
+    return c;
+  }
+  const short = (s, n = 140) => (s.length > n ? s.slice(0, n) + '…' : s);
+  /** How an instruction uses a symbol: 'write' (it is the memory destination), 'address' (lea), or 'read'. */
+  const useOf = (text, sym) => {
+    const m = /^(\S+)\s+(.*)$/.exec(text); if (!m) return 'read';
+    const [, mn, ops] = m; if (/^lea$/.test(mn)) return 'address';
+    const first = ops.split(/,(?![^[]*\])/)[0];
+    return first.includes('[') && first.includes(sym) && !/^(cmp|test|push|call|jmp|bt|ucomis|comis)/.test(mn) ? 'write' : 'read';
+  };
+  /** A global (data symbol) by mangled or demangled name: exact first, then a substring. */
+  async function findData(q) {
+    const x = await ensureXrefs(); const keys = Object.keys(x.data || {});
+    if (!keys.length) return { exact: null, hits: [] };
+    const pm = await demangleSyms(keys); q = q.replace(/^data:/, '').trim();
+    const exact = keys.find((k) => k === q || k === '_' + q || k === '__' + q || pm.get(k) === q) || keys.filter((k) => (pm.get(k) || '').endsWith('::' + q)).sort((a, b) => pm.get(a).length - pm.get(b).length)[0] || null;
+    const hits = exact ? [exact] : keys.filter((k) => (pm.get(k) || k).includes(q)).slice(0, 30);
+    return { exact, hits, pm, x };
+  }
+
+  async function disasmGrep(t, f, ins, pattern, around) {
+    const pm = await demangleSyms(ins.filter((i) => i.ref && !i.ref.norm.startsWith('str:')).map((i) => i.ref.norm));
+    const pretty = (i) => (i.ref && pm.get(i.ref.norm) && pm.get(i.ref.norm) !== i.ref.norm.replace(/^_/, '') ? '   ; ' + short(pm.get(i.ref.norm)) : '');
+    let re; try { re = new RegExp(pattern, 'i'); } catch { re = new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'); }
+    const hits = []; ins.forEach((i, k) => { if (re.test(i.text) || re.test(pretty(i))) hits.push(k); });
+    const show = new Set();
+    for (const k of hits.slice(0, 80)) {
+      for (let j = Math.max(0, k - around); j <= k; j++) show.add(j);
+      for (let j = k + 1; j < ins.length && j <= k + 6; j++) { show.add(j); if (/^call\b/.test(ins[j].text)) break; }
+    }
+    const out = []; let last = -2;
+    for (const k of [...show].sort((a, b) => a - b)) {
+      if (k !== last + 1) out.push('   …');
+      const i = ins[k]; const tag = hits.includes(i === ins[k] ? k : -1) ? (i.ref ? ' <' + useOf(i.text, i.ref.norm) + '>' : ' <match>') : '';
+      out.push(`${('+' + i.off.toString(16)).padStart(6)}  ${i.text}${pretty(i)}${tag}`); last = k;
+    }
+    return { output: `${f.pretty || f.name}  (${ins.length} instructions)\n${hits.length} instruction${hits.length === 1 ? '' : 's'} match /${pattern}/ (names are matched mangled and demangled); each is shown with the ${around} before it and up to its next call${hits.length > 80 ? '; first 80' : ''}:\n` + (out.join('\n') || '   (none)'), summary: `${hits.length} matches`, data: { fn: f.name } };
+  }
+  /** Where a global lives and, if the binary holds its initial bytes, what they are. */
+  function dataValue(t, key) {
+    const d = t.byName?.get(key); if (!d) return 'not defined in this image (imported)';
+    const sect = t.m.sections.find((x) => d.addr >= x.addr && d.addr < x.addr + x.size);
+    const i = t.defined.indexOf(d); const next = t.defined.slice(i + 1).find((x) => x.addr > d.addr);
+    const size = Math.min(32, (next && sect && next.addr <= sect.addr + sect.size ? next.addr : (sect ? sect.addr + sect.size : d.addr + 8)) - d.addr);
+    const where = `at ${hex(d.addr)} in ${sect ? sect.segname + ',' + sect.sectname : '?'}${size > 0 ? `, ${size} byte${size === 1 ? '' : 's'} before the next symbol` : ''}`;
+    if (!sect || [0x1, 0xc, 0x12].includes(sect.type)) return where + '; zero-filled at load (its value is set at run time: see the writers below)';
+    const off = sect.offset + (d.addr - sect.addr), b = t.m.u8.subarray(off, off + Math.max(1, size));
+    const dv = new DataView(b.buffer, b.byteOffset, b.length);
+    const as = [b.length >= 4 ? 'int32 ' + dv.getInt32(0, true) : null, b.length >= 2 ? 'uint16 ' + dv.getUint16(0, true) : null, 'uint8 ' + b[0], b.length >= 8 ? 'int64 ' + dv.getBigInt64(0, true) : null, b.length >= 4 ? 'float ' + +dv.getFloat32(0, true).toPrecision(7) : null].filter(Boolean);
+    return `${where}\ninitial bytes: ${[...b].map((x) => x.toString(16).padStart(2, '0')).join(' ')}   (as ${as.join(', ')})`;
+  }
+  function dataXrefs(t, key, pm, x) {
+    const users = (x.data[key] || []).map((k) => t.functions[k]);
+    const rows = users.map((f) => {
+      const ins = t.disasm(f); const uses = [];
+      ins.forEach((i, k) => { if (i.ref?.norm === key) uses.push({ k, use: useOf(i.text, key) }); });
+      return { f, ins, uses, writes: uses.filter((u) => u.use === 'write').length };
+    }).sort((a, b) => b.writes - a.writes);
+    const name = pm.get(key) || key;
+    const out = [`${name}${name !== key ? '  (' + key + ')' : ''}`, dataValue(t, key), `referenced by ${users.length} function${users.length === 1 ? '' : 's'}; ${rows.filter((r) => r.writes).length} write it.`, ''];
+    for (const r of rows.slice(0, 30)) {
+      out.push(`${r.writes ? 'WRITES ' : ''}${line(r.f)}`);
+      for (const u of r.uses.slice(0, 6)) {
+        const from = u.use === 'write' ? Math.max(0, u.k - 2) : u.k;
+        for (let j = from; j <= u.k; j++) out.push(`    ${('+' + r.ins[j].off.toString(16)).padStart(6)}  ${r.ins[j].text}${j === u.k ? '   <' + u.use + '>' : ''}`);
+        if (u.use === 'address') { const c = r.ins.slice(u.k + 1, u.k + 6).find((i) => /^call\b/.test(i.text)); if (c) out.push(`    ${('+' + c.off.toString(16)).padStart(6)}  ${short(pm.get(c.ref?.norm) || c.text)}   <passed to>`); }
+      }
+      if (r.uses.length > 6) out.push(`    … ${r.uses.length - 6} more uses`);
+    }
+    if (rows.length > 30) out.push(`… ${rows.length - 30} more functions`);
+    return { output: out.join('\n'), summary: `${users.length} functions, ${rows.filter((r) => r.writes).length} write it` };
   }
 
   const tools = {
@@ -171,7 +254,7 @@ export function makeTools(ctx) {
         const pf = imageProfile(t);
         return `${e.target === t ? '* ' : '  '}${n.padEnd(22)} ${i.kind.padEnd(10)} ${String(i.functions).padStart(7)} functions  built ${pf.opt} ${pf.lang}  ${i.id || ''}${t.m.fat ? '  [universal: ' + t.m.fat.arches.join('/') + ', using x86_64]' : ''}${lib}`;
       });
-      return { output: (q ? `Now working on ${q}. Every tool (find, disasm, xrefs, check, objc, classes…) uses it until you switch back with \`image main\`.\n\n` : '') + rows.join('\n') + (e.images.size < 2 ? '\n\nOnly the main binary is loaded. The user can add the launcher (Contents/MacOS/boundless) and other binaries in DC → More → Settings or from More → Assets.' : ''), summary: q ? 'switched to ' + q : `${e.images.size} images` };
+      return { output: (q ? `Now working on ${q}. Every tool you run (find, disasm, xrefs, check, objc, classes…) uses it until you switch back with \`image main\`; other agents keep their own image.\n\n` : '') + rows.join('\n') + (e.images.size < 2 ? '\n\nOnly the main binary is loaded. The user can add the launcher (Contents/MacOS/boundless) and other binaries in DC → More → Settings or from More → Assets.' : ''), summary: q ? 'switched to ' + q : `${e.images.size} images` };
     },
 
     async more() {
@@ -181,8 +264,13 @@ export function makeTools(ctx) {
     },
 
     async disasm({ args }) {
-      const t = T(), f = t.resolveFunction(args);
+      // disasm <fn> grep <pattern> [ctx=N]: only the matching instructions, with what leads up to them and the next call
+      let fnRef = args, grep = null, around = 3;
+      const gm = /^(.*?)\s+grep\s+(.+)$/.exec(args || '');
+      if (gm) { fnRef = gm[1]; grep = gm[2].replace(/\s+ctx=(\d+)\s*$/, (_, n) => { around = Math.min(12, +n); return ''; }).trim(); }
+      const t = T(), f = t.resolveFunction(fnRef);
       const ins = t.disasm(f);
+      if (grep) return disasmGrep(t, f, ins, grep, around);
       const st = ctx.project.fns[f.name];
       const head = [`${f.pretty || f.name}`, `mangled ${f.name}  at ${hex(f.addr)}  ${f.size} bytes  ${ins.length} instructions${st?.status ? '  [' + statusOf(f) + ']' : ''}`];
       { const lid = libOf(f); if (lid === 'std' || lid === 'runtime') head.push(`NOT GAME CODE (${CATEGORY(lid)}): it is produced by the compiler from the game's source and headers, so it is never decompiled or checked on its own. Work on the game function that uses it instead.`); else if (lid) { const L = libById(lid); const rep = libReproduced(f.name); head.push(`LIBRARY CODE: ${L.name} ${L.version}. ${rep ? `Already reproduced byte-for-byte from the upstream source (${libManifest()[lid]?.build || 'offline build'}).` : 'Not reproduced exactly yet (its build options differ from what was tried).'} Do not hand-decompile it${L.archive ? `: its upstream source is public (run \`libfetch ${lid}\` then \`libcheck ${lid} <file>\`)` : '; its source is not public'}. Run \`lib ${lid}\` for details.`); } }
@@ -195,6 +283,16 @@ export function makeTools(ctx) {
     async xrefs({ args }) {
       const t = T();
       const x = await ensureXrefs();
+      // a global (data:<name>, or a name that is a global rather than a function): who writes, reads and takes its address
+      { const q = (args || '').trim(); let fnErr = null;
+        const isSel = /^(sel:|@selector\()/.test(q);
+        if (!isSel && !/^data:/.test(q)) { try { t.resolveFunction(q); } catch (e) { fnErr = e; } }
+        if (!isSel && (/^data:/.test(q) || fnErr)) {
+          const d = await findData(q);
+          if (d.exact) return dataXrefs(t, d.exact, d.pm, d.x);
+          if (d.hits.length) return { output: `"${q.replace(/^data:/, '')}" matches ${d.hits.length} globals; name one exactly (\`xrefs data:<name>\`):\n` + d.hits.map((k) => '  ' + d.pm.get(k)).join('\n'), summary: `${d.hits.length} globals` };
+          if (fnErr) throw new Error(fnErr.message + ' No global of that name is referenced from code either.');
+        } }
       // Objective-C: senders of a selector (`xrefs sel:drawRect:` or `xrefs @selector(drawRect:)`), and every method implementing it.
       const selQ = /^(?:sel:|@selector\()([^)\s]+)\)?$/.exec((args || '').trim());
       if (selQ) {
@@ -267,22 +365,40 @@ export function makeTools(ctx) {
     },
 
     async check({ args, sections }) {
-      const source = sections.source;
-      if (!source?.trim()) throw new Error('check needs `=== source` with the C++ to compile.');
+      // several shapes of the same code: compile each, report the best in full and a line for each
+      const vs = [sections.source, ...(sections.variants || [])].filter((x) => x?.trim());
+      if (vs.length > 1) {
+        const runs = [];
+        for (let i = 0; i < vs.length && i < 6; i++) {
+          ctx.onProgress?.(`Compiling variant ${i + 1} of ${vs.length}…`, i / vs.length);
+          const r = await tools.check({ args, sections: { source: vs[i] } });
+          const res = r.data?.results?.filter((x) => !x.missing) || [];
+          const score = r.data?.ok === false ? -1 : res.length ? res.reduce((n, x) => n + (x.exact ? 1 : x.ratio || 0), 0) / res.length : 0;
+          runs.push({ i, r, score, exact: res.length > 0 && res.every((x) => x.exact) });
+        }
+        const best = [...runs].sort((a, b) => b.score - a.score)[0];
+        const head = runs.map((x) => `variant ${x.i + 1}: ${x.score < 0 ? 'compile error' : x.exact ? 'MATCHES' : pct(Math.max(0, x.score))}${x === best ? '   ← best, shown below' : ''}`);
+        return { output: `${runs.length} variants compiled:\n${head.join('\n')}\n\n=== variant ${best.i + 1} ===\n${best.r.output}`, summary: `${runs.length} variants, best ${best.exact ? '✓' : pct(Math.max(0, best.score))}`, data: { ...best.r.data, variant: best.i + 1 } };
+      }
+      const source = sections.source || vs[0];
+      if (!source?.trim()) throw new Error('check needs `=== source` (or `=== variant` sections) with the C++ to compile.');
       const t = T();
       // per-check overrides: opt=-Os lang=objective-c; otherwise the image's build profile
-      let optArg = null, langArg = null;
-      const rest = (args || '').split(/\s+/).filter((w) => { let m = /^opt=(-O[0-3sz])$/.exec(w); if (m) { optArg = m[1]; return false; } m = /^lang=(c|objective-c|objective-c\+\+)$/.exec(w); if (m) { langArg = m[1]; return false; } return true; }).join(' ');
+      let optArg = null, langArg = null, fileArg = null, lineArg = null;
+      const rest = (args || '').split(/\s+/).filter((w) => { let m = /^opt=(-O[0-3sz])$/.exec(w); if (m) { optArg = m[1]; return false; } m = /^lang=(c|objective-c|objective-c\+\+)$/.exec(w); if (m) { langArg = m[1]; return false; } m = /^file=(\S+)$/.exec(w); if (m) { fileArg = m[1].replace(/^["']|["']$/g, ''); return false; } m = /^line=(\d+)$/.exec(w); if (m) { lineArg = +m[1]; return false; } return true; }).join(' ');
+      // __FILE__ and __LINE__ as in the original build: the unit compiles as if it were that file, its first line numbered line=
+      const unit = fileArg || lineArg ? `#line ${lineArg || 1} "${fileArg || 'unit.cpp'}"\n` + source : source;
       const prof = imageProfile(t);
       const opt = optArg || prof.opt, lang = langArg || prof.lang;
       const refs = rest.trim() ? splitRefs(rest) : [];
       ctx.onProgress?.('Compiling…', 0.2);
       const lh = await libHeadersFor([source, ...Object.values(ctx.project.headers || {})]);
-      const r = await ctx.engine.check(source, refs, { lang, headers: { ...lh.headers, ...ctx.project.headers }, extra: [...lh.extra, ...(opt && opt !== '-O3' ? [opt] : [])], report: { context: 2, maxLines: 140 } });
+      const r = await ctx.engine.check(unit, refs, { lang, headers: { ...lh.headers, ...ctx.project.headers }, extra: [...lh.extra, ...(opt && opt !== '-O3' ? [opt] : [])], report: { context: 2, maxLines: 140 } });
       ctx.onProgress?.('', 1);
       if (!r.ok) return { output: `Compile failed (${r.ms} ms)${lh.used.length ? ` [library headers: ${lh.used.join(', ')}]` : ''}:\n${r.errors.slice(0, 6000)}`, summary: 'compile error', data: { ok: false } };
       const lines = [];
       if (lh.used.length) lines.push(`Library headers in use: ${lh.used.join(', ')} (from their pinned upstream source)`);
+      if (fileArg || lineArg) lines.push(`Compiled as ${fileArg || 'unit.cpp'}${lineArg ? `, first line numbered ${lineArg}` : ''} (__FILE__ and __LINE__ follow it).`);
       if (opt !== '-O3' || lang !== 'objective-c++') lines.push(`Built as ${lang} at ${opt}${optArg || langArg ? ' (from this check\'s options)' : ` (the ${t.imageName || 'binary'} image's build settings)`}.`);
       if (r.errors) lines.push('Compiler warnings:\n' + r.errors.slice(0, 1500) + '\n');
       if (!r.results.length) lines.push(`Compiled, but none of its functions exist in the binary under these names. Your object defines:\n${r.objFunctions.slice(0, 30).map((n) => '  ' + n).join('\n')}\nCheck the namespaces, parameter types and const-ness: the mangled name must be identical.`);
@@ -310,6 +426,9 @@ export function makeTools(ctx) {
         if (x.exact) { lines.push(`✓ ${name}: MATCHES (${x.targetCount} instructions)`); sums.push('✓'); }
         else {
           lines.push(`≈ ${name}: ${pct(x.ratio)} (${x.equal} of ${x.targetCount} target instructions line up; yours has ${x.mineCount})\n-  only in the original   +  only in yours\n${x.text}`);
+          // the original embeds a source path (a log or assert's __FILE__): say how to compile under it
+          const paths = [...new Set(t.disasm(x.fn).filter((i) => i.ref?.norm.startsWith('str:') && /^\/.*\.(mm|m|cpp|cc|c|h|hpp)$/.test(i.ref.norm.slice(4))).map((i) => i.ref.norm.slice(4)))];
+          if (paths.length && !fileArg) lines.push(`   (the original uses the source path "${paths[0]}"${paths.length > 1 ? ` and ${paths.length - 1} more` : ''}: its __FILE__. Compile with \`check file=${paths[0]} line=<number of your first line>\` so __FILE__ and __LINE__ come out the same, or put \`#line <n>\` lines in the source to set the line numbers of particular functions.)`);
           sums.push(pct(x.ratio));
         }
       }
@@ -517,7 +636,7 @@ export function makeTools(ctx) {
     },
   };
   Object.assign(tools, makeAssetTools());
-  if (ctx.kb) Object.assign(tools, makeKbTools({ ctx, T, CDB, tuMap, isGame, libOf, line, statusOf, tools, xrefIndex: ensureXrefs }).tools);
+  if (ctx.kb) Object.assign(tools, makeKbTools({ ctx, T, CDB, tuMap, isGame, libOf, line, statusOf, tools, xrefIndex: ensureXrefs, libHeadersFor }).tools);
   return tools;
 }
 

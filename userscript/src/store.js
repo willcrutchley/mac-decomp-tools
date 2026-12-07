@@ -80,9 +80,10 @@ export class Project {
     this.leadPath = data.leadPath || null; // the lead's chat
     this.leadTitled = data.leadTitled || null; // the lead chat already named in Arena's history
     this.heldResults = data.heldResults || null; // the lead's results, held while it is paused
+    this.actorImage = data.actorImage || {}; // each agent's active image (`image <name>`)
   }
   toJSON() {
-    return { id: this.id, fns: this.fns, headers: this.headers, ran: this.ran, binary: this.binary, images: this.images, imageFlags: this.imageFlags, log: this.log.slice(-200), autoSteps: this.autoSteps, outbox: this.outbox, leadPath: this.leadPath, leadTitled: this.leadTitled, heldResults: this.heldResults, auto: Object.fromEntries(Object.entries(this.auto).slice(-300)) };
+    return { id: this.id, fns: this.fns, headers: this.headers, ran: this.ran, binary: this.binary, images: this.images, imageFlags: this.imageFlags, log: this.log.slice(-200), autoSteps: this.autoSteps, outbox: this.outbox, leadPath: this.leadPath, leadTitled: this.leadTitled, heldResults: this.heldResults, actorImage: this.actorImage, auto: Object.fromEntries(Object.entries(this.auto).slice(-300)) };
   }
   fn(name) { return (this.fns[name] ||= {}); }
   progress(total) {

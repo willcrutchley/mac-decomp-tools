@@ -66,14 +66,17 @@ export function confidence(e) {
   return 'verified';
 }
 
+/** Bytes of "float[3]"-style types of a primitive element (null when not known). */
+const arraySize = (ty) => { const m = /^(.*?)\s*((?:\[\s*\d+\s*\])+)$/.exec(String(ty || '').trim()); if (!m || !PRIM[m[1].trim()]) return null; return [...m[2].matchAll(/\d+/g)].reduce((n, x) => n * +x[0], PRIM[m[1].trim()]); };
 /** Fill a type's padding: [{off, size, field|null}] covering 0..size. */
 export function typeLayout(t) {
   const fs = [...(t.fields || [])].sort((a, b) => a.off - b.off);
   const out = []; let at = 0;
   for (const f of fs) {
     if (f.off > at) out.push({ off: at, size: f.off - at, field: null });
-    out.push({ off: f.off, size: f.size || 0, field: f });
-    at = Math.max(at, f.off + (f.size || 0));
+    const sz = f.size || arraySize(f.type) || 0;
+    out.push({ off: f.off, size: sz, field: f });
+    at = Math.max(at, f.off + sz);
   }
   if (t.size && t.size > at) out.push({ off: at, size: t.size - at, field: null });
   return out;
@@ -114,6 +117,29 @@ export function typeDeps(t, name, resolve) {
 }
 
 const CTYPE = { 1: 'uint8_t', 2: 'uint16_t', 4: 'uint32_t', 8: 'uint64_t' };
+const PRIM = { bool: 1, char: 1, 'signed char': 1, 'unsigned char': 1, int8_t: 1, uint8_t: 1, short: 2, 'unsigned short': 2, int16_t: 2, uint16_t: 2, char16_t: 2, int: 4, unsigned: 4, 'unsigned int': 4, int32_t: 4, uint32_t: 4, float: 4, char32_t: 4, long: 8, 'unsigned long': 8, 'long long': 8, 'unsigned long long': 8, int64_t: 8, uint64_t: 8, size_t: 8, double: 8, intptr_t: 8, uintptr_t: 8 };
+/**
+ * A field's declaration: arrays go after the name. "float[3]" (or "float [3][2]"), "count": 3, or a primitive
+ * type whose size is a multiple of its element size ("uint8_t" with "size": 3) all become `T name[n]`.
+ */
+export function fieldDecl(f) {
+  const name = ident(f.name);
+  let ty = String(f.type || '').trim(), dims = '';
+  const m = /^(.*?)\s*((?:\[\s*\d+\s*\])+)$/.exec(ty);
+  if (m) { ty = m[1].trim(); dims = m[2].replace(/\s+/g, ''); }
+  else if (ty && Number.isInteger(f.count) && f.count > 1) dims = `[${f.count}]`;
+  else if (ty && f.size && PRIM[ty] && f.size > PRIM[ty] && f.size % PRIM[ty] === 0) dims = `[${f.size / PRIM[ty]}]`;
+  if (!ty) { ty = CTYPE[f.size] || 'uint8_t'; if (f.size && !CTYPE[f.size]) dims = `[${f.size}]`; }
+  return `${ty} ${name}${dims}`;
+}
+/** Qualified names (ns::Name) a type uses only by pointer, by reference or in method declarations: forward-declarable. */
+function forwardable(t, name, includes) {
+  const out = new Set(); const own = name;
+  const scan = (s, byValueOk) => { for (const m of String(s).matchAll(/((?:[A-Za-z_]\w*::)+[A-Z]\w*)(\s*(?:const\s*)?[*&])?/g)) { const q = m[1]; if (/^std::/.test(q) || q === own || includes.includes(typeHeaderPath(q))) continue; if (byValueOk || m[2]) out.add(q); } };
+  for (const f of t.fields || []) scan(f.type || '', false);
+  for (const mm of t.methods || []) scan(typeof mm === 'string' ? mm : mm.decl || '', true);
+  return [...out];
+}
 const ident = (s) => String(s || '').replace(/[^A-Za-z0-9_]/g, '_');
 
 /**
@@ -149,6 +175,9 @@ export function typeHeader(t, name, { includes = [], members = null } = {}) {
   for (const x of extra) L.push(`#include ${x}`);
   for (const inc of includes) L.push(`#include "${inc}"`);
   L.push('');
+  // types from elsewhere (mpack::Value, …) that are only pointed to or named in method declarations
+  const fwd = t.definition ? [] : forwardable(t, name, includes);
+  if (fwd.length) { L.push('// declared elsewhere; only pointers, references and method declarations here need them'); for (const q of fwd) { const p = q.split('::'); const n = p.pop(); L.push(`${p.map((x) => `namespace ${x} { `).join('')}class ${n};${' }'.repeat(p.length)}`); } L.push(''); }
   for (const ns of parts) L.push(`namespace ${ns} {`);
   if (t.definition) {
     // an engine template or anything the layout fields can't express, written once by hand and kept with the type
@@ -167,9 +196,7 @@ export function typeHeader(t, name, { includes = [], members = null } = {}) {
     for (const seg of typeLayout(t)) {
       if (!seg.field) { if (at !== null && t.kind !== 'union') L.push(`  uint8_t _pad_0x${seg.off.toString(16)}[${seg.size}];`); continue; }
       const f = seg.field;
-      const ty = f.type || CTYPE[f.size] || `uint8_t /*${f.size || '?'} B*/`;
-      const arr = !f.type && f.size && !CTYPE[f.size] ? `[${f.size}]` : '';
-      L.push(`  ${ty} ${ident(f.name)}${arr};${f.note || f.guess ? ' // ' + [f.guess ? 'guess' : '', f.note || ''].filter(Boolean).join(': ') : ''}`);
+      L.push(`  ${fieldDecl(f)};${f.note || f.guess ? ' // ' + [f.guess ? 'guess' : '', f.note || ''].filter(Boolean).join(': ') : ''}`);
       at = f.off + (f.size || 0);
     }
     const virt = (t.vtable || []).length > 0;
