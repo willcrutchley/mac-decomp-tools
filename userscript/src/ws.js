@@ -5,6 +5,8 @@
 import { h } from './ui.js';
 import { KINDS, typeLayout, typeHeader, typeDeps, typeHeaderPath } from './kb/model.js';
 import { ecsMatrix } from './kb/catalogue.js';
+import { threadEntries } from './threadmap.js';
+import { renderTargetOwners } from './rendermap.js';
 import { loadCompiler, compileKsy } from './kb/kaitai.js';
 import { sampleLabel } from './kb/samples.js';
 import { formatBoard } from './formatview.js';
@@ -59,9 +61,10 @@ export const WS_CSS = `
 .ws .x-matrix th{color:var(--muted);font-weight:500}
 .ws .x-matrix td.l{text-align:left;color:var(--text2);white-space:nowrap;position:sticky;left:0;background:var(--card)}
 .ws .x-matrix .w{color:var(--amber);font-weight:700}.ws .x-matrix .r{color:var(--teal);font-weight:700}.ws .x-matrix .u{color:var(--dim);font-size:8px}
-.ws .x-lane{display:grid;grid-template-columns:92px 1fr;gap:8px;align-items:center;margin:6px 0}
-.ws .x-lane .blocks{display:flex;gap:4px;min-width:0}
-.ws .x-lane .blk{background:var(--raised);border:1px solid var(--line);border-radius:7px;padding:5px 7px;font-size:11px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ws .x-lane{display:grid;grid-template-columns:86px minmax(0,1fr);gap:8px;align-items:center;margin:2px 0}
+.ws .x-lane .blocks{position:relative;height:26px;background:#11151B;border-radius:6px}
+.ws .x-lane .blk{position:absolute;top:3px;height:20px;border-radius:4px;background:#8FA3BC;font-size:10.5px;color:#0D1015;display:flex;align-items:center;padding-left:4px;box-sizing:border-box;overflow:hidden;white-space:nowrap}
+.ws .x-lane .blk.work{background:var(--amber)}.ws .x-lane .blk.gpu{background:var(--teal)}
 .ws .x-tree{display:flex;flex-wrap:wrap;gap:4px}
 .ws .x-tree>div{border-radius:8px;padding:6px 8px;font-size:11px;color:var(--fg);overflow:hidden;min-width:56px}
 `;
@@ -220,24 +223,31 @@ export function squarify(vals, W, H) {
   flush();
   return out;
 }
+// blocks without a position are laid end to end, equal widths, so a thread entry needs only the run names
+function place(bs) {
+  if (bs.every((b) => b.at != null && b.w != null)) return bs;
+  const n = bs.length || 1; let x = 0;
+  return bs.map((b) => { const w = b.w ?? 100 / n; const at = b.at ?? x; x = at + w; return { ...b, at, w }; });
+}
 function runtime(env) {
   const kb = env.kb; const t = env.target();
   const threads = kb.ready ? kb.list('thread') : [];
   const systems = kb.ready ? kb.list('system').sort((a, b) => (a.data.order ?? 1e9) - (b.data.order ?? 1e9) || a.name.localeCompare(b.name)) : [];
   // lanes: documented threads first; otherwise the ones the binary names (worker pools, mesh workers, Wwise)
-  let lanes = threads.map((x) => ({ name: x.name, blocks: (x.data.runs || []).map((r) => ({ label: short(r) })), id: x.id }));
+  let real = [];
+  let lanes = threads.map((x) => ({ name: x.name, id: x.id, blocks: place((x.data.runs || []).map((r) => (typeof r === 'string' ? { label: short(r) } : { ...r, label: short(r.label || r.name || '') }))) }));
   if (!lanes.length) {
-    const has = (re) => t.functions.some((f) => re.test(f.pretty || ''));
-    lanes = [{ name: 'main', blocks: [{ label: 'input' }, { label: `systems (${systems.length})`, systems: true }, { label: 'physics' }, { label: 'render submit' }] }];
-    if (has(/MainWorkers/)) lanes.push({ name: 'MainWorkers', blocks: [{ label: 'jobs' }, { label: 'jobs' }] });
-    if (has(/MeshWorker/)) lanes.push({ name: 'MeshWorker', blocks: [{ label: 'meshing chunks' }, { label: 'lighting' }] });
-    if (has(/^AK::/)) lanes.push({ name: 'Wwise', blocks: [{ label: 'EventMgr · BankMgr' }] });
+    lanes = [{ name: 'main', blocks: [{ label: 'input', at: 0, w: 12 }, { label: 'systems', at: 12, w: 30, systems: true, kind: 'work' }, { label: 'physics', at: 42, w: 10 }, { label: 'render submit', at: 52, w: 34, kind: 'gpu' }] }];
+    // the other lanes are the thread entry points the binary really has (the `threads` tool): one block each, teal when it hands work back to the main run loop
+    real = t.xrefs?.taken ? threadEntries(t, t.xrefs) : [];
+    for (const r of real) { const own = r.short.includes('::') ? r.short.split('::')[0] : ((r.by[0] || '').replace(/^turbulenz::(boundless::)?/, '').split('::')[0] || r.short); lanes.push({ name: own === 'parallel' ? 'task pool' : own, blocks: [{ label: r.short.split('::').slice(1).join('::') || r.short, at: 0, w: 100, kind: r.does.includes('hands work back to the main run loop') ? 'gpu' : /file I\/O|LMDB|sleeps/.test(r.does.join()) ? 'work' : '', tip: r.does.join(', ') }] }); }
   }
   const open = env.tabState('runtimeSys');
   return [
     card(sec('One frame by thread', chip(threads.length ? 'documented' : 'draft order')),
-      lanes.map((l) => h('div.x-lane', h('span.x-m12', { style: { cursor: l.id ? 'pointer' : 'default' }, onclick: () => l.id && env.openEntity(l.id) }, l.name), h('div.blocks', l.blocks.map((b) => h('div.blk', { style: { flex: b.systems ? '2 1 0' : '1 1 0', cursor: b.systems ? 'pointer' : 'default', borderColor: b.systems ? 'var(--teal)' : 'var(--line)' }, onclick: () => b.systems && env.setTabState('runtimeSys', open ? '' : '1') }, b.label))))),
-      h('div.x-t2', threads.length ? 'From the thread entries in the store.' : 'Draft from names in the binary. The agent replaces it as it documents threads (kb set thread).'),
+      lanes.map((l) => h('div.x-lane', h('span.x-m12', { style: { cursor: l.id ? 'pointer' : 'default' }, onclick: () => l.id && env.openEntity(l.id) }, l.name), h('div.blocks', l.blocks.map((b) => h('div.blk' + (b.kind === 'work' ? '.work' : b.kind === 'gpu' ? '.gpu' : ''), { title: b.tip || '', style: { left: b.at + '%', width: b.w + '%', cursor: b.systems ? 'pointer' : 'default' }, onclick: () => b.systems && env.setTabState('runtimeSys', open ? '' : '1') }, b.label))))),
+      h('div.x-t2', threads.length ? 'From the thread entries in the store.' : real.length ? `main is a draft order; the other lanes are the ${real.length} thread entry points found in the binary (teal: hands work back to the main run loop; amber: files, database or timers). Block timing is not measured.` : 'Draft. Index the binary to list its real thread entry points, or document threads with kb set thread.'),
+      !threads.length && !real.length && env.indexCallers ? h('button.x-btn', { onclick: () => env.indexCallers() }, 'Find thread entry points') : null,
       h('div.x-t2', `Tap the systems block to see the ${systems.length} systems in update order.`)),
     open ? card(sec('Systems in update order'), systems.length ? h('div.x-list', systems.map((s) => h('button', { onclick: () => env.openEntity(s.id) }, h('div.x-row', h('span.x-m12', { style: { width: '36px' } }, s.data.order != null ? '#' + s.data.order : '?'), h('span.x-grow', { style: { fontSize: '13px' } }, s.name), h('span.x-m12', s.data.thread || ''))))) : empty('Build the catalogues first (Home).')) : null,
   ];
@@ -589,9 +599,12 @@ export function render(env) {
   const targets = []; for (const p of passes) for (const x of [...(p.data.inputs || []), ...(p.data.outputs || [])]) if (!targets.includes(x)) targets.push(x);
   const cell = (p, t) => { const r = (p.data.inputs || []).includes(t), w = (p.data.outputs || []).includes(t); return r && w ? 'RW' : w ? 'W' : r ? 'R' : ''; };
   return [...out, card(sec('Passes × render targets', chip(passes.some((p) => p.data.order != null) ? 'documented order' : 'draft · from class names')),
-    h('div', { style: { overflow: 'auto' } }, h('table.x-matrix', { style: { borderCollapse: 'collapse', width: '100%' } }, h('thead', h('tr', h('th', ''), targets.map((x) => h('th', x)))),
-      h('tbody', passes.map((p, i) => h('tr', h('td.l', { style: { cursor: 'pointer' }, onclick: () => env.openEntity(p.id) }, `${p.data.order ?? i + 1}. ${p.name.replace(/Effect$/, '')}`), targets.map((x) => { const v = cell(p, x); return h('td', { class: v.includes('W') ? 'w' : v ? 'r' : '' }, v); })))))),
-    !targets.length ? h('div.x-t2', 'Render targets are not documented yet (kb set pass … {"inputs": [...], "outputs": [...]}).') : null)];
+    targets.length ? h('div', { style: { overflow: 'auto' } }, h('table.x-matrix', { style: { borderCollapse: 'collapse', width: '100%' } }, h('thead', h('tr', h('th', ''), targets.map((x) => h('th', x)))),
+      h('tbody', passes.map((p, i) => h('tr', h('td.l', { style: { cursor: 'pointer' }, onclick: () => env.openEntity(p.id) }, `${p.data.order ?? i + 1}. ${p.name.replace(/Effect$/, '')}`), targets.map((x) => { const v = cell(p, x); return h('td', { class: v.includes('W') ? 'w' : v ? 'r' : '' }, v); })))))) :
+      h('div.x-list', passes.map((p, i) => { const own = (env.target()?.xrefs?.callers ? renderTargetOwners(env.target(), env.target().xrefs) : []).find((o) => o.owner.split('::').pop() === p.name || o.owner.split('::').pop() === p.name.replace(/Effect$/, '') + 'Effect'); return h('button', { onclick: () => env.openEntity(p.id) }, h('div.x-row', h('span.x-m12', { style: { width: '26px' } }, `${p.data.order ?? i + 1}.`), h('span.x-grow', p.name.replace(/Effect$/, '')), own ? tag(`creates ${own.targets} target${own.targets === 1 ? '' : 's'}`, 't-teal') : null)); })),
+    !targets.length ? h('div.x-t2', 'Pass inputs and outputs are not documented yet (kb set pass … {"inputs": [...], "outputs": [...]}). The card below is what the binary shows about who owns the targets.') : null),
+    (() => { const t = env.target(); const rows = t?.xrefs?.callers ? renderTargetOwners(t, t.xrefs).map((r) => ({ ...r, owner: r.owner.replace(/^std::__1::__function::__func<.*$/, 'TexturePacker (lambda)') })) : []; if (!rows.length) return t?.xrefs?.callers || !env.indexCallers ? null : card(sec('Render targets by owner'), h('div.x-t2', 'Index the binary to see which classes create render targets.'), h('button.x-btn', { onclick: () => env.indexCallers() }, 'Index the binary'));
+      return card(sec('Render targets by owner', chip('from the binary')), h('div.x-list', rows.map((r) => h('div', { style: { padding: '7px 2px', borderBottom: '1px solid var(--line)' } }, h('div.x-row', h('span.x-grow.x-mono', { style: { fontSize: '12px' } }, r.owner), tag(`${r.targets}× target`, 'm')), h('div.x-t2', `${r.textures} textures${r.buffers ? `, ${r.buffers} depth buffers` : ''} · ${r.fns.map((f) => f.name).join(', ')}`)))), h('div.x-t2', 'Creation sites, not runtime counts. Which pass draws into each target: xrefs BeginRenderTarget.')); })()];
 }
 
 // ---------------------------------------------------------------- MORE: console catalogue
@@ -607,7 +620,7 @@ export function consoleCatalogue(env) {
   return [head('Console commands', `${cmds.length} groups · ${total} help lines from the binary`),
     h('div', { style: { marginBottom: '10px' } }, h('input', { type: 'search', placeholder: 'Search commands', value: env.tabState('conQ') || '', onkeydown: (ev) => { if (ev.key === 'Enter') env.setTabState('conQ', ev.target.value); } })),
     h('div.x-row', { style: { flexWrap: 'wrap', marginBottom: '12px' } }, chips.map(([id, label]) => h('button.x-chip', { style: { background: grp === id ? 'var(--line)' : 'transparent', color: grp === id ? 'var(--fg)' : 'var(--muted)', padding: '6px 10px' }, onclick: () => env.setTabState('conGrp', id) }, label))),
-    list.length ? list.flatMap((c) => lines(c).slice(0, grp === c.name ? 40 : 3).map((l, i) => { const [cmd, ...rest] = l.split(/\s*;\s*|\s+-\s+/); return h('div.x-card.tight', { style: { cursor: 'pointer' }, onclick: () => env.openEntity(c.id) }, h('div.x-m13', { style: { color: 'var(--fg)', wordBreak: 'break-word' } }, cmd.trim()), rest.length ? h('div.x-t2', rest.join(' ').trim()) : null, i === 0 ? h('div', { class: c.data.handler ? 't-teal' : 't-dim', style: { fontSize: '12px' } }, c.data.handler ? '→ ' + short((env.target()?.pretty(c.data.handler) || c.data.handler).replace(/\(.*$/, '')) : 'handler not found yet') : null); })) : card(empty(cmds.length ? 'No command matches.' : 'Build the catalogues first (Home).'))];
+    list.length ? list.flatMap((c) => lines(c).slice(0, grp === c.name ? 40 : 3).map((l, i) => { const [cmd, ...rest] = l.split(/\s*;\s*|\s+-\s+/); return h('div.x-card.tight', { style: { cursor: 'pointer' }, onclick: () => env.openEntity(c.id) }, h('div.x-m13', { style: { color: 'var(--fg)', wordBreak: 'break-word' } }, cmd.trim()), rest.length ? h('div.x-t2', rest.join(' ').trim()) : null, i === 0 ? h('div', { class: c.data.handler ? 't-teal' : 't-dim', style: { fontSize: '12px' } }, c.data.handler ? '→ ' + short((env.target()?.pretty(c.data.handler) || c.data.handler).replace(/\(.*$/, '')) : c.data.registeredIn ? 'one lambda in the shared console setup' : 'handler not found yet') : null); })) : card(empty(cmds.length ? 'No command matches.' : 'Build the catalogues first (Home).'))];
 }
 
 // ---------------------------------------------------------------- MORE: hub and assets summary

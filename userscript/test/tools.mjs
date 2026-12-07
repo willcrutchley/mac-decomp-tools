@@ -88,4 +88,13 @@ int GetBackerTierRank(BackerTier t) { return (int)t + 1; }
   ok(/initial bytes: 15 [\s\S]*referenced by \d+ functions; 0 write it[\s\S]*StaticInitialize/.test(d.output), 'xrefs on a global: its value and who uses it');
   const w = await tools.xrefs({ args: 'data:sComponentMap' });
   ok(/^WRITES .*__GLOBAL__sub_I_entitycomponents/m.test(w.output), 'xrefs on a global lists its writers first');
+  // tools born from reversing sessions: parsers, threads, rendertargets
+  const pa = await tools.parsers({ args: 'LATENCY_MEASURE' });
+  ok(/LATENCY_MEASURE\s+128 B\s+slot 0x17c0\s+\+1:8 \+9:4 \+13:8/.test(pa.output) && /uint64_t f0; memcpy\(&f0, v\.data \+ 1, 8\)/.test(pa.output), 'parsers: payload reads, std::function slot and a draft body');
+  const pj = await tools.parsers({ args: 'JOIN_GAME' });
+  ok(/probably one 3- or 4-byte value/.test(pj.output), 'parsers: byte-wise combined reads are flagged');
+  const th = await tools.threads({ args: '' });
+  ok(/MeshWorker::PollTasks[\s\S]*Tasks::TaskThreadEntry[\s\S]*hands work back to the main run loop/.test(th.output) && th.data.rows.length >= 6, 'threads: entry points with what they wait on');
+  const rt = await tools.rendertargets({ args: '' });
+  ok(/renderer::HdrEffect\s+5× target/.test(rt.output), 'rendertargets: owners of render targets');
 }

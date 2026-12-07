@@ -137,7 +137,12 @@ export async function buildCatalogues(kb, t, { onProgress = () => {}, strings = 
       if (keep('command', name)) continue;
       const users = [...c.users].slice(0, 4).map((k) => t.functions[k]?.name).filter(Boolean);
       const file = kb.list('file').find((f) => f.name.toLowerCase() === `duicommand_${name.toLowerCase()}.cpp`)?.name || null;
-      await kb.put({ kind: 'command', name, data: { help: c.help.slice(0, 20).join('\n'), args: null, handler: null, file, users }, evidence: users.map((fn) => ({ type: 'fn', ref: fn, note: 'uses its help text' })), warnings: openQuestions('command', {}) }, { by: 'import' });
+      // Every command is a lambda registered inside one big DUIConsole setup function; the lambda that uses the help text
+      // is the command's handler (the biggest user: its std::function bookkeeping methods are 16-48 bytes)
+      let args = null, handler = null, registeredIn = null;
+      const us = [...c.users].map((k) => t.functions[k]).filter((f) => f && f.size > 64 && !/~|clone|destroy|__value_func/.test(f.pretty || '')).sort((a, b) => b.size - a.size);
+      if (us[0]) { const shared = [...cmds.values()].filter((o) => o.users.has(t.fnByName.get(us[0].name) ? t.functions.indexOf(us[0]) : -1)).length; if (shared <= 2) handler = us[0].name; else registeredIn = us[0].name; }
+      await kb.put({ kind: 'command', name, data: { help: c.help.slice(0, 20).join('\n'), args, handler, registeredIn, file, users }, evidence: users.map((fn) => ({ type: 'fn', ref: fn, note: 'uses its help text' })), warnings: openQuestions('command', {}) }, { by: 'import' });
       counts.commands++;
     }
   }

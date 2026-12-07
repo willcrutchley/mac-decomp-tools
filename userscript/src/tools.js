@@ -1,4 +1,6 @@
 // Execute dc commands against the engine and the project. Each returns {output, summary, data}.
+import { threadEntries } from './threadmap.js';
+import { renderTargetOwners } from './rendermap.js';
 import { kvGet, kvSet } from './store.js';
 import { PAGER } from './protocol.js';
 import { LIBS, libById, classifyAll, classify, CATEGORY, libManifest, libReproduced, LIB_INCLUDE, libHeaderIndex, COMPILERS } from './libs.js';
@@ -321,6 +323,90 @@ export function makeTools(ctx) {
         output: `${f.pretty || f.name}\n\n${om ? 'called by, or sending its selector (any receiver) (' : 'called by ('}${callerIdx.size}):\n${[...callerIdx].map((k) => t.functions[k]).slice(0, 40).map((c) => '  ' + line(c)).join('\n') || '  (none found — maybe only via pointers/vtables)'}${callerIdx.size > 40 ? '\n  …' : ''}${(() => { const tk = [...new Set([f.name, ...(f.aliases || [])].flatMap((n) => x.taken?.[n] || []))]; return tk.length ? `\n\naddress taken by (${tk.length}), so it is called through a pointer (registered handler, table, callback):\n${tk.slice(0, 12).map((k) => '  ' + line(t.functions[k])).join('\n')}` : ''; })()}\n\ncalls (${callees.length}):\n${callees.map((c) => `  ${c.n > 1 ? c.n + '× ' : ''}${t.pretty(c.name)}`).join('\n') || '  (none)'}${sent.length ? `\n\nsends (${sent.length}):\n${sent.map((s) => '  ' + s).join('\n')}` : ''}`,
         summary: `${callerIdx.size} callers, ${callees.length} callees${sent.length ? ', ' + sent.length + ' selectors' : ''}`,
       };
+    },
+
+    async parsers({ args }) {
+      // Payload layout of every network message parser, read from the code: the DataView's data pointer is
+      // loaded from [rsi]; each load through it is a field read at (offset, width); the final indirect call goes
+      // through a std::function slot in the Protocol object.
+      const t = T();
+      const pat = (args || '').trim().toLowerCase();
+      const widthOf = (txt) => {
+        let m = /(byte|word|dword|qword|xmmword) ptr/.exec(txt);
+        if (m) return { byte: 1, word: 2, dword: 4, qword: 8, xmmword: 16 }[m[1]];
+        m = /^\w+ (\w+),/.exec(txt);
+        const r = m?.[1] || '';
+        if (/^(r[a-d]x|r[sd]i|r\d+|xmm\d+)$/.test(r)) return /^xmm/.test(r) ? (/^movs[sd]/.test(txt) ? (txt.startsWith('movsd') ? 8 : 4) : 16) : 8;
+        if (/^(e[a-d]x|e[sd]i|r\d+d)$/.test(r)) return 4;
+        if (/^([a-d]x|[sd]i|r\d+w)$/.test(r)) return 2;
+        if (/^([a-d][lh]|[sd]il|r\d+b)$/.test(r)) return 1;
+        return null;
+      };
+      const rows = [];
+      for (const f of t.functions) {
+        const m = /Protocol::_parse_(\w+)\(/.exec(f.pretty || '');
+        if (!m) continue;
+        if (pat && !m[1].toLowerCase().includes(pat)) continue;
+        const ins = t.disasm(f);
+        const bases = new Set(); const reads = new Map(); let slot = null, calls = 0, loops = 0;
+        for (const i of ins) {
+          const x = i.text;
+          let k;
+          if ((k = /^mov (\w+), \[rsi\]$/.exec(x))) { bases.add(k[1]); continue; }
+          if ((k = /^mov (\w+), (\w+)$/.exec(x)) && bases.has(k[2])) { bases.add(k[1]); continue; }
+          if ((k = /^(?:mov|movzx|movsx|movsxd|movss|movsd|movups|movdqu|movaps|lea|add|cmp|test|imul|and|or|xor|sub) .*?\[(\w+)\+?(-?0x[0-9a-f]+|\d+)?\]/.exec(x)) && bases.has(k[1]) && !/^lea/.test(x) && /^(?:mov|movzx|movsx|movsxd|movss|movsd|movups|movdqu|movaps)\b/.test(x)) {
+            const off = k[2] ? Number(k[2]) : 0; const w = /^mov\w* \w+, /.test(x) ? widthOf(x) : null;
+            if (w) { const key = off; if (!reads.has(key) || reads.get(key) < w) reads.set(key, w); }
+            continue;
+          }
+          if ((k = /^(?:mov|movzx|movsx|movsxd|movss|movsd) (\w+), .*\[rdi\+(0x[0-9a-f]+)\]$/.exec(x)) && k[1] === 'rdi' && !slot) { slot = Number(k[2]); continue; }
+          if ((k = /^lea (\w+), \[(\w+)\+(-?0x[0-9a-f]+|\d+)\]$/.exec(x)) && bases.has(k[2])) { const off = Number(k[3]); if (!reads.has(off)) reads.set(off, 0); continue; }
+          if (/^call/.test(x)) calls++;
+          if (/^j(?!mp)/.test(x) && /L\+0x[0-9a-f]+/.test(x)) { const to = parseInt(/L\+0x([0-9a-f]+)/.exec(x)[1], 16); if (to < i.off) loops++; }
+        }
+        const sorted = [...reads.entries()].sort((a, b) => a[0] - b[0]);
+        rows.push({ name: m[1], fn: f, size: f.size, slot, reads: sorted, calls, loops });
+      }
+      if (!rows.length) return { output: pat ? `No Protocol::_parse_* function matches "${pat}".` : 'No Protocol::_parse_* functions in this image.' };
+      const fmt = (r) => {
+        const fields = r.reads.map(([o, w]) => `+${o}:${w || '?'}`).join(' ');
+        const simple = !r.loops && r.calls <= 3;
+        return `${r.name.padEnd(34)} ${String(r.size).padStart(5)} B  ${r.slot ? 'slot ' + hex(r.slot - 0x20) : 'no slot  '}  ${fields || (r.slot && r.calls === 0 ? '(passes the DataView on unread)' : '(no direct reads)')}${simple ? '' : `   [${r.loops ? 'loop, ' : ''}${r.calls} calls: variable length]`}`;
+      };
+      const lines = rows.map(fmt);
+      // one parser asked for by name and its reads are plain: draft the spec and the source to start matching from
+      if (rows.length === 1 && rows[0].reads.length && !rows[0].loops && rows[0].reads.every(([, w]) => w)) {
+        const r = rows[0], ty = { 1: 'u1', 2: 'u2le', 4: 'u4le', 8: 'u8le' }, ct = { 1: 'uint8_t', 2: 'uint16_t', 4: 'uint32_t', 8: 'uint64_t' };
+        const rs = r.reads.filter(([o]) => o >= 1);
+        const odd = rs.some(([o, w], i) => rs[i + 1] && rs[i + 1][0] === o + w && w < 4 && t.disasm(r.fn).some((i2) => /^shl \w+, 0x(8|10|18)$/.test(i2.text)));
+        if (odd) lines.push('\nNote: neighbouring narrow reads are combined with a shift in the code, so they are probably one 3- or 4-byte value read byte-wise (e.g. a 24-bit id: `p[1] | p[2] << 8 | p[3] << 16`), not separate fields.');
+        const ksy = ['seq:', ...rs.map(([o, w], i) => `  - id: f${i}   # +${o}\n    type: ${ty[w] || 'u1'}`)].join('\n');
+        const ds = rs.map(([o, w], i) => `${ct[w] || 'uint8_t'} f${i}; memcpy(&f${i}, v.data + ${o}, ${w});`).join('\n  ');
+        lines.push(`\nDraft spec (bytes after the id; rename the fields):\n${ksy}\n\nDraft parser body (memcpy through a packed struct often matches loads-then-stores order; try variants):\n  ${ds}\n  <slot>(${rs.map((_, i) => 'f' + i).join(', ')});`);
+      }
+      const header = `${rows.length} message parsers. "+off:width" are payload reads relative to the message start (byte 0 is the id); "slot" is the start of the std::function member the parser hands the decoded values to (the call reads its pointer at slot+0x20 in this libc++).\n`;
+      return { output: header + '\n' + lines.join('\n'), summary: `${rows.length} parsers`, data: { rows: rows.map((r) => ({ name: r.name, slot: r.slot && r.slot - 0x20, reads: r.reads, calls: r.calls, loops: r.loops })) } };
+    },
+
+    async threads() {
+      const t = T(); const x = await ensureXrefs();
+      const rows = threadEntries(t, x);
+      const names = [...new Set(t.functions.filter((f) => /Process::SetThreadName/.test(f.pretty || '')).map((f) => f.pretty))];
+      if (!rows.length) return { output: 'No thread start found (std::thread, pthread_create) in this image.' };
+      const out = [`${rows.length} thread entry points:\n`];
+      for (const r of rows) out.push(`${r.short}  (${r.size} B)\n  started by: ${[...new Set(r.by.map((s) => s.replace(/^void\* std::.*$/, 'a std::thread')))].join(', ') || '?'}\n  does: ${r.does.join(', ') || 'nothing recognised in its direct calls'}`);
+      out.push(`\nThreads are named with ${names.length ? names.join(', ') : 'no SetThreadName in this image'}. The main thread is not listed (it is whatever runs the frame update); record what you learn with \`kb set thread <name>\`.`);
+      return { output: out.join('\n'), summary: `${rows.length} thread entry points`, data: { rows } };
+    },
+
+    async rendertargets() {
+      const t = T(); const x = await ensureXrefs();
+      const rows = renderTargetOwners(t, x);
+      if (!rows.length) return { output: 'No GraphicsDevice::CreateRenderTarget in this image.' };
+      const out = [`${rows.reduce((a, r) => a + r.targets, 0)} render-target creation sites in ${rows.length} owners (each site may run more than once, per size or eye):\n`];
+      for (const r of rows) out.push(`${r.owner.padEnd(34)} ${r.targets}× target${r.textures ? `, ${r.textures}× texture` : ''}${r.buffers ? `, ${r.buffers}× depth buffer` : ''}   in ${r.fns.map((f) => f.name).join(', ')}`);
+      out.push('\nNext: `disasm` one of these to see the sizes and formats it passes; the pass that draws into each target is whatever calls BeginRenderTarget with it (`xrefs turbulenz::GraphicsDevice::BeginRenderTarget`).');
+      return { output: out.join('\n'), summary: `${rows.length} owners`, data: { rows } };
     },
 
     async tus({ args }) {
