@@ -1,81 +1,84 @@
-// The headless agent runner against a fake Arena: a page helper answering token/fetch calls over DOM events and a
-// scripted model that replies with a dc block, then plain text.
+// The agent runner against a fake Arena: page helper over DOM events, a scripted model, Arena-style paging
+// (newest page first), quota headers, a 429, and counts of every request by kind.
 import 'fake-indexeddb/auto';
 import { JSDOM } from 'jsdom';
 const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://arena.ai/agent/x' });
-Object.assign(globalThis, { window: dom.window, document: dom.window.document, CustomEvent: dom.window.CustomEvent, addEventListener: dom.window.addEventListener.bind(dom.window), location: dom.window.location });
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, CustomEvent: dom.window.CustomEvent, addEventListener: dom.window.addEventListener.bind(dom.window), location: dom.window.location, localStorage: dom.window.localStorage });
 const ok = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) process.exitCode = 1; };
-const chats = {}; const posted = []; let leafCalls = 0; let leaf429 = false;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const chats = {}; const posted = []; const count = {}; let fail429 = null; let nextChat = 0;
 let script = (n) => n === 1 ? 'Taking on the network.\n\n```dc\nagents\ntask\n```' : 'All done, no tools this time.';
+const reply = (c, text, extra = {}) => c.push({ id: 'zz' + String(c.length).padStart(4, '0'), role: 'assistant', parts: [{ type: 'tool-web_search', state: 'output-available' }, { type: 'text', text, state: 'done' }], metadata: { timing: { completedAt: Date.now() }, ...extra } });
 document.addEventListener('dc-page-req', (e) => {
   const req = JSON.parse(e.detail); let result;
+  const kind = req.op !== 'fetch' ? req.op : /create-chat/.test(req.args.url) ? 'create' : /workspace\/latest/.test(req.args.url) ? 'leaf' : /\/events$/.test(req.args.url) ? 'events' : /\/input$/.test(req.args.url) ? 'input' : /review-feedback/.test(req.args.url) ? 'review' : /prewarm/.test(req.args.url) ? 'prewarm' : 'chat';
+  count[kind] = (count[kind] || 0) + 1;
   if (req.op === 'ping') result = { ok: true, meta: { timezone: 'Europe/London', arenaVisitId: 'v1', cx: 'c1' } };
   else if (req.op === 'token') result = { token: 'tok-' + req.args.action };
+  else if (fail429 === kind) { fail429 = null; result = { status: 429, text: 'Too Many Requests', retryAfter: 90 }; }
   else {
-    const { url, method, body, headers } = req.args;
-    if (url.endsWith('/input') && !/^[0-9a-f-]{36}$/.test(headers?.['x-part-id'] || '')) { result = { status: 400, text: '{"error":"The input has no valid part ID."}' }; setTimeout(() => document.dispatchEvent(new dom.window.CustomEvent('dc-page-res', { detail: JSON.stringify({ id: req.id, ok: true, result }) })), 5); return; } const id = url.split('/')[3].split('?')[0];
-    const c = (chats[id] ||= []);
-    if (url.endsWith('/create-chat')) { const b = JSON.parse(body); const nid = 'chat-0'; posted.push({ create: b }); chats[nid] = [{ id: b.message.id, role: 'user', parts: b.message.parts, metadata: {} }, { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: script(1), state: 'done' }], metadata: { timing: { completedAt: Date.now() }, requiresReview: true } }]; result = { status: 200, text: JSON.stringify({ id: nid }) }; }
-    else if (/\/workspace\/latest/.test(url) && leaf429) { leaf429 = false; result = { status: 429, text: 'Too Many Requests', retryAfter: 40 }; }
-    else if (/\/workspace\/latest/.test(url)) { const cc = chats[url.split('/')[3]] || []; leafCalls++; result = { status: 200, text: JSON.stringify({ leafMessageId: cc.at(-1)?.id || null }), rl: { limit: 1200, remaining: 1100, reset: Math.round(Date.now() / 1000) + 2000 } }; }
-    else if (url.endsWith('/prewarm')) result = { status: 200, text: '{"ok":true}' };
-    else if (method === 'POST' && url.endsWith('/input')) { const b = JSON.parse(body); posted.push(b); c.push({ id: b.payload.messageId, role: 'user', parts: b.payload.message.parts, metadata: {} });
-      const n = c.filter((m) => m.role === 'user').length; c.push({ id: 'a' + n, role: 'assistant', parts: [{ type: 'text', text: script(n), state: 'done' }], metadata: { timing: { completedAt: Date.now() }, requiresReview: n === 1 } });
-      result = { status: 200, text: '{"ok":true,"seq":1}' }; }
-    else if (method === 'POST') { posted.push({ review: url, body: JSON.parse(body) }); result = { status: 200, text: '{"success":true}' }; }
-    else { // pages of 20, oldest first, like a cursor API might
-      const cur = Number((/cursor=(\d+)/.exec(url) || [])[1] || 0); const pg = c.slice(cur, cur + 20);
-      result = { status: 200, text: JSON.stringify({ messages: pg, pagination: { hasMore: cur + 20 < c.length, cursor: cur + 20 < c.length ? String(cur + 20) : null, limit: 20 } }) }; }
+    const { url, method, body, headers } = req.args; const id = (url.split('/')[3] || '').split('?')[0];
+    if (kind === 'create') { const b = JSON.parse(body); const nid = 'chat' + nextChat++; posted.push({ create: b }); chats[nid] = [{ id: b.message.id, role: 'user', parts: b.message.parts, metadata: {} }]; reply(chats[nid], script(1), { requiresReview: true }); result = { status: 200, text: JSON.stringify({ id: nid }) }; }
+    else if (kind === 'prewarm') result = { status: 200, text: '{"ok":true}' };
+    else if (kind === 'events') result = { status: 200, text: 'id: 9\ndata: {"type":"finish"}\n\n' };
+    else if (kind === 'leaf') result = { status: 200, text: JSON.stringify({ leafMessageId: chats[id]?.at(-1)?.id || null }), rl: { limit: 1200, remaining: 1100, reset: Math.round(Date.now() / 1000) + 3000 } };
+    else if (kind === 'review') { posted.push({ review: JSON.parse(body) }); result = { status: 200, text: '{"success":true}' }; }
+    else if (kind === 'input') {
+      if (!/^[0-9a-f-]{36}$/.test(headers?.['x-part-id'] || '')) result = { status: 400, text: '{"error":"The input has no valid part ID."}' };
+      else { const b = JSON.parse(body); posted.push(b); const c = chats[id]; c.push({ id: b.payload.messageId, role: 'user', parts: b.payload.message.parts, metadata: {} }); reply(c, script(c.filter((m) => m.role === 'user').length)); result = { status: 200, text: '{"ok":true,"seq":1}' }; }
+    } else { // chat read: newest 20 first, cursor to older pages
+      const c = chats[id] || []; const cur = Number((/cursor=(\d+)/.exec(url) || [])[1] || 0); const end = c.length - cur; const pg = c.slice(Math.max(0, end - 20), end);
+      result = { status: 200, text: JSON.stringify({ messages: pg, lastEventId: '9', pagination: { hasMore: end - 20 > 0, cursor: end - 20 > 0 ? String(cur + 20) : null, limit: 20 } }), rl: { limit: 200, remaining: 150, reset: Math.round(Date.now() / 1000) + 3000 } };
+    }
   }
-  setTimeout(() => document.dispatchEvent(new dom.window.CustomEvent('dc-page-res', { detail: JSON.stringify({ id: req.id, ok: true, result }) })), 5);
+  setTimeout(() => document.dispatchEvent(new dom.window.CustomEvent('dc-page-res', { detail: JSON.stringify({ id: req.id, ok: true, result }) })), 2);
 });
 const AGm = await import('../src/agents.js'); await AGm.loadAgents('pa');
 const P = await import('../src/protocol.js');
-const { makeRunner, fences, uuid7 } = await import('../src/apiagents.js');
+const Q = await import('../src/apiagents.js');
+const { makeRunner, fences, uuid7, BUDGET, HOLD, QUOTA } = Q;
 ok(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(uuid7()), 'uuid v7 ids');
 ok(fences('x\n```dc\nfind Foo\n```\ny\n```cpp\nint a;\n```').length === 2, 'code fences found in a reply');
+// the real pacing first: with Arena's defaults, agents get one chat read every 36 s between them
+ok(Math.round(BUDGET.interval('chat') / 1000) === 36 && Math.round(BUDGET.interval('leaf') / 1000) === 6, 'default pacing: a chat read every 36 s, a check every 6 s, for all agents together');
+QUOTA.chat = { limit: 200, remaining: 105, reset: Date.now() + 1000e3 };
+ok(Math.round(BUDGET.interval('chat') / 1000) === 20, 'with 105 left for 1000 s: half of 100 → one read every 20 s');
+delete QUOTA.chat;
+// for the flow tests, no spacing
+const realInterval = BUDGET.interval; BUDGET.interval = () => 0;
 const a = AGm.addAgent('network');
-const ran = [];
-const T = AGm.makeAgentTools({ actor: () => a.id });
-const R = makeRunner({ paused: () => false, runCmd: async (id, c) => { ran.push([id, c.tool]); return T[c.tool]({ args: c.args }); }, results: (id, list, pager) => P.resultsMessage('pa', list), parse: P.parseBlock, isDc: P.isDcBlock, brief: (x) => 'BRIEF for ' + x.name, nudge: (n) => 'nudge ' + n, onChange: () => {} });
-a.readAt = 0; await R.tick([a]);
-ok(a.chatId === 'chat-0' && posted[0].create.message.parts[0].text === 'BRIEF for Network', 'a new agent’s chat is created with the brief as its first message');
-ok(posted[0].create.recaptchaV3Token === 'tok-agentic_chat_submit' && posted[0].create.cx === 'c1', 'create-chat carries the token and the page’s ids');
-for (const x of [a]) x.readAt = 0;
-a.readAt = 0; await R.tick([a]);
-ok(ran.map((r) => r[1]).join(',') === 'agents,task' && ran.every((r) => r[0] === a.id), 'its dc block ran as that agent');
-ok(posted.some((p) => p.review && p.body.action === 'edit'), 'Arena’s check-in is answered with keep working');
-const res = posted.filter((p) => p.payload).at(-1);
-ok(/### agents[\s\S]*### task/.test(res.payload.message.parts[0].text) && res.payload.message.metadata.lastUserMessageId === posted[0].create.message.id && res.payload.chatId === 'agent-runner:chat-0' && res.payload.metadata.recaptchaV3Token === 'tok-chat_submit', 'results sent back as the next message');
-ok(a.round === 1 && a.status.state === 'thinking', 'status: round 1, thinking');
-a.readAt = 0; await R.tick([a]);
-ok(posted.filter((p) => p.payload).at(-1).payload.message.parts[0].text === 'nudge 1', 'a reply without a block gets a nudge');
-AGm.deliver(a.id, 'Note from Lead: try CHUNK next');
-script = () => 'ok';
-for (let i = 0; i < 6; i++) { a.readAt = 0; await R.tick([a]); }
-ok(a.status.state === 'idle' || posted.some((p) => p.payload?.message.parts[0].text.includes('try CHUNK')), 'notes reach it; after five nudges it waits');
-// pacing: with nothing new, the cheap check answers and the chat isn't read again
-{ const reads = posted.length; a.readAt = Date.now(); a.leafAt = 0; a.unfinished = false; const lc = leafCalls; const seenBefore = a.seen?.count;
-  await R.tick([a]); ok(leafCalls === lc + 1 && a.seen.check === 'no change', 'a quiet agent costs one cheap check, not a full read'); }
-const Q = await import('../src/apiagents.js');
-leaf429 = true; a.leafAt = 0; a.backoffUntil = 0; await R.tick([a]);
-ok(a.status.state === 'limit' && Q.HOLD.leaf > Date.now() + 30000 && /newest-message check/.test(a.status.err), 'a 429 holds that kind of request for every agent: ' + a.status.err);
-const lc2 = leafCalls; a.backoffUntil = 0; a.leafAt = 0; await R.tick([a]); ok(leafCalls === lc2, 'nobody checks again until the hold ends');
-delete Q.HOLD.leaf; a.backoffUntil = 0;
-Q.QUOTA.chat = { remaining: 50, reset: Date.now() + 1000e3, at: Date.now() };
-ok(Math.round(Q.spacing('chat', 3, { floor: 4000, fallback: 12000 }) / 1000) === Math.round(1000 / 24 * 3), 'reads are spaced to fit 60% of Arena’s quota for 3 agents');
-delete Q.QUOTA.chat;
-// a long chat: the newest reply is past the first page, and has an Arena tool step that never reads "done"
-const cid = a.chatId; const old = chats[cid];
-for (let i = 0; i < 30; i++) old.splice(old.length - 1, 0, { id: '0000-filler-' + String(i).padStart(3, '0'), role: i % 2 ? 'assistant' : 'user', parts: [{ type: 'text', text: 'x' }], metadata: { timing: { completedAt: 1 } } });
-old.push({ id: 'zzzz-user', role: 'user', parts: [{ type: 'text', text: 'go' }], metadata: {} });
-old.push({ id: 'zzzz-reply', role: 'assistant', parts: [{ type: 'tool-web_search', state: 'output-available' }, { type: 'text', text: '```dc\nagents\n```', state: 'done' }], metadata: { timing: { completedAt: Date.now() } } });
-a.paused = false; a.backoffUntil = 0; const nRan = ran.length;
-a.readAt = 0; await R.tick([a]);
-ok(ran.length === nRan + 1 && a.seen.pages >= 2 && /finished/.test(a.seen.last), 'the newest reply is found past the first page and counts as finished: ' + JSON.stringify(a.seen));
-// the page helper missing
-const R2 = makeRunner({ paused: () => false });
-const b = AGm.addAgent('ecs');
-document.removeEventListener; // (helper still answers here)
-ok(true, 'runner built');
+const ran = []; const T = AGm.makeAgentTools({ actor: () => a.id });
+const R = makeRunner({ paused: () => false, runCmd: async (id, c) => { ran.push([id, c.tool]); return T[c.tool]({ args: c.args }); }, results: (id, list) => P.resultsMessage('pa', list), parse: P.parseBlock, isDc: P.isDcBlock, brief: (x) => 'BRIEF for ' + x.name, nudge: (n) => 'nudge ' + n, onChange: () => {} });
+const run = async (n = 6) => { for (let i = 0; i < n; i++) { await R.tick([a]); await sleep(15); a.listenAt = 0; } };
+await run(1);
+ok(a.chatId === 'chat0' && posted[0].create.message.parts[0].text === 'BRIEF for Network' && posted[0].create.recaptchaV3Token === 'tok-agentic_chat_submit', 'a new agent’s chat is created with the brief');
+await run(6);
+ok(ran.map((r) => r[1]).join(',') === 'agents,task' && ran.every((r) => r[0] === a.id), 'its tool block ran as that agent');
+ok(posted.some((p) => p.review?.action === 'edit'), 'Arena’s check-in answered with keep working');
+const res = posted.find((p) => p.payload);
+ok(/### agents[\s\S]*### task/.test(res.payload.message.parts[0].text) && res.payload.message.metadata.lastUserMessageId === posted[0].create.message.id && res.payload.metadata.recaptchaV3Token === 'tok-chat_submit', 'results sent back as the next message');
+await run(8);
+ok(posted.filter((p) => p.payload).some((p) => p.payload.message.parts[0].text === 'nudge 1'), 'a reply without a tool block gets a nudge');
+await run(40);
+ok(a.status.state === 'idle' && a.nudges === 5, 'after five nudges it waits for the user: ' + a.status.state);
+const before = { ...count };
+await run(20);
+ok((count.chat || 0) === (before.chat || 0) && (count.leaf || 0) === (before.leaf || 0) && (count.events || 0) === (before.events || 0), 'an agent waiting on the user costs no requests at all');
+AGm.deliver(a.id, 'Note from Lead: try CHUNK next'); script = () => '```dc\nagents\n```';
+const chatReads = count.chat;
+await run(2);
+ok(posted.filter((p) => p.payload).at(-1).payload.message.parts[0].text.includes('try CHUNK') && count.chat === chatReads, 'notes reach an idle agent without reading its chat');
+await run(8);
+ok(a.status.state === 'thinking' || a.status.state === 'running' || a.round >= 2, 'it carries on after the note');
+// paging: a long chat costs at most two requests per read once the order is known
+const ch = chats.chat0; const reads0 = count.chat;
+a.waiting = true; a.signal = true; a.handled = null; await run(1);
+ok(localStorage.getItem('dc:arenaFirstPage') === 'newest' && count.chat - reads0 <= 2, `first page holds the newest messages: one read costs ${count.chat - reads0} request(s) for ${ch.length} messages`);
+// a 429 holds that kind for everyone, and the share halves
+BUDGET.interval = realInterval; BUDGET.last = {};
+fail429 = 'leaf'; a.waiting = true; a.signal = false; a.readAt = Date.now(); a.backoffUntil = 0; a.pending = null;
+await R.tick([a]); await sleep(20);
+ok(HOLD.leaf > Date.now() + 60e3 && BUDGET.share === 0.25, 'a 429 holds the newest-message check and halves the agents’ share');
+const lc = count.leaf; a.backoffUntil = 0; BUDGET.last = {}; await R.tick([a]); await sleep(20);
+ok(count.leaf === lc, 'no check is made while held');
 process.exit(process.exitCode || 0);

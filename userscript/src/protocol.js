@@ -175,6 +175,8 @@ You produce two things, and both must be work a team could keep and build on:
 | find code | \`find\` (functions), \`strings\`, \`xrefs\` (callers/callees), \`xrefs sel:<name>\` (Objective-C senders), \`tus\` / \`tu\` (source files) |
 | read code | \`disasm\`; \`class\`/\`vtable\`/\`hierarchy\` for C++ classes; \`objc\` for Objective-C classes |
 | document a C/C++/Objective-C memory layout (struct, class, union, enum) | \`type set\` + \`=== json\`; \`type <name>\` shows it and what the binary says; \`xref Type.field\` lists its users |
+| an engine template used as a field type (WrapVectorT, PositionT) | \`type set\` on the template once, with \`"template"\` and fields in its parameters, or \`"definition"\` with the C++ verbatim; headers that use it then include it |
+| a header needs a standard or engine header | \`type set\` with \`"includes": ["string", "vector"]\` (std types in fields and methods are found automatically) |
 | declare a class's methods in its generated header | \`type set\` with \`"methods": ["NetworkDevice() noexcept", "void Send(const Packet& p)"]\`; constructors and the destructor the binary defines are declared for you. Never hand-edit a generated header: the next \`type header\` overwrites it |
 | document a **binary file format or network payload** | \`ksy set <name>\` + \`=== ksy\` (a Kaitai spec, required), then \`ksy test <name> <asset>\` on a real file; readers and notes with \`kb set format\` |
 | document **JSON or msgpack data** (archetypes, settings, GUI) | \`kb set schema\` with a JSON Schema in \`"schema"\`; read the file with \`asset <path> json\` / \`msgpack\` first |

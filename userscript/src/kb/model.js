@@ -6,7 +6,7 @@
 export const KINDS = {
   file: { use: 'one source file of the original tree (.cpp/.mm): its layer, purpose, includes', notFor: 'a game data file or asset: that is a format, schema or layout', label: 'Source file', about: 'a .cpp/.mm of the original tree', fields: '{path, dir, layer, image, start, end, initialiser, includes:[header], notes}', refs: { includes: 'header' } },
   header: { use: "a reconstructed header's text (what check compiles)", notFor: 'type layouts: write those with type set; it generates the header', label: 'Header', about: 'a reconstructed header (the text `check` compiles)', fields: '{path, text, types:[type]}', refs: { types: 'type' } },
-  type: { use: "a C, C++ or Objective-C type's memory layout: fields with offsets, bases, vtable, enum values", notFor: 'a file or packet byte layout (format) or JSON data (schema)', label: 'Type', about: 'class, struct, union or enum (C++ or Objective-C)', fields: '{lang:"c++"|"objc", kind:"class"|"struct"|"union"|"enum", size, bases:[{name, offset}], fields:[{off, size, type, name, note, guess}], vtable:[{slot, fn, name}], methods:["NetworkDevice() noexcept", "void send(const Packet& p)"], values:[{name, value}], header}', refs: { bases: 'type', header: 'header' } },
+  type: { use: "a C, C++ or Objective-C type's memory layout: fields with offsets, bases, vtable, enum values", notFor: 'a file or packet byte layout (format) or JSON data (schema)', label: 'Type', about: 'class, struct, union or enum (C++ or Objective-C)', fields: '{lang:"c++"|"objc", kind:"class"|"struct"|"union"|"enum", size, bases:[{name, offset}], fields:[{off, size, type, name, note, guess}], vtable:[{slot, fn, name}], methods:["NetworkDevice() noexcept", "void send(const Packet& p)"], includes:["string", "turbulenz/Foo.h"], template:"template <typename T, int N>", definition:"(verbatim C++ for an engine template)", values:[{name, value}], header}', refs: { bases: 'type', header: 'header' } },
   function: { use: 'what one function does, its role and caveats, when that does not fit a note', notFor: 'anything a type, message or component entry can hold', label: 'Function', about: 'one function: what it does, signature, notes', fields: '{fn, signature, summary, notes}', refs: { fn: 'fn' } },
   component: { use: 'one ECS component (turbulenz::boundless::components::X): its packed (network) and persisted fields, versions, which systems use it', notFor: 'the C++ layout of the class (that is its type entry, linked by "type")', label: 'ECS component', about: 'a components:: type: packed fields, persistence, visibility', fields: '{type, packed:[{name, bits, type}], version, visibility, systems:[system], functions:[fn]}', refs: { type: 'type', systems: 'system', functions: 'fn' } },
   system: { use: 'one ECS system (a class registered with EntitySystems): update order, thread, the components it reads and writes', notFor: 'free functions or managers that are not systems', label: 'ECS system', about: 'update order, components read/written, thread', fields: '{order, thread, reads:[component], writes:[component], update:fn}', refs: { reads: 'component', writes: 'component', update: 'fn' } },
@@ -105,7 +105,7 @@ export const typeHeaderPath = (name) => `types/${name.replace(/::/g, '/').replac
 /** Documented types a type's fields and bases name (resolve(name) -> entity|null), excluding itself. */
 export function typeDeps(t, name, resolve) {
   const ids = new Set();
-  for (const s of [...(t.fields || []).map((f) => f.type || ''), ...(t.bases || []).map((b) => b.name)]) {
+  for (const s of [...(t.fields || []).map((f) => f.type || ''), ...(t.bases || []).map((b) => b.name), ...(t.methods || []).map((m) => String(typeof m === 'string' ? m : m.decl || ''))]) {
     for (const m of s.matchAll(/(?:[A-Za-z_]\w*::)*[A-Za-z_]\w*/g)) { const id = m[0]; if (!/^(std|const|unsigned|signed|struct|class|enum|union|char|short|int|long|float|double|bool|void|size_t|u?int\d+_t)\b/.test(id)) ids.add(id); }
   }
   const out = [];
@@ -142,18 +142,25 @@ export function typeHeader(t, name, { includes = [], members = null } = {}) {
   if (t.lang === 'objc' && t.interface) return t.interface;
   const parts = name.split('::'); const last = parts.pop();
   const L = ['#pragma once', '#include <stdint.h>', '#include <stddef.h>'];
-  const used = (t.fields || []).map((f) => f.type || '').join(' ') + ' ' + (t.bases || []).map((b) => b.name).join(' ');
-  for (const [re, hdr] of STD_HEADERS) if (re.test(used)) L.push(`#include <${hdr}>`);
+  const methodText = (t.methods || []).map((m) => String(typeof m === 'string' ? m : m.decl || '')).join(' ');
+  const used = (t.fields || []).map((f) => f.type || '').join(' ') + ' ' + (t.bases || []).map((b) => b.name).join(' ') + ' ' + methodText + ' ' + (t.definition || '');
+  const extra = (t.includes || []).map((x) => String(x).trim()).filter(Boolean).map((x) => (/^[<"]/.test(x) ? x : /\.h(pp)?$/.test(x) && x.includes('/') ? `"${x}"` : `<${x}>`));
+  for (const [re, hdr] of STD_HEADERS) if (re.test(used) && !extra.includes(`<${hdr}>`)) L.push(`#include <${hdr}>`);
+  for (const x of extra) L.push(`#include ${x}`);
   for (const inc of includes) L.push(`#include "${inc}"`);
   L.push('');
   for (const ns of parts) L.push(`namespace ${ns} {`);
-  if (t.kind === 'enum') {
+  if (t.definition) {
+    // an engine template or anything the layout fields can't express, written once by hand and kept with the type
+    L.push(String(t.definition).trim());
+  } else if (t.kind === 'enum') {
     L.push(`enum ${last}${t.underlying ? ' : ' + t.underlying : ''} {`);
     for (const v of t.values || []) L.push(`  ${ident(v.name)} = ${v.value},`);
     L.push('};');
   } else {
     const kw = t.kind === 'union' ? 'union' : t.kind === 'class' ? 'class' : 'struct';
     const bases = (t.bases || []).map((b) => `public ${b.name}`);
+    if (t.template) { const tp = String(t.template).trim(); L.push(/^template\s*</.test(tp) ? tp : `template <${tp.replace(/^<|>$/g, '')}>`); }
     L.push(`${kw} ${last}${bases.length ? ' : ' + bases.join(', ') : ''} {`);
     if (kw === 'class') L.push('public:');
     let at = (t.bases || []).length ? null : 0; // with bases the first own field's offset is not ours to pad to
@@ -184,9 +191,9 @@ export function typeHeader(t, name, { includes = [], members = null } = {}) {
     if (auto.length) L.push('', '  // constructors and destructor defined in the binary', ...auto);
     if (declared.length) L.push('', '  // methods', ...declared.map((d) => '  ' + d.replace(/;?$/, ';')));
     L.push('};');
-    const asserts = (t.fields || []).filter((f) => f.name && t.kind !== 'union');
+    const asserts = (t.fields || []).filter((f) => f.name && t.kind !== 'union' && !t.template);
     if (!(t.bases || []).length) for (const f of asserts) L.push(`static_assert(offsetof(${last}, ${ident(f.name)}) == ${f.off}, "${last}::${f.name} offset");`);
-    if (t.size) L.push(`static_assert(sizeof(${last}) == ${t.size}, "${last} size");`);
+    if (t.size && !t.template) L.push(`static_assert(sizeof(${last}) == ${t.size}, "${last} size");`);
   }
   for (let i = parts.length - 1; i >= 0; i--) L.push(`} // namespace ${parts[i]}`);
   return L.join('\n') + '\n';

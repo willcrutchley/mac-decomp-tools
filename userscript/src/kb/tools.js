@@ -275,7 +275,16 @@ export function makeKbTools(env) {
       const e = kb.resolve(a, 'type') || kb.resolve(await qualify(a), 'type');
       if (e) return { output: `${e.name} — ${e.data.lang === 'objc' ? 'Objective-C ' : ''}${e.data.kind}${e.data.size ? `, ${e.data.size} bytes` : ''} — ${e.confidence}\n${(e.data.bases || []).length ? 'bases: ' + e.data.bases.map((b) => b.name + (b.offset ? ' at +' + b.offset : '')).join(', ') + '\n' : ''}${ruler(e.data)}${(e.warnings || []).length ? '\n\nOpen:\n' + e.warnings.map((w) => '  - ' + w).join('\n') : ''}\n\n${headerTree(e.name, e.data)[typeHeaderPath(e.name)]}`, summary: `${e.confidence}` };
       // not documented: show what the binary says, as a starting point for `type set`
-      const db = await CDB(); const c = db.resolve(a);
+      const db = await CDB(); let c = null; try { c = db.resolve(a); } catch {}
+      // only the class itself or an instantiation of it, never a type that merely mentions it
+      const base = (n) => String(n || '').replace(/<.*$/, '');
+      const full = await qualify(a);
+      if (!c || !(base(c.name) === base(a) || base(c.name) === base(full) || base(c.name).endsWith('::' + base(a)))) {
+        const re = new RegExp(full.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '<', 'g'); const inst = new Map();
+        for (const f of T().functions) { const p = f.pretty || ''; if (!p.includes(full + '<')) continue; for (const m of p.matchAll(re)) { let d = 0, i = m.index + full.length; for (; i < p.length; i++) { if (p[i] === '<') d++; else if (p[i] === '>' && --d === 0) break; } const n = p.slice(m.index, i + 1); inst.set(n, (inst.get(n) || 0) + 1); } }
+        const top = [...inst.entries()].sort((x, y) => y[1] - x[1]).slice(0, 8);
+        return { output: `No class named ${full} was recovered from the binary${top.length ? `. It is a template; these instantiations appear in function names:\n${top.map(([n, k]) => `  ${n}  (${k})`).join('\n')}` : ''}.\nTo document it once for every header that uses it: \`type set ${full}\` with \`"template": "template <typename T, int N, …>"\` and fields written in terms of the parameters, or \`"definition"\` holding the C++ verbatim (with \`"includes"\` for what it needs). An instantiation's layout can then be checked with \`type ${top[0]?.[0] || full + '<…>'}\`.`, summary: top.length ? 'template' : 'not found' };
+      }
       const acc = db.fields(c).filter((x) => !x.vptr && !(x.off === 0 && c.polymorphic) && !x.sub);
       const proposal = { kind: c.polymorphic ? 'class' : 'struct', bases: c.bases.map((b) => ({ name: b.name, offset: b.offset || 0 })), fields: acc.map((x) => { const sz = Math.max(0, ...x.sizes) || 8; return { off: x.off, size: sz, name: `field_0x${x.off.toString(16)}`, guess: true }; }) };
       return { output: `${c.name} is not documented yet. From the binary: ${c.methods.length} methods, ${acc.length} field offsets accessed${c.polymorphic ? ', polymorphic' : ''}. A starting point for \`type set ${c.name}\` (name and type the fields; drop "guess" once sure):\n=== json\n${JSON.stringify(proposal, null, 1)}`, summary: 'not documented' };

@@ -29,7 +29,7 @@ import { setTeamLead, teamOf, teamLead, AG, loadAgents, saveAgents, makeAgentToo
 import * as KA from './keepalive.js';
 import { makeHark } from './hark.js';
 import * as WA from './wsagents.js';
-import { makeRunner, readChat, replyText, helperReady, createChat } from './apiagents.js';
+import { makeRunner, readChat, replyText, helperReady, createChat, BUDGET } from './apiagents.js';
 import { parseBlock as parseB, isDcBlock as isDcB } from './protocol.js';
 import { PAGER } from './protocol.js';
 
@@ -1078,8 +1078,9 @@ const agentsApi = {
   pauseAll: (on) => { S.paused = on; for (const a of workers()) { a.paused = on; toFrame(a.id, { dc: 'pause', on }); } saveAgents(); drawAll(); },
   say: (id, text) => deliver(id, `**Note from the user:** ${text}`),
   openChat: (id) => { if (S.settings.agentFrames) { shownChat = id; syncFrames(); closeSheet(); layoutFrames(); } else { loadChatView(id); push({ kind: 'chat', id }); } },
+  quota: () => RUNNER.report(), share: () => BUDGET.share,
   chatView: (id) => chatView[id] || null, reloadChat: (id) => loadChatView(id), helperReady,
-  restart: (id) => { const a = agentById(id); if (!a) return; a.backoffUntil = 0; a.fails = 0; a.nudges = 0; a.handled = null; a.status = { ...(a.status || {}), state: 'thinking', err: null }; saveAgents(); runAgents(); drawSheet(); },
+  restart: (id) => { const a = agentById(id); if (!a) return; a.backoffUntil = 0; a.fails = 0; a.nudges = 0; a.handled = null; a.waiting = true; a.signal = true; a.status = { ...(a.status || {}), state: 'thinking', err: null }; saveAgents(); runAgents(); drawSheet(); },
   answer: (qid, status, text) => { answerAsk(qid, status, text); saveAgents(); drawSheet(); },
   addTask: (title) => { const n = AG.tasks.reduce((x, y) => Math.max(x, y.n), 0) + 1; AG.tasks.push({ n, title, entity: null, agent: null, state: 'open', by: 'user', at: Date.now() }); deliver('lead', `**The user added task #${n}:** ${title}`); saveAgents(); drawSheet(); },
   removeWish: (id) => { AG.wishes = AG.wishes.filter((w) => w.id !== id); saveAgents(); drawSheet(); },

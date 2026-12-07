@@ -68,6 +68,11 @@ export function agentsScreen(env) {
     if (helperState.ok === false) out.push(card(h('div', { style: { fontSize: '13px', color: 'var(--red)', lineHeight: 1.45 } }, 'Extra agents need the page helper script (mac-decomp-page.user.js) installed next to this one: it gets the token Arena asks for with each message. Install it, then reload this page.'), h('button.x-link', { onclick: () => { helperState.ok = null; env.redraw(); } }, 'Check again')));
     if (!env.target()) out.push(card(h('div.x-t2', 'Extra agents start once the binary is loaded in the workspace.')));
   }
+  if (AG.list.length > 1 && !env.S.settings.agentFrames && env.agents.quota) {
+    const q = env.agents.quota();
+    if (q.length) out.push(card(sec('Arena allowance', chip(`agents use ${Math.round(env.agents.share() * 100)}% of what’s left`)),
+      q.map((x) => h('div.x-row', h('span.x-grow', { style: { fontSize: '13px', color: x.held ? 'var(--amber)' : 'var(--text2)' } }, x.name + (x.held ? ' (holding off)' : '')), h('span.x-m12', `${x.remaining}${x.limit ? ' of ' + x.limit : ''} left until ${new Date(x.reset).toTimeString().slice(0, 5)}`)))));
+  }
   out.push(h('div.x-t2', { style: { margin: '0 4px 12px' } }, env.S.settings.agentFrames ? 'Extra agents run in frames (experimental).' : 'Extra agents are Arena Agent chats this page runs without opening them: only your lead’s chat is on screen.', ' ', h('button.x-link', { onclick: () => { env.S.settings.agentFrames = !env.S.settings.agentFrames; env.saveSettings(); env.redrawAll(); } }, env.S.settings.agentFrames ? 'Back to the default' : 'Use frames instead')));
     if (env.S.settings.agentFrames && frame && frame.ok === false) out.push(card(h('div', { style: { fontSize: '13px', color: 'var(--amber)' } }, 'On this phone Arena did not open inside a frame: ' + frame.text + '. Other agents cannot run here; the lead keeps working on its own.'), h('button.x-link', { onclick: () => env.go('more', 'checks') }, 'Device checks')));
   else if (env.S.settings.agentFrames && !frame && AG.list.length > 1) out.push(card(h('div.x-t2', 'Run the frame check once to confirm Arena opens inside a frame on this phone.'), h('button.x-btn.sm', { onclick: () => env.tests.run('frame') }, env.tests.T.running.frame || 'Run the check')));
