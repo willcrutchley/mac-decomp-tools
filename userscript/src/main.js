@@ -519,6 +519,34 @@ function drawSheet() {
   ));
 }
 
+/**
+ * Remove everything the agent has written: the knowledge store and its change log, function progress
+ * (sources, matches, notes), project headers and per-binary build settings. Keeps the binaries, engine files,
+ * Steam sign-in and downloads, and settings. Source files and Objective-C classes are re-imported afterwards.
+ */
+async function resetAgentWork() {
+  await KBASE.reset();
+  const p = S.project;
+  p.fns = {}; p.headers = {}; p.imageFlags = {}; p.log = []; p.autoSteps = 0;
+  delete p.kbImported; delete p.kbCatalogues;
+  saveProject(p, true);
+  if (S.engine?.images) for (const t of S.engine.images.values()) { t.tuCache = null; }
+  homeTodo = null; homeTodoAt = 0; kbImporting = false;
+  toast('Agent work removed. Source files and Objective-C classes will be re-imported.');
+  drawAll();
+}
+let resetArmed = 0;
+function resetSection() {
+  const armed = Date.now() - resetArmed < 8000;
+  const st = KBASE.ready ? KBASE.stats() : null;
+  const fnN = Object.keys(S.project.fns || {}).length, hN = Object.keys(S.project.headers || {}).length;
+  return h('div.section', h('h3', 'Reset'),
+    h('div.small.muted', `Removes everything the agent has written: ${st ? st.total + ' knowledge entries and their history, ' : ''}${fnN} functions' sources, matches and notes, ${hN} headers. Keeps the binaries, engine, Steam sign-in, downloaded game files and settings. Export first (More → Knowledge) if you want a copy.`),
+    h('div.row', { style: { marginTop: '8px' } },
+      h('button' + (armed ? '.primary' : ''), { style: armed ? { background: 'var(--bad)' } : {}, onclick: () => { if (armed) { resetArmed = 0; resetAgentWork(); } else { resetArmed = Date.now(); drawSheet(); setTimeout(drawSheet, 8100); } } }, armed ? 'Tap again to remove it all' : 'Reset agent work'),
+      armed ? h('button.small.ghost', { onclick: () => { resetArmed = 0; drawSheet(); } }, 'Cancel') : null));
+}
+
 function moreHub(go) {
   return [h('div.list', MORE.map(([id, label, about]) => h('button.item', { onclick: () => go('more', id) }, h('div.row', h('div.grow', h('div', { style: { fontWeight: 600 } }, label), h('div.small.muted', about)), h('span.muted', '›')))))];
 }
@@ -625,6 +653,7 @@ function setupTab() {
       (S.sendLog || []).length ? h('pre.small', { style: { maxHeight: '160px', overflow: 'auto' } }, S.sendLog.join('\n')) : null,
       S.project.outbox ? h('button.small', { onclick: () => { S.project.outbox.next = 0; S.project.outbox.tries = 0; pumpOutbox(); } }, 'Send waiting results now') : null,
       h('button.small.primary', { onclick: () => { S.paused = false; const c = A.sortChrono([...S.cards.values()], (x) => x.el).slice(-1)[0]; if (c) { delete S.project.ran[c.key]; c.results = null; closeSheet(); runBlocks([c], { auto: true }); } } }, 'Run the newest block now')),
+    resetSection(),
     h('div.section', h('h3', 'Settings'),
       toggle('Run tool blocks automatically', 'autoRun'), toggle('Send results automatically', 'autoSend'), toggle('Answer AI replies that have no tool block (up to 5 in a row)', 'nudge'), toggle('Fold harness messages', 'fold'), toggle('Auto-answer Arena\'s “Was this task successful?” with Keep working', 'hideTaskPrompt'), toggle('Keep the screen on while working', 'keepAwake'),
       h('div.row', h('div.grow.small', 'Automatic rounds before pausing'), h('input', { type: 'number', value: S.settings.maxAutoSteps, style: { width: '80px' }, onchange: (e) => { S.settings.maxAutoSteps = Math.max(1, +e.target.value || 30); saveSettings(S.settings); } })),

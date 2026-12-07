@@ -130,6 +130,14 @@ export class KB {
     this._changed();
   }
 
+  /** Remove every entry and the change log. */
+  async reset() {
+    await this.load();
+    await this.backend.clear();
+    this.map.clear(); this.logEntries = []; this.seq = 0;
+    this._changed();
+  }
+
   /** Counts per kind and per confidence. */
   stats() {
     const kinds = {}, conf = { verified: 0, partial: 0, unverified: 0 };

@@ -24,5 +24,12 @@ for (const label of ['Knowledge', 'Formats', 'Render', 'Assets', 'Console comman
   find('.ws button.item', new RegExp('^' + label))?.click(); await new Promise((r) => setTimeout(r, 200));
   ok(/‹ More/.test(find('.ws').textContent), 'More → ' + label);
 }
+// reset: armed by the first tap, done by the second
+find('.bnav button', /More/)?.click(); await new Promise((r) => setTimeout(r, 100));
+find('.ws button.item', /^Settings/)?.click(); await new Promise((r) => setTimeout(r, 200));
+find('.ws button', /^Reset agent work$/)?.click(); await new Promise((r) => setTimeout(r, 100));
+ok(!!find('.ws button', /Tap again to remove it all/), 'reset asks for a second tap');
+find('.ws button', /Tap again to remove it all/)?.click(); await new Promise((r) => setTimeout(r, 400));
+ok(/Agent work removed/.test(w.document.body.innerHTML + hosts().map((x) => x.shadowRoot.innerHTML).join('')), 'reset ran');
 ok(!errors.length, 'no errors' + (errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''));
 process.exit(process.exitCode || 0);
