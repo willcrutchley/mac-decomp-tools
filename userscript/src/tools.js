@@ -105,26 +105,28 @@ export function makeTools(ctx) {
 
   async function ensureXrefs() {
     const t = T();
-    if (t.xrefs?.data) return t.xrefs; // (an index without globals is from an older build: redo it)
-    const key = "xrefs3:" + (t.sha || ctx.project.binary?.sha);
+    if (t.xrefs?.data && t.xrefs.taken) return t.xrefs; // (an index without globals is from an older build: redo it)
+    const key = "xrefs4:" + (t.sha || ctx.project.binary?.sha);
     const cached = await kvGet(key);
     if (cached) { t.xrefs = cached; return cached; }
     ctx.onProgress?.('Indexing calls and strings (once)…', 0);
     // Yield between chunks so the page stays responsive.
-    const fns = t.functions, callers = new Map(), strings = new Map(), data = new Map();
+    const fns = t.functions, callers = new Map(), strings = new Map(), data = new Map(), taken = new Map();
     for (let k = 0; k < fns.length; k++) {
       for (const i of t.disasm(fns[k])) {
         if (!i.ref) continue;
         const n = i.ref.norm;
         if (n.startsWith('str:')) { const s = n.slice(4); if (!strings.has(s)) strings.set(s, new Set()); strings.get(s).add(k); }
         else if (n.startsWith('sel:') || /^(call|jmp)\b/.test(i.text)) { if (!callers.has(n)) callers.set(n, new Set()); callers.get(n).add(k); }
-        else if (!i.ref.import && !n.startsWith('cls:') && !t.fnByName.has(n)) { if (!data.has(n)) data.set(n, new Set()); data.get(n).add(k); } // globals: who reads, writes or takes their address
+        else if (t.fnByName.has(n)) { if (!taken.has(n)) taken.set(n, new Set()); taken.get(n).add(k); } // a function's address used, not called: a handler registered, a table, a callback
+        else if (!i.ref.import && !n.startsWith('cls:')) { if (!data.has(n)) data.set(n, new Set()); data.get(n).add(k); } // globals: who reads, writes or takes their address
       }
       if (k % 400 === 0) { ctx.onProgress?.('Indexing calls and strings (once)…', k / fns.length); await new Promise((r) => setTimeout(r, 0)); }
     }
-    const x = { callers: {}, strings: {}, data: {} };
+    const x = { callers: {}, strings: {}, data: {}, taken: {} };
     for (const [n, s] of callers) x.callers[n] = [...s];
     for (const [n, s] of data) x.data[n] = [...s];
+    for (const [n, s] of taken) x.taken[n] = [...s];
     for (const [n, s] of strings) x.strings[n] = [...s];
     t.xrefs = x;
     await kvSet(key, x);
@@ -316,7 +318,7 @@ export function makeTools(ctx) {
       if (om) for (const k of x.callers['sel:' + om[1]] || []) callerIdx.add(k);
       const sent = [...new Set(t.disasm(f).sends || [])];
       return {
-        output: `${f.pretty || f.name}\n\n${om ? 'called by, or sending its selector (any receiver) (' : 'called by ('}${callerIdx.size}):\n${[...callerIdx].map((k) => t.functions[k]).slice(0, 40).map((c) => '  ' + line(c)).join('\n') || '  (none found — maybe only via pointers/vtables)'}${callerIdx.size > 40 ? '\n  …' : ''}\n\ncalls (${callees.length}):\n${callees.map((c) => `  ${c.n > 1 ? c.n + '× ' : ''}${t.pretty(c.name)}`).join('\n') || '  (none)'}${sent.length ? `\n\nsends (${sent.length}):\n${sent.map((s) => '  ' + s).join('\n')}` : ''}`,
+        output: `${f.pretty || f.name}\n\n${om ? 'called by, or sending its selector (any receiver) (' : 'called by ('}${callerIdx.size}):\n${[...callerIdx].map((k) => t.functions[k]).slice(0, 40).map((c) => '  ' + line(c)).join('\n') || '  (none found — maybe only via pointers/vtables)'}${callerIdx.size > 40 ? '\n  …' : ''}${(() => { const tk = [...new Set([f.name, ...(f.aliases || [])].flatMap((n) => x.taken?.[n] || []))]; return tk.length ? `\n\naddress taken by (${tk.length}), so it is called through a pointer (registered handler, table, callback):\n${tk.slice(0, 12).map((k) => '  ' + line(t.functions[k])).join('\n')}` : ''; })()}\n\ncalls (${callees.length}):\n${callees.map((c) => `  ${c.n > 1 ? c.n + '× ' : ''}${t.pretty(c.name)}`).join('\n') || '  (none)'}${sent.length ? `\n\nsends (${sent.length}):\n${sent.map((s) => '  ' + s).join('\n')}` : ''}`,
         summary: `${callerIdx.size} callers, ${callees.length} callees${sent.length ? ', ' + sent.length + ' selectors' : ''}`,
       };
     },

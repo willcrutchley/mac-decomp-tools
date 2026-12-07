@@ -337,7 +337,7 @@ export function makeKbTools(env) {
       }
       if (verb === 'enum') {
         // ksy enum <enum name> bin <address|symbol[+off]> count=N stride=S [key=0:u1] [name=8]  -> the `enums:` block for a table of {value, char* name}
-        const [ename, src, expr, ...opt] = [name, ...rest]; if (!ename || src !== 'bin' || !expr) throw new Error('usage: ksy enum <name> bin <address or symbol[+off]> count=N stride=S [key=<offset>:<u1|u2|u4>] [name=<offset of the char* pointer>]');
+        const [ename, src, expr, ...opt] = [name, ...rest]; if (!ename || src !== 'bin' || !expr) throw new Error('usage: ksy enum <name> bin <address or symbol[+off]> count=N stride=S [key=<offset>:<u1|u2|u4>] [name=<offset of the char* pointer>] [apply=message]');
         const o = Object.fromEntries(opt.map((x) => x.split('=')).filter((p) => p.length === 2));
         const count = Number(o.count), stride = Number(o.stride); if (!(count > 0 && count <= 4096) || !(stride >= 1 && stride <= 256)) throw new Error('count=N (1..4096) and stride=S (bytes per entry) are needed');
         const [koff, kty = 'u1'] = String(o.key || '0:u1').split(':'); const noff = Number(o.name ?? 8); const ksz = { u1: 1, u2: 2, u4: 4 }[kty]; if (!ksz) throw new Error('key type must be u1, u2 or u4');
@@ -354,7 +354,12 @@ export function makeKbTools(env) {
         const id = (s) => s.slice(pre.length).replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^A-Za-z0-9]+/g, '_').toLowerCase().replace(/^(\d)/, '_$1');
         const seen = new Set(); const lines = [];
         for (const [v, s] of rows.sort((a, b) => a[0] - b[0])) { if (!s) continue; let n = id(s); while (seen.has(n)) n += '_'; seen.add(n); lines.push(`    ${v}: ${n}`); }
-        return { output: `enums:\n  ${ename}:\n${lines.join('\n')}\n\n(${lines.length} of ${count} entries have a name${pre ? `; "${pre}" removed from the front` : ''}. Paste it into the spec, use \`enum: ${ename}\` on the field, then \`ksy set\`.)`, summary: `${lines.length} enum values` };
+        let applied = '';
+        if (o.apply === 'message') {
+          let n = 0; for (const [v, s] of rows) { const nm = s && s.slice(pre.length).toUpperCase(); const m = nm && kb.getKind('message', nm); if (m && m.data.id !== v) { await kb.put({ ...m, data: { ...m.data, id: v } }, { by: 'agent', note: `id ${v} from the ${ename} table` }); n++; } }
+          applied = ` Set the id of ${n} catalogued message${n === 1 ? '' : 's'} from it.`;
+        }
+        return { output: `enums:\n  ${ename}:\n${lines.join('\n')}\n\n(${lines.length} of ${count} entries have a name${pre ? `; "${pre}" removed from the front` : ''}.${applied} Paste it into the spec, use \`enum: ${ename}\` on the field, then \`ksy set\`.)`, summary: `${lines.length} enum values` };
       }
       throw new Error('usage: ksy | ksy set <name> (+ === ksy) | ksy enum <name> bin … | ksy test <name> <asset path | hex <bytes> | bin <address or symbol[+off]> [length]>');
     },

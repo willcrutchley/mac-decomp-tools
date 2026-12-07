@@ -108,7 +108,7 @@ function subsystems(env) {
 let taskOpen = false;
 export function home(env) {
   const { S, kb } = env; const t = env.target();
-  if (!t) return [head('Home', 'no binary loaded'), card(h('div', { style: { fontWeight: 600 } }, env.S.engineState === 'ready' ? 'Load the game binary' : 'Set up the engine'), h('div.x-t2', 'The compiler, disassembler and the game’s dylib are needed before the agent can work.'), h('div.x-row', h('button.x-btn.amber', { onclick: () => env.go('more', 'settings') }, 'Open settings')))];
+  if (!t) return [head('Boundless', 'no binary loaded'), card(h('div', { style: { fontWeight: 600 } }, env.S.engineState === 'ready' ? 'Load the game binary' : 'Set up the engine'), h('div.x-t2', 'The compiler, disassembler and the game’s dylib are needed before the agent can work.'), h('div.x-row', h('button.x-btn.amber', { onclick: () => env.go('more', 'settings') }, 'Open settings')))];
   const state = S.paused ? ['Paused', 'var(--amber)'] : S.running ? ['Running', 'var(--teal)'] : ['Idle', 'var(--muted)'];
   const last = (S.project.log || []).slice(-1)[0];
   const lastLine = last ? last.cmds.map((c) => `${c.tool} ${c.args}`.trim().slice(0, 48)).join(' · ') : 'no tools run yet';
@@ -119,7 +119,7 @@ export function home(env) {
   const tagOf = (line) => { const m = /^(page for Objective-C class|type|file|component|message|run)\b/.exec(line); return { 'page for Objective-C class': 'OBJC', type: 'TYPE', file: 'FILE', component: 'COMP', message: 'MSG', run: 'SCAN' }[m?.[1]] || 'NEXT'; };
   const findings = kb.ready ? kb.history({ by: 'agent', limit: 6 }).filter((l) => l.after) : [];
   return [
-    head('Home', `${env.S.project.binary?.name || 'binary'} · ${env.branch()} · ${mb(env.S.project.binary?.size || 0)}`, h('button.x-icon', { onclick: () => env.go('more', 'search'), title: 'Search' }, '⌕')),
+    head('Boundless', `${env.S.project.binary?.name || 'binary'} · ${env.branch()} · ${mb(env.S.project.binary?.size || 0)}`, h('button.x-icon', { onclick: () => env.go('more', 'search'), title: 'Search' }, '⌕')),
     card(
       h('div.x-row', h('span', { style: { width: '8px', height: '8px', borderRadius: '4px', background: state[1] } }), h('span', { style: { fontSize: '13px', fontWeight: 600, color: state[1] } }, state[0]), h('span', { style: { fontSize: '13px', color: 'var(--muted)' } }, `· round ${S.project.autoSteps || 0}`), h('span.x-grow'), h('span', { style: { fontSize: '12px', color: 'var(--muted)' } }, 'Arena')),
       h('div.x-m13', lastLine),
@@ -140,6 +140,17 @@ function findingText(l) {
 }
 
 // ---------------------------------------------------------------- ACTIVITY
+/** Runs of writes that say the same thing (the same note once numbers are removed) show as one row: 75 ids from one table is one finding. */
+function groupRows(rows) {
+  const norm = (n) => String(n || '').replace(/\d+/g, '#');
+  const runs = [];
+  for (const l of rows) {
+    const e = l.after || l.before; const key = e && !l.rejected && l.note ? e.kind + '|' + norm(l.note) : null;
+    const prev = runs[runs.length - 1];
+    if (key && prev && prev.key === key) prev.rows.push(l); else runs.push({ key, rows: [l] });
+  }
+  return runs.flatMap((r) => (r.key && r.rows.length >= 3 ? [{ group: true, rows: r.rows, note: String(r.rows[0].note).replace(/^id \d+ from/, 'ids from') }] : r.rows));
+}
 export function activity(env) {
   const { kb } = env; if (!kb.ready) return [empty('Loading…')];
   const mode = env.tabState('activity') || 'all';
@@ -151,7 +162,8 @@ export function activity(env) {
   return [
     head('Agent activity', `${kb.toReview().length} to review · ${kb.rejectedLog(1000).length} rejected`),
     seg(env, 'activity', [['all', 'All'], ['review', 'To review'], ['rejected', 'Rejected']]),
-    rows.length ? rows.map((l) => {
+    rows.length ? groupRows(rows).map((l) => {
+      if (l.group) return h('div.x-card.tight', h('div.x-row', h('span.x-mono', { style: { fontSize: '12px', color: 'var(--amber)' } }, cmdOf(l.rows[0])), h('span.x-grow'), h('span.t-teal', { style: { fontSize: '12px' } }, 'verified'), h('span.x-m12', ago(l.rows[0].at))), h('div', { style: { fontSize: '14px', fontWeight: 600 } }, `${l.rows.length} ${KINDS[(l.rows[0].after || l.rows[0].before).kind]?.label?.toLowerCase() || 'entries'}s: ${l.note}`), h('div.x-t2', l.rows.slice(0, 6).map((r) => (r.after || r.before).name).join(', ') + (l.rows.length > 6 ? ', …' : '')));
       const status = l.rejected ? ['failed check', 't-red'] : l.reverted ? ['reverted', 't-muted'] : !l.after ? ['removed', 't-muted'] : l.reviewed ? ['approved', 't-teal'] : l.after.confidence === 'verified' ? ['verified', 't-teal'] : ['needs review', 't-amber'];
       const e = l.after || l.before;
       const title = l.rejected ? l.cmd : `${KINDS[e?.kind]?.label || ''} ${e?.name || l.id}`;
@@ -191,9 +203,22 @@ function architecture(env, files) {
   for (const f of files) { const d = (f.data.dir || '').replace(/^.*?((?:native|game)\/[^/]+(?:\/[^/]+)?).*$/, '$1'); if (d && d !== f.data.dir || /^(native|game)\//.test(d)) dirs.set(d, (dirs.get(d) || 0) + (f.data.functions || 0)); }
   return [
     card(sec(`${env.S.project.binary?.name || 'binary'} by size`, chip(mb(total))),
-      h('div.x-tree', t._bySize.map((g, i) => h('div', { style: { flex: `${Math.max(g.bytes / total, 0.06)} 1 0`, minHeight: i === 0 ? '84px' : '52px', background: COL[i % COL.length] } }, h('div', { style: { fontWeight: 600, fontSize: '12px' } }, g.name), h('div.x-m12', { style: { fontSize: '11px' } }, `${mb(g.bytes)}${g.fns ? ' · ' + fmt(g.fns) + ' fn' : ''}`))))),
+      (() => { const W = 340, Hh = 196; const rects = squarify(t._bySize.map((g) => Math.max(g.bytes, total * 0.015)), W, Hh);
+        return h('div', { style: { position: 'relative', height: Hh + 'px', borderRadius: '10px', overflow: 'hidden' } }, t._bySize.map((g, i) => { const r = rects[i]; return h('div', { style: { position: 'absolute', left: (100 * r.x) / W + '%', top: r.y + 'px', width: (100 * r.w) / W + '%', height: r.h + 'px', padding: '1.5px', boxSizing: 'border-box' } }, h('div', { style: { height: '100%', borderRadius: '7px', background: COL[i % COL.length], padding: '8px 9px', overflow: 'hidden', fontSize: '12px', fontWeight: 600 } }, g.name, h('div.x-m12', { style: { fontSize: '11px', fontWeight: 400 } }, `${mb(g.bytes)}${g.fns ? ' · ' + fmt(g.fns) + ' fn' : ''}`))); })); })()),
     card(sec('Source directories', chip(`${dirs.size}`)), dirs.size ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px' } }, [...dirs.entries()].sort((a, b) => b[1] - a[1]).map(([d, n]) => h('button.x-chip', { style: { background: 'var(--raised)', color: 'var(--text2)', fontFamily: 'var(--mono)' }, onclick: () => { env.setTabState('code', 'files'); env.setTabState('codeDir', d); } }, `${d} · ${fmt(n)}`))) : empty('The source directories appear once the knowledge store has imported the source files.')),
   ];
+}
+/** Squarified treemap: rectangles {x,y,w,h} for `vals` (largest first) filling W×H. */
+export function squarify(vals, W, H) {
+  const total = vals.reduce((a, b) => a + b, 0) || 1; const out = new Array(vals.length);
+  const items = vals.map((v, i) => ({ i, a: (v / total) * W * H })).sort((a, b) => b.a - a.a);
+  let x = 0, y = 0, w = W, h = H;
+  const worst = (row, side) => { const s = row.reduce((a, r) => a + r.a, 0); const mx = Math.max(...row.map((r) => r.a)), mn = Math.min(...row.map((r) => r.a)); return Math.max((side * side * mx) / (s * s), (s * s) / (side * side * mn)); };
+  let row = [];
+  const flush = () => { if (!row.length) return; const s = row.reduce((a, r) => a + r.a, 0); if (w >= h) { const cw = s / h; let yy = y; for (const r of row) { const rh = r.a / cw; out[r.i] = { x, y: yy, w: cw, h: rh }; yy += rh; } x += cw; w -= cw; } else { const rh = s / w; let xx = x; for (const r of row) { const rw = r.a / rh; out[r.i] = { x: xx, y, w: rw, h: rh }; xx += rw; } y += rh; h -= rh; } row = []; };
+  for (const it of items) { const side = Math.min(w, h); if (!row.length || worst([...row, it], side) <= worst(row, side)) row.push(it); else { flush(); row.push(it); } }
+  flush();
+  return out;
 }
 function runtime(env) {
   const kb = env.kb; const t = env.target();
@@ -246,12 +271,14 @@ export function functionPage(env, name) {
   else if (tab === 'match') body = [card(h('div.x-row', status, h('span.x-grow'), h('button.x-btn.sm.amber', { style: { flex: 'none' }, onclick: () => env.send(`Next target: \`${p}\` (mangled \`${f.name}\`, ${f.size} bytes at ${hex(f.addr)}). Document what it does in the store and write matching source to the code standard.`).then((r) => r?.ok && env.toast('Sent to the agent.')) }, 'Ask the agent')), st.note ? h('div.x-t2', st.note) : null), st.source ? h('pre', st.source) : empty('No source yet.')];
   else {
     const callers = env.callersOf(f);
+    const taken = env.takenBy ? env.takenBy(f) : [];
     const callees = t.callees(f);
     body = [
-      card(sec('Called by', chip(callers ? String(callers.length) : '?')),
-        slot != null && (!callers || !callers.length) ? h('div.x-t2', `vtable slot ${slot}: virtual, no direct callers`) : null,
-        callers ? h('div.x-list', callers.slice(0, 40).map((c) => fnRow(env, c))) : h('button.x-btn.sm', { onclick: () => env.indexCallers() }, 'Index callers (once, takes a while)')),
-      card(sec('Calls', chip(String(callees.length))), h('div.x-list', callees.slice(0, 60).map((c) => { const g = t.fnByName.get(c.name); return h('button', { onclick: () => g && env.openFunction(g.name) }, h('div.x-row', h('span.x-grow.x-mono', { style: { fontSize: '12px', wordBreak: 'break-all' } }, t.pretty(c.name)), c.n > 1 ? h('span.x-m12', `×${c.n}`) : null)); }))),
+      card(sec('Called by', chip(callers ? String(callers.length + taken.length) : taken.length ? String(taken.length) : '?')),
+        slot != null && (!callers || !callers.length) && !taken.length ? h('div.x-t2', `vtable slot ${slot}: virtual, no direct callers`) : null,
+        callers && callers.length ? h('div.x-list', callers.slice(0, 40).map((c) => fnRow(env, c))) : !callers ? h('button.x-btn.sm', { onclick: () => env.indexCallers() }, 'Index callers (once, takes a while)') : null,
+        taken.length ? h('div', h('div.x-t2', { style: { margin: '4px 0' } }, 'Address taken by (called through a pointer: a registered handler, a table, a callback)'), h('div.x-list', taken.slice(0, 12).map((c) => fnRow(env, c)))) : null),
+      card(sec('Calls', chip(String(callees.length))), h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', borderLeft: '1px solid var(--line)', paddingLeft: '10px', marginLeft: '6px' } }, callees.slice(0, 60).map((c) => { const g = t.fnByName.get(c.name); const nm = t.pretty(c.name).replace(/\(.*$/, '').replace(/^turbulenz::boundless::/, ''); return h('button.x-chip', { title: t.pretty(c.name), style: { background: 'var(--raised)', color: g ? 'var(--text2)' : 'var(--muted)', fontFamily: 'var(--mono)', padding: '6px 9px', fontSize: '12px', textAlign: 'left', wordBreak: 'break-all' }, onclick: () => g && env.openFunction(g.name) }, nm + (c.n > 1 ? ` ×${c.n}` : '')); }))),
     ];
   }
   return [
@@ -294,11 +321,12 @@ export function classPage(env, name) {
   if (polymorphic && !(d.lang === 'objc')) { segs.push({ label: 'vptr', from: 0, to: 8, tone: '#39424F' }); at = 8; }
   if (d.lang === 'objc' && d.start) { segs.push({ label: short(bases[0]?.name || 'super'), from: 0, to: d.start, tone: '#34404F' }); at = d.start; }
   for (const b of chain.slice().reverse().slice(0, 2).reverse()) { const be = kb.ready ? kb.resolve(b, 'type') : null; if (be?.data?.size && be.data.size > at) { segs.push({ label: short(b), from: at, to: be.data.size, tone: '#2A3442' }); at = be.data.size; } }
+  { const b0 = bases[0]?.name; const firstOwn = fields.length ? Math.min(...fields.map((f) => f.off)) : 0; if (b0 && d.lang !== 'objc' && chain.length && !segs.some((g) => g.label === short(chain[chain.length - 1])) && firstOwn > at) { segs.push({ label: short(chain[chain.length - 1]) + '?', from: at, to: firstOwn, tone: '#2A3442' }); at = firstOwn; } }
   const ownEnd = Math.max(at, ...fields.map((f) => f.off + (f.size || 0)));
   if (ownEnd > at) segs.push({ label: 'own', from: at, to: ownEnd, tone: '#2A4A43' });
   if (size > ownEnd) segs.push({ label: '?', from: ownEnd, to: size, tone: '#1C232C' });
   const total = Math.max(size, ownEnd, 8);
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((q) => Math.round((total * q) / 8) * 8);
+  const ticks = [...new Set([0, 0.25, 0.5, 0.75, 1].map((q) => Math.round((total * q) / 8) * 8))];
   const isObserved = (f) => observed.some((o) => o.off >= f.off && o.off < f.off + (f.size || 1));
   const gaps = typeLayout({ fields, size: total }).filter((s) => !s.field && s.size >= 16 && !observed.some((o) => o.off >= s.off && o.off < s.off + s.size));
   const unexplained = observed.filter((o) => !o.vptr && !(o.off === 0 && polymorphic) && !fields.some((f) => o.off >= f.off && o.off < f.off + (f.size || 1)));
@@ -314,8 +342,8 @@ export function classPage(env, name) {
       h('div', { style: { position: 'relative' } },
         h('div', { style: { display: 'flex', height: '26px', borderRadius: '8px', overflow: 'hidden', border: '1px solid var(--line)' } }, segs.map((s) => h('div', { style: { flex: `${Math.max((s.to - s.from) / total, 0.04)} 1 0`, background: s.tone, fontSize: '10.5px', color: 'var(--text2)', padding: '5px 4px', overflow: 'hidden', whiteSpace: 'nowrap', borderRight: '1px solid var(--bg)' } }, s.label))),
         // where the code reads and writes, as marks under the bar (amber where no field explains the access)
-        h('div', { style: { position: 'relative', height: '6px', marginTop: '3px' } }, observed.filter((o) => !o.vptr).map((o) => h('i', { style: { position: 'absolute', left: (100 * o.off) / total + '%', width: Math.max(0.6, (100 * (o.size || 1)) / total) + '%', height: '6px', borderRadius: '2px', background: fields.some((f) => o.off >= f.off && o.off < f.off + (f.size || 1)) ? 'var(--teal)' : 'var(--amber)' } })))),
-      h('div', { style: { display: 'flex', justifyContent: 'space-between' } }, ticks.map((x) => h('span.x-m12', { style: { fontSize: '10.5px' } }, '0x' + x.toString(16).toUpperCase().padStart(2, '0')))),
+        h('div', { style: { position: 'relative', height: '6px', marginTop: '3px' } }, observed.filter((o) => !o.vptr).map((o) => h('i', { style: { position: 'absolute', left: Math.min(99, (100 * o.off) / total) + '%', width: Math.min(100 - Math.min(99, (100 * o.off) / total), Math.max(0.6, (100 * (o.size || 1)) / total)) + '%', height: '6px', borderRadius: '2px', background: fields.some((f) => o.off >= f.off && o.off < f.off + (f.size || 1)) ? 'var(--teal)' : 'var(--amber)' } })))),
+      h('div', { style: { position: 'relative', height: '14px' } }, ticks.map((x, i) => h('span.x-m12', { style: { fontSize: '10.5px', position: 'absolute', left: (100 * x) / total + '%', transform: i === 0 ? 'none' : i === ticks.length - 1 && x >= total ? 'translateX(-100%)' : 'translateX(-50%)' } }, '0x' + x.toString(16).toUpperCase().padStart(2, '0')))),
       fields.map((f) => h('div', { style: { display: 'grid', gridTemplateColumns: '58px 1fr auto', gap: '8px', alignItems: 'center', fontSize: '12.5px' } }, h('span.x-m12', hex(f.off)), h('span', { style: { wordBreak: 'break-word' } }, h('span', f.name || '?'), h('span.t-muted', ` : ${f.type || (f.size ? f.size + ' B' : '?')}`)), f.guess ? tag('guess', 't-amber') : isObserved(f) ? tag('observed', 't-teal') : tag('unseen', 't-muted'))),
       gaps.map((g) => h('div.x-m12', `${hex(g.off)}  ${g.size} bytes unread gap`)),
       unexplained.slice(0, fields.length ? 12 : 40).map((o) => h('div', { style: { display: 'grid', gridTemplateColumns: '58px 1fr auto', gap: '8px', alignItems: 'center', fontSize: '12.5px' } }, h('span.x-m12', hex(o.off)), h('span.t-muted', `unk_0x${o.off.toString(16).toUpperCase()} : ${o.size ? o.size + ' B' : '?'} · ${o.r ?? 0}r ${o.w ?? 0}w`), tag('observed', 't-amber'))),
@@ -377,13 +405,54 @@ export function network(env) {
   const tab = env.tabState('net') || 'messages';
   const msgs = kb.list('message');
   const out = [head('Network', `${msgs.length} messages · WebSocket, UDP, HTTP`), seg(env, 'net', [['messages', 'Messages'], ['flows', 'Flows'], ['states', 'States']], 'messages')];
-  if (tab === 'flows') { const fl = kb.list('flow'); return [...out, fl.length ? fl.map((f) => h('div.x-card', sec(f.name, chip(f.confidence === 'verified' ? 'verified' : 'draft · order unverified')), env.sequence(f))) : card(empty('No flows yet. The agent records them with kb set flow (ordered steps of messages and states).')), endpointsCard(env)]; }
+  if (tab === 'flows') { const fl = kb.list('flow'); return [...out, fl.length ? fl.flatMap((f) => flowCards(env, f)) : card(empty('No flows yet. The agent records them with kb set flow (ordered steps of messages and states).')), endpointsCard(env)]; }
   if (tab === 'states') { const sm = kb.list('states'); return [...out, sm.length ? sm.map((s) => stateMachine(env, s)) : card(empty('No state machines yet. The agent records them with kb set states (states and transitions), e.g. the client connection.'))]; }
   const dir = env.tabState('netDir') || 'all';
   const arrow = { c2s: 'client → server', s2c: 'server → client', both: 'both ways' };
   const list = msgs.filter((m) => dir === 'all' || m.data.direction === dir).sort((a, b) => a.name.localeCompare(b.name));
   return [...out, h('div.x-row', { style: { flexWrap: 'wrap', marginBottom: '10px' } }, ['all', 's2c', 'c2s', 'both'].map((d) => h('button.x-chip', { style: { background: dir === d ? 'var(--line)' : 'transparent', color: dir === d ? 'var(--fg)' : 'var(--muted)', padding: '6px 10px' }, onclick: () => env.setTabState('netDir', d) }, d === 'all' ? 'All' : arrow[d]))),
     card(h('div.x-list', list.map((m) => h('button', { onclick: () => env.openEntity(m.id) }, h('div.x-row', h('span.x-grow.x-mono', { style: { fontSize: '13px' } }, m.name), tag(m.confidence, TONE[m.confidence])), h('div.x-m12', { style: { fontSize: '11px' } }, `${arrow[m.data.direction] || ''}${m.data.id != null ? ' · id ' + m.data.id : ''}${m.data.payload ? ' · ' + m.data.payload + '.ksy' : ''}`)))))];
+}
+/** A flow as the board draws it: lanes, one arrow per step (the picked one in amber, repeated or non-socket ones dashed), and the picked message's card under it. */
+function flowCards(env, f) {
+  const kb = env.kb; const steps = f.data?.steps || [];
+  const key = 'flowSel:' + f.id;
+  let sel = env.tabState(key); if (sel == null) { const i = steps.findIndex((x) => x.message && kb.getKind('message', x.message)); sel = i; }
+  const parts = []; for (const st of steps) for (const p of [st.from, st.to]) if (p && !parts.includes(p)) parts.push(p);
+  if (!parts.length) parts.push('client', 'server');
+  const W = 340, pad = 26, rows = steps.filter((x) => !(x.state && !x.message)).length, gap = 36, top = 34;
+  const x = (p) => parts.length === 1 ? W / 2 : pad + ((W - 2 * pad) * parts.indexOf(p)) / (parts.length - 1);
+  const Hh = top + steps.length * gap + 12;
+  const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  const svg = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${Hh}" width="100%" style="font:12px var(--mono)">`];
+  parts.forEach((p, i) => svg.push(`<text x="${i === 0 ? 4 : i === parts.length - 1 ? W - 4 : x(p)}" y="12" text-anchor="${i === 0 ? 'start' : i === parts.length - 1 ? 'end' : 'middle'}" fill="var(--muted)" style="font:12px Inter,system-ui,sans-serif">${esc(p[0].toUpperCase() + p.slice(1))}</text><line x1="${x(p)}" y1="22" x2="${x(p)}" y2="${Hh}" stroke="var(--dim)" stroke-width="1"/>`));
+  steps.forEach((st, i) => {
+    const y = top + i * gap + 14;
+    if (st.state && !st.message) { svg.push(`<rect x="${pad}" y="${y - 12}" width="${W - 2 * pad}" height="20" rx="6" fill="var(--raised)"/><text x="${W / 2}" y="${y + 2}" text-anchor="middle" fill="var(--text2)">${esc(st.state)}</text>`); return; }
+    const a = x(st.from || parts[0]), b = x(st.to || parts[1] || parts[0]); const on = i === sel;
+    const dashed = st.repeat || /×|\bxn\b/.test(st.note || '') || (st.transport && st.transport !== 'websocket');
+    const c = on ? 'var(--amber)' : 'var(--text2)'; const dir = Math.sign(b - a) || 1;
+    const label = (st.message || st.note || '') + (st.message && st.repeat ? ' ×n' : '') + (st.message && st.note ? '' : '');
+    svg.push(`<g data-i="${i}" style="cursor:pointer"><rect x="0" y="${y - 20}" width="${W}" height="${gap}" fill="transparent"/><line x1="${a}" y1="${y}" x2="${b - dir * 1}" y2="${y}" stroke="${c}" stroke-width="${on ? 2 : 1.4}"${dashed ? ' stroke-dasharray="5 4"' : ''}/><path d="M${b - dir * 8},${y - 4} L${b},${y} L${b - dir * 8},${y + 4}" fill="none" stroke="${c}" stroke-width="${on ? 2 : 1.4}"/><text x="${W / 2}" y="${y - 7}" text-anchor="middle" fill="${on ? 'var(--amber)' : 'var(--fg)'}">${esc(label)}</text></g>`);
+  });
+  svg.push('</svg>');
+  const el = h('div'); el.innerHTML = svg.join('');
+  el.addEventListener('click', (ev) => { const g = ev.target.closest && ev.target.closest('[data-i]'); if (g) env.setTabState(key, +g.getAttribute('data-i')); });
+  const out = [h('div.x-card', sec(f.name, h('span', { style: { font: '11px var(--mono)', color: 'var(--muted)', border: `1px ${f.confidence === 'verified' ? 'solid' : 'dashed'} var(--dim)`, borderRadius: '6px', padding: '2px 6px' } }, f.confidence === 'verified' ? 'verified' : 'draft · order unverified')), el)];
+  const m = sel >= 0 && steps[sel]?.message ? kb.getKind('message', steps[sel].message) : null;
+  if (m) out.push(messageCard(env, m));
+  else if (sel >= 0 && steps[sel]?.message) out.push(card(h('div.x-t2', `${steps[sel].message} is not in the store yet.`)));
+  return out;
+}
+function messageCard(env, e) {
+  const d = e.data || {}; const t = env.target();
+  const fmtE = d.payload ? env.kb.getKind('format', d.payload) : null;
+  const unknown = fmtE ? ((fmtE.data.ksy || '').match(/id:\s*unk/g) || []).length : 0;
+  const row = (k, v) => h('div', { style: { display: 'grid', gridTemplateColumns: '72px 1fr', gap: '8px', fontSize: '12.5px', padding: '3px 0' } }, h('span.t-muted', k), v);
+  return h('div.x-card.tight', h('div.x-row', h('button.x-grow.x-mono', { style: { textAlign: 'left', background: 'none', border: 0, color: 'var(--fg)', fontSize: '15px', padding: 0 }, onclick: () => env.openEntity(e.id) }, e.name), h('span.x-m12', { style: { fontSize: '11px' } }, { c2s: 'client → server', s2c: 'server → client', both: 'both ways' }[d.direction] || '')),
+    row('Handler', d.handler ? h('button.x-link.x-mono', { style: { textAlign: 'left', wordBreak: 'break-all', color: 'var(--fg)', fontSize: '12px' }, onclick: () => env.openFunction(d.handler) }, (t ? t.pretty(d.handler).replace(/\(.*$/, '') : d.handler).replace(/^turbulenz::boundless::/, '')) : h('span.t-muted', 'not found yet')),
+    row('Transport', h('span', `${d.transport === 'udp' ? 'UDP' : d.transport === 'http' ? 'HTTP' : 'WebSocket'}${d.compression ? ', ' + d.compression + ' framed' : ''}${d.id != null ? ' · id ' + d.id : ''}`)),
+    row('Payload', d.payload ? h('button.x-link.x-mono', { style: { textAlign: 'left', color: 'var(--amber)' }, onclick: () => fmtE && env.openEntity(fmtE.id) }, `${d.payload}.ksy${unknown ? ` · ${unknown} fields unknown` : ''}`) : h('span.t-muted', 'not documented yet')));
 }
 function endpointsCard(env) {
   const eps = env.kb.list('endpoint'); if (!eps.length) return null;

@@ -73,6 +73,7 @@ function wsEnv() {
     vtableSlotOf: (fn) => { const db = t()?.classDB; if (!db) return null; for (const c of db.classes.values()) { const g = c.vtable?.groups?.[0]; if (!g) continue; const i = g.slots.findIndex((x) => x.name === fn); if (i >= 0) return i; } return null; },
     fileOfClass: (name) => KBASE.resolve(name, 'type')?.data?.file || null,
     callersOf: (f) => { const x = t()?.xrefs; if (!x) return null; const ks = new Set([...(x.callers[f.name] || []), ...(f.aliases || []).flatMap((a) => x.callers[a] || [])]); const om = /^[-+]\[\S+ (\S+)\]$/.exec(f.name); if (om) for (const k of x.callers['sel:' + om[1]] || []) ks.add(k); return [...ks].map((k) => t().functions[k]).filter(Boolean); },
+    takenBy: (f) => { const x = t()?.xrefs; if (!x?.taken) return []; return [...new Set([f.name, ...(f.aliases || [])].flatMap((a) => x.taken[a] || []))].map((k) => t().functions[k]).filter(Boolean); },
     indexCallers: () => tools().xrefs({ args: t().functions[0].name }).then(() => drawSheet()).catch((e) => toast(e.message)),
     homeTodo: () => { if (KBASE.ready && !homeTodoBusy && (!homeTodo || Date.now() - homeTodoAt > 300e3)) { homeTodoAt = Date.now(); homeTodoBusy = true; setTimeout(() => tools().todo({ args: 'quick' }).then((r) => { homeTodo = r.output.split('\n').slice(1, 4).map((l) => l.replace(/^\s*\d+\.\s*/, '')); }).catch(() => { homeTodo = []; }).finally(() => { homeTodoBusy = false; if (S.tab === 'home') drawSheet(); }), 800); } return homeTodo; },
     buildCatalogues: () => kbCtx.buildCatalogues(),

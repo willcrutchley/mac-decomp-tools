@@ -18,3 +18,8 @@ Not done
 - Scroll the spec to the selected field; fold nested `types:` blocks.
 - Typed samples are not kept unless an agent tests them; a "keep this sample" button.
 - Export `enums:` into the protocol YAML as well as the spec.
+
+## 0.22.0 pass
+- Imported names (std::, operator new…) now demangled in Calls/xrefs output.
+- Wish: Console catalogue should record which handler implements each command (shows "handler not found yet").
+- Wish: Render passes x targets needs real target data (kb set pass …).

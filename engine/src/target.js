@@ -65,7 +65,7 @@ export class Target {
 
   pretty(name) {
     const f = this.fnByName.get(name);
-    return f?.pretty || name;
+    return f?.pretty || this.importPretty?.get(name) || name;
   }
 
   /** Function containing addr (binary search). */

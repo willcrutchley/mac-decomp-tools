@@ -168,6 +168,8 @@ export class Engine {
     t.sha = sha; t.imageName = name;
     if (demangled && demangled.length === t.functions.length) t.setDemangled(demangled);
     else if (this.cxxfilt) t.setDemangled(await this.demangle(t.functions.map((f) => f.name)));
+    // imported names (std::, operator new, …) read as C++ too
+    if (this.cxxfilt) { const names = [...t.importNames].filter((n) => /^_Z|^__Z/.test(n)); if (names.length) { const out = await this.demangle(names); t.importPretty = new Map(names.map((n, i) => [n, out[i] && out[i] !== n ? out[i] : n])); } }
     return t;
   }
 
