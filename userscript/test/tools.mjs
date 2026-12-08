@@ -104,6 +104,17 @@ int GetBackerTierRank(BackerTier t) { return (int)t + 1; }
   ok(/bases: .*InteractionScreen[\s\S]*\+0x1f8 8B .*inputsTabPanel: ScrollController\*[\s\S]*sends: .*SellItemsInBuyingPlinth \(0x33, 7 B\) from ProcessBuyingButton[\s\S]*methods: /.test(ds.output), 'dossier: a class in one round');
   const sy = await tools.study({ args: 'tb::BuyingPlinthScreen::PreSetup' });
   ok(/call ScrollController::ScrollController\(…\)/.test(sy.output) && /; "consumerTabPanel"/.test(sy.output) && /called by/.test(sy.output) && !/__ZN9turbulenz9boundless16ScrollController/.test(sy.output), 'study: named calls, inline strings, tb:: input');
+  // documentation views
+  const at = await tools.atlas({ args: '' }); ok(/662 source files[\s\S]*Screens\s+59/.test(at.output), 'atlas: families');
+  const dp = await tools.deps({ args: 'buyingplinthscreen.cpp' }); ok(/out: scrollcontroller \d+ · localizedstrings 40[\s\S]*in:  screenmanager 1/.test(dp.output), 'deps: calls in and out of a file');
+  const ctr = await tools.calltree({ args: 'BuyingPlinthScreen::UpdateScreenInteraction 3' }); ok(/no direct callers[\s\S]*ProcessBuyingButton 2208B  → cmd 0x33 SellItemsInBuyingPlinth/.test(ctr.output) && /calls ScrollController\{/.test(ctr.output), 'calltree: vtable root, commands marked, other files grouped');
+  const fl = await tools.flow({ args: 'SellItemsInBuyingPlinth' }); ok(/command 0x33, 7 B[\s\S]*UpdateSelectedTab › ProcessBuyingButton[\s\S]*\+18a Inventory::CanAddInventory[\s\S]*\+4f2 SEND 0x33/.test(fl.output) && !/terminate/.test(fl.output), 'flow: caller chain and calls in code order');
+  const hh = await tools.hot({ args: 'gui 4' }); ok(/909 GuiScope::SetValue/.test(hh.output), 'hot: most-called functions');
+  const vm = await tools.vtables({ args: 'InteractionScreen' }); ok(/21 direct subclasses[\s\S]*BuyingPlinthScreen\s+OOO··O·O·····OOO[\s\S]*\[7\] OnTeardown: 11\/21 override/.test(vm.output), 'vtables: override matrix');
+  const fmp = await tools.fieldmap({ args: 'BuyingPlinthScreen 20' }); ok(/\+0x1f8 .*inputsTabPanel/.test(fmp.output) && /\+0x160\s+8B\s+40r\s+0w/.test(fmp.output), 'fieldmap: offsets × methods with names');
+  const cf = await tools.cfg({ args: 'BuyingPlinthScreen::ProcessBuyingButton' }); ok(/90 blocks, 459 instructions[\s\S]*SEND 0x33 SellItemsInBuyingPlinth/.test(cf.output), 'cfg: basic blocks, unique method resolved without the namespace');
+  const wr = await tools.wire({ args: 'SetReferencedEntity' }); ok(/\[2\.\.6\] Timestamp  \[7\.\.10\] \? 4 B/.test(wr.output), 'wire: unpacked bytes shown');
+  const md = await tools.mddoc({ args: 'buyingplinthscreen.cpp' }); ok(/^# buyingplinthscreen\.cpp[\s\S]*## Classes[\s\S]*```mermaid\nflowchart TD[\s\S]*sequenceDiagram[\s\S]*\+4f2 cmd 0x33 SellItemsInBuyingPlinth[\s\S]*## Open questions/.test(md.output) && md.data.file === 'buyingplinthscreen.md', 'mddoc: a markdown document for a file');
   const hp = await tools.help({ args: 'dossier' }); ok(/one class in one round/.test(hp.output), 'help: a tool’s description');
   const sd = await tools.senders({ args: 'plinth' });
   ok(/SellItemsInBuyingPlinth\s+7 B\s+10 33\s+code 0x33\s+\+2 Timestamp[\s\S]*sent by BuyingPlinthScreen::ProcessBuyingButton/.test(sd.output), 'senders: command layout and sender');

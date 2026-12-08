@@ -194,12 +194,15 @@ export class Target {
 
   /** Resolve one function from a user/model reference; throws a helpful error otherwise. */
   resolveFunction(ref) {
-    const hits = this.find(ref, 6);
+    const hits = this.find(ref, 40);
     if (hits.length === 1) return hits[0];
     const exact = hits.find((f) => f.pretty === ref || f.name === ref || f.pretty?.startsWith(ref + '('));
     if (exact) return exact;
+    // "Class::method" without the namespace: the one function whose name ends with it, not its lambdas
+    const tail = hits.filter((f) => f.pretty && (f.pretty.includes('::' + ref + '(') || f.pretty.replace(/\(.*$/, '').endsWith('::' + ref)) && !/^std::/.test(f.pretty));
+    if (tail.length === 1) return tail[0];
     if (!hits.length) throw new Error(`No function matches "${ref}".`);
-    throw new Error(`"${ref}" matches several functions; use the mangled name or address:\n` + hits.map((f) => `  ${f.name}  0x${f.addr.toString(16)}  ${f.pretty || ''}`).join('\n'));
+    throw new Error(`"${ref}" matches several functions; use the mangled name or address:\n` + hits.slice(0, 6).map((f) => `  ${f.name}  0x${f.addr.toString(16)}  ${f.pretty || ''}`).join('\n') + (hits.length > 6 ? `\n  … ${hits.length - 6} more` : ''));
   }
 
   /** Callers (from a full scan, built lazily) and callees of a function. */

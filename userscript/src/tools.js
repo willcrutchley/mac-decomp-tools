@@ -5,6 +5,7 @@ import { TOOLS } from './protocol.js';
 import { senders, commandCode, systemOrder } from './protomap.js';
 import { threadEntries } from './threadmap.js';
 import { renderTargetOwners } from './rendermap.js';
+import { atlasText, depsText, callTreeText, flowText, hotText, glossaryText, tourText, familyOf, vtableMatrixText, fieldMapText, cfgText, wireText, mdDoc } from './doctools.js';
 import { kvGet, kvSet } from './store.js';
 import { PAGER } from './protocol.js';
 import { LIBS, libById, classifyAll, classify, CATEGORY, libManifest, libReproduced, LIB_INCLUDE, libHeaderIndex, COMPILERS } from './libs.js';
@@ -459,6 +460,70 @@ export function makeTools(ctx) {
       const notes = ctx.project.fns[f.name]?.note; if (notes) out.push('\nnote: ' + notes);
       try { const { byFn } = tuMap(); const tu = byFn.get(t.functions.indexOf(f)); if (tu) { const g = tu.game; const i = g.indexOf(f); const near = g.slice(Math.max(0, i - 3), i + 4).map((x) => (x === f ? '» ' : '') + x.pretty.replace(/\(.*$/, '').split('::').slice(-2).join('::') + (ctx.project.fns[x.name]?.status === 'matched' ? ' ✓' : '')); out.push(`\nfile: ${tu.path || tu.file} (${g.length} game functions); around it: ${near.join(', ')}`); } } catch {}
       return { output: out.join('\n'), summary: `${f.pretty?.replace(/\(.*$/, '').split('::').pop()}: code, callers, class` };
+    },
+    // ---- documentation views (text twins of the Atlas, File story, Call tree, Flow, Read first, Glossary, Tour screens)
+    async atlas({ args }) {
+      const isM = (f) => ctx.project.fns[f.name]?.status === 'matched';
+      return { output: atlasText(T(), tuMap(), isM, (args || '').trim()), summary: 'atlas' };
+    },
+    async deps({ args }) {
+      const t = T(), tm = tuMap(), q = (args || '').trim(); if (!q) throw new Error('usage: deps <file.cpp | function>');
+      let u = tm.tus.find((x) => x.file.toLowerCase() === q.toLowerCase() || x.file.toLowerCase() === q.toLowerCase() + '.cpp');
+      if (!u) u = tm.byFn.get(t.functions.indexOf(t.resolveFunction(q)));
+      if (!u) throw new Error(`No source file for "${q}".`);
+      const x = await ensureXrefs(); const e = ctx.kb?.resolve?.(u.file, 'file');
+      return { output: depsText(t, x, tm, u, { matched: (f) => ctx.project.fns[f.name]?.status === 'matched', purpose: e?.data?.purpose || e?.data?.about || '' }), summary: u.file };
+    },
+    async calltree({ args }) {
+      const parts = (args || '').trim().split(/\s+/); const up = parts.includes('up'); const d = parts.find((p) => /^\d+$/.test(p));
+      const q = parts.filter((p) => p !== 'up' && p !== d).join(' '); if (!q) throw new Error('usage: calltree <function> [depth] [up]');
+      const t = T(); const f = t.resolveFunction(q); const x = await ensureXrefs();
+      return { output: callTreeText(t, x, tuMap(), f, { depth: Math.min(6, +d || 3), up, matched: (g) => ctx.project.fns[g.name]?.status === 'matched' }), summary: `${up ? 'callers' : 'callees'} of ${f.pretty?.replace(/\(.*$/, '').split('::').pop()}` };
+    },
+    async flow({ args }) {
+      const q = (args || '').trim(); if (!q) throw new Error('usage: flow <CommandName | function>');
+      const x = await ensureXrefs(); return { output: flowText(T(), x, tuMap(), q), summary: 'flow ' + q };
+    },
+    async hot({ args }) {
+      const parts = (args || '').trim().split(/\s+/).filter(Boolean); const n = parts.find((p) => /^\d+$/.test(p));
+      const x = await ensureXrefs(); return { output: hotText(T(), x, tuMap(), parts.filter((p) => p !== n).join(' '), Math.min(80, +n || 25)), summary: 'most-called functions' };
+    },
+    async vtables({ args }) {
+      const q = (args || '').trim(); if (!q) throw new Error('usage: vtables <BaseClass>');
+      const db = await CDB(); const c = db.resolve(q); if (!c) throw new Error(`No class "${q}".`);
+      return { output: vtableMatrixText(db, c), summary: 'overrides under ' + q };
+    },
+    async fieldmap({ args }) {
+      const [q, n] = (args || '').trim().split(/\s+/); if (!q) throw new Error('usage: fieldmap <Class> [n]');
+      const db = await CDB(); const c = db.resolve(q); if (!c) throw new Error(`No class "${q}".`);
+      let named = []; try { named = fieldsFromInlineNames(T(), c.name); } catch {}
+      const doc = ctx.kb?.resolve?.(c.name, 'type')?.data?.fields || [];
+      const m = new Map([...doc.map((f) => [f.off, f.name]), ...named.map((f) => [f.off, f.name])]);
+      return { output: fieldMapText(db, T(), c, m, Math.min(60, +n || 30)), summary: 'field map ' + q };
+    },
+    async cfg({ args }) {
+      const t = T(); const f = t.resolveFunction((args || '').trim()); return { output: cfgText(t, f), summary: 'blocks of ' + f.pretty?.replace(/\(.*$/, '').split('::').pop() };
+    },
+    async wire({ args }) {
+      const q = (args || '').trim().toLowerCase(); const rows = senders(T()).filter((r) => !q || r.name.toLowerCase().includes(q));
+      if (!rows.length) return { output: `No command matches "${q}".` };
+      return { output: rows.slice(0, 40).map(wireText).join('\n') + (rows.length > 40 ? `\n… ${rows.length - 40} more` : ''), summary: `${rows.length} layouts` };
+    },
+    async mddoc({ args }) {
+      const t = T(), tm = tuMap(), q = (args || '').trim(); if (!q) throw new Error('usage: mddoc <file.cpp | Class | function>');
+      let u = tm.tus.find((x) => x.file.toLowerCase() === q.toLowerCase() || x.file.toLowerCase() === q.toLowerCase() + '.cpp');
+      if (!u) { const f = t.functions.find((g) => (g.pretty || '').includes(q + '::')) || t.resolveFunction(q); u = tm.byFn.get(t.functions.indexOf(f)); }
+      if (!u) throw new Error(`No source file for "${q}".`);
+      const x = await ensureXrefs(); const db = await CDB(); const e = ctx.kb?.resolve?.(u.file, 'file');
+      const named = (c) => { const m = new Map(); for (const f of ctx.kb?.resolve?.(c.name, 'type')?.data?.fields || []) m.set(f.off, f.name); try { for (const f of fieldsFromInlineNames(t, c.name)) m.set(f.off, f.name); } catch {} return m; };
+      const md = mdDoc({ t, x, tm, db, u, matched: (f) => ctx.project.fns[f.name]?.status === 'matched', purpose: e?.data?.purpose || '', named });
+      return { output: md, summary: `${u.file}.md, ${md.length} chars`, data: { file: u.file.replace(/\.\w+$/, '') + '.md', markdown: md } };
+    },
+    async glossary({ args }) { return { output: glossaryText(ctx.kb, (args || '').trim()), summary: 'glossary' }; },
+    async tour({ args }) {
+      const tm = tuMap();
+      const describe = (ref) => { const u = tm.tus.find((x) => x.file === ref); if (u) { const m = u.game.filter((f) => ctx.project.fns[f.name]?.status === 'matched').length; return `${familyOf(u.file)}, ${u.game.length} fns, ${m} matched`; } const e = ctx.kb?.resolve?.(ref); return e ? `${e.kind}, ${e.confidence}` : ''; };
+      return { output: tourText(ctx.kb, (args || '').trim(), describe), summary: 'tour' };
     },
     async senders({ args }) {
       // client → server commands: size, header bytes (0x10 + command code) and packed fields, from each SendCommand*

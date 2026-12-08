@@ -67,3 +67,10 @@ Still wanted:
 
 ## 0.27.1 pass
 - Brief rule 6 now asks for work packages: plan the whole stretch, 10-25 commands per block, 3-5 targets per round, notes written in the round that found them, one line between blocks. The no-block nudge asks for every command the agent can foresee.
+
+## 0.28.0 pass: documentation and visualisation
+- New Understand tools, the text side of the docs canvas: `atlas`, `deps`, `calltree`, `flow`, `hot`, `vtables`, `fieldmap`, `cfg`, `wire`, `glossary`, `tour`, `mddoc`.
+- `mddoc <file>` writes a markdown document (tables, mermaid call graph and sequence diagrams, wire layouts, open questions).
+- New store kinds `term` and `tour`.
+- `Class::method` without the namespace now resolves to the method, not its lambdas.
+- Next: the workspace screens for Atlas, File story, Vtable map, Field map and Control flow; mddoc in the export zip; per-method read/write split in `fieldmap`.
