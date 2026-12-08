@@ -100,7 +100,7 @@ const SUBSYSTEMS = [
   ['Data types', /datatypes::|jsonsettings::/], ['Physics', /[Pp]hysics|Cuboy|Grapple|Collision/], ['Protocol', /Protocol::|WebSocket|udp::|Http|GameDiscovery/],
   ['World and voxels', /Chunk|Planet|World|Mesh|Voxel|Lighting|Region/], ['GUI', /Screen::|::dui::|Gui|DUI/], ['Audio', /Wwise::|Audio/], ['Scripting', /Script|expression/],
 ];
-function subsystems(env) {
+export function subsystems(env) {
   const t = env.target(); if (!t) return [];
   if (!t._subsys) {
     const rows = SUBSYSTEMS.map(([name, re]) => ({ name, re, fns: [] }));

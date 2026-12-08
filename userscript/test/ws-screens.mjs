@@ -68,4 +68,23 @@ for (const m of ['frame', 'tech', 'voxels']) { ui.render = m; check('Render · '
 check('Console', () => WS.consoleCatalogue(env), /Console commands[\s\S]*(6\d|5\d) groups[\s\S]*All[\s\S]*bind/);
 check('More hub', () => WS.moreHub(env), /Explore[\s\S]*Formats[\s\S]*Game data[\s\S]*GUI layouts[\s\S]*Catalogues[\s\S]*Console commands[\s\S]*Settings/);
 check('Assets summary', () => WS.assetsSummary(env), /Assets[\s\S]*Branch[\s\S]*Binaries[\s\S]*boundless\.dylib[\s\S]*loaded[\s\S]*agent asked[\s\S]*of 1\.9 GB on this device/);
+// the redesigned screens (v2), on the real binary
+const V2 = await import('../src/v2.js');
+if (!t.xrefs) t.xrefs = x;
+Object.assign(env, { push: () => {}, back: () => {}, backInfo: () => ({ label: 'Explore', go() {} }), saveSettings: () => {}, importGameData: () => {}, version: 'test', hark: { configured: () => false }, stringText: () => null });
+S.settings = { autoRun: true, autoSend: false, nudge: true, maxAutoSteps: 1000, resultBudget: 40000, fold: true, hideTaskPrompt: true, keepAwake: true }; S.ui = ui; S.paused = false; S.project.images = [];
+const BP = 'turbulenz::boundless::BuyingPlinthScreen';
+check('v2 Now', () => V2.now(env), /Boundless[\s\S]*round 214[\s\S]*Give a task/);
+ui.xq = 'plinth'; check('v2 Explore', () => V2.explore(env), /results[\s\S]*BuyingPlinthScreen[\s\S]*SellItemsInBuyingPlinth/);
+ui.obj = 'overview'; check('v2 Object overview', () => V2.objectPage(env, BP), /SCREEN[\s\S]*BuyingPlinthScreen[\s\S]*Connected[\s\S]*buying_plinth[\s\S]*InteractionScreen[\s\S]*3 commands[\s\S]*ProcessBuyingButton sends SellItemsInBuyingPlinth \(0x33\)/);
+ui.obj = 'layout'; check('v2 Object layout', () => V2.objectPage(env, BP), /named in code/);
+ui.obj = 'memory'; check('v2 Object memory', () => V2.objectPage(env, BP), /\+0x1e8[\s\S]*consumerTabPanel[\s\S]*ScrollController\*[\s\S]*named[\s\S]*Vtable/);
+const ps = t.functions.find((f) => (f.pretty || '').startsWith(BP + '::PreSetup('));
+check('v2 Function', () => V2.functionPage(env, ps.name), /PreSetup\(\)[\s\S]*Annotated[\s\S]*"consumerTabPanel"[\s\S]*→ consumerTabPanel/);
+check('v2 Command', () => V2.commandPage(env, 'SellItemsInBuyingPlinth'), /COMMAND[\s\S]*7 bytes · sent by ProcessBuyingButton[\s\S]*10[\s\S]*33[\s\S]*command 51[\s\S]*Timestamp/);
+check('v2 Data', () => V2.dataPage(env, kb.getKind('schema', 'compileditems').id), /DATA[\s\S]*Fields[\s\S]*Read by/);
+check('v2 Map', () => V2.mapPage(env), /Map[\s\S]*game functions documented[\s\S]*ECS[\s\S]*Network/);
+check('v2 ECS', () => V2.ecsPage(env), /ECS[\s\S]*in SystemId order[\s\S]*1[\s\S]*BlockLink[\s\S]*2[\s\S]*TrapTrigger/);
+check('v2 Review', () => V2.reviewPage(env), /Review[\s\S]*changes? from agents/);
+check('v2 Settings', () => V2.settingsPage(env), /Target[\s\S]*Agent loop[\s\S]*Keep running[\s\S]*Game files[\s\S]*Chat[\s\S]*Knowledge/);
 console.log(fails ? `\n${fails} FAILED` : '\nall screens render'); process.exit(fails ? 1 : 0);

@@ -18,6 +18,7 @@ import { LIBS, libById, libManifest } from './libs.js';
 import { fetchLibSource, libSourceGet } from './assets.js';
 import { classesTab, ensureClassDB } from './classview.js';
 import * as WS from './ws.js';
+import * as V2 from './v2.js';
 import { assetsTab } from './assetstab.js';
 import * as SteamSession from './steam/session.js';
 import { AG } from './agents.js';
@@ -47,7 +48,7 @@ function drawLauncherNow() {
 
 function openSheet(tab) {
   if (tab) S.tab = tab;
-  if (!S.sheet) { S.sheet = makeHost('sheet'); S.sheet.root.prepend(h('style', WS.WS_CSS)); document.body.append(S.sheet.host); }
+  if (!S.sheet) { S.sheet = makeHost('sheet'); S.sheet.root.prepend(h('style', WS.WS_CSS + V2.V2_CSS)); document.body.append(S.sheet.host); }
   drawSheet();
 }
 function closeSheet() { S.sheet?.host.remove(); S.sheet = null; }
@@ -55,7 +56,10 @@ function drawAll() { drawLauncher(); drawSheet(); redrawCards(); }
 
 // The workspace, built to the design canvas (ws.js has the screens). Five sections in a bottom bar; each keeps
 // a stack of pages opened from it (an entry, a function, a class), with Back.
-const LEGACY = { fns: ['code', null], classes: ['types', null], headers: ['more', 'headers'], assets: ['more', 'assets'], setup: ['more', 'settings'], kb: ['more', 'knowledge'] };
+const LEGACY = { fns: ['map', 'code'], classes: ['explore', null], headers: ['settings', 'headers'], assets: ['settings', 'assets'], setup: ['settings', 'settings'], kb: ['settings', 'knowledge'], home: ['now', null], agents: ['now', null], code: ['map', 'code'], types: ['explore', null], more: ['explore', null], net: ['map', 'network'] };
+const TABS = ['now', 'explore', 'map', 'review', 'settings'];
+const TAB_NAME = { now: 'Now', explore: 'Explore', map: 'Map', review: 'Review', settings: 'Settings' };
+const V2KINDS = new Set(['obj', 'cmd', 'data', 'ecs', 'fn', 'class']);
 S.ui = S.ui || {}; S.stack = S.stack || {};
 const page = () => (S.stack[S.tab] || []).slice(-1)[0] || null;
 const push = (p) => { (S.stack[S.tab] ||= []).push(p); drawSheet(); };
@@ -117,7 +121,7 @@ function wsEnv() {
     leadStatus: () => HUB.leadStatus(),
     lockRefused: () => !!S.lockRefused, newLeadChat: (o) => HUB.newLeadChat(o), ka: { timeline: KA.timeline, totals: KA.totals, dur: KA.dur, screenHeld: KA.screenHeld },
     tests: { T: KA.T, TESTS: KA.TESTS, run: (id) => KA.runTest(id, { hark: HUB.hark }) },
-    hark: HUB.hark, saveSettings: () => saveSettings(S.settings),
+    hark: HUB.hark, saveSettings: () => saveSettings(S.settings), homeAgents: () => { try { return WA.homeAgents(env); } catch { return []; } },
   };
   return env;
 }
@@ -127,41 +131,43 @@ function drawSheet() { if (S.sheet) return time('sheet ' + S.tab + (page() ? ':'
 function drawSheetNow() {
   if (!S.sheet) return;
   if (LEGACY[S.tab]) { const [tb, sub] = LEGACY[S.tab]; S.tab = tb; S.stack[tb] = sub ? [{ kind: 'sub', id: sub }] : []; }
-  if (S.tab === 'net') { S.tab = 'more'; S.stack.more = [{ kind: 'sub', id: 'network' }]; }
-  if (!['home', 'agents', 'code', 'types', 'more'].includes(S.tab)) S.tab = 'home';
+  if (!TABS.includes(S.tab)) S.tab = 'now';
   if (!KBASE.ready) KBASE.load().then(() => drawSheet());
   kbImportOnce();
   const env = (wsEnvCache ||= wsEnv());
   const p = page();
-  let body;
-  try { body = p ? pageBody(env, p) : S.tab === 'code' ? WS.code(env) : S.tab === 'types' ? WS.types(env) : S.tab === 'agents' ? WA.agentsScreen(env) : S.tab === 'more' ? WS.moreHub(env) : homeWithAgents(env); }
-  catch (e) { console.error('[DC] screen', e); body = [h('div', { style: { color: 'var(--red)', padding: '12px' } }, 'This screen hit an error: ' + e.message)]; }
-  // the label is where Back goes: the page below this one in the stack, else the tab itself
+  // where Back goes: the page below this one in the stack, else the tab itself
   const stk = S.stack[S.tab] || []; const below = stk[stk.length - 2];
-  const tabName = { home: 'Home', agents: 'Agents', code: 'Code', types: 'Types', more: 'More' }[S.tab] || 'Back';
-  const backTo = !p ? '' : !below ? tabName : below.kind === 'sub' ? (WS.MORE_ITEMS.find((m) => m[0] === below.id)?.[1] || tabName) : below.kind === 'entity' ? (KBASE.get(below.id)?.name || 'Back').replace(/^.*::/, '') : below.kind === 'fn' ? 'Function' : below.kind === 'class' ? String(below.id).replace(/^.*::/, '') : 'Back';
-  const back = p ? h('button.x-link', { style: { fontSize: '14px', margin: '0 4px 10px', color: 'var(--muted)' }, onclick: () => { S.stack[S.tab].pop(); drawSheet(); } }, '‹ ' + backTo) : null;
-  const nav = [['home', 'Home', '⌂'], ['agents', 'Agents', '⚇'], ['code', 'Code', '{ }'], ['types', 'Types', '▤'], ['more', 'More', '⋯']];
-  S.sheet.box.replaceChildren(h('div.ws.wsx',
-    h('div.wsbar', h('span.x-m12.x-grow', S.engine?.target && S.engine.target.imageName && S.engine.target.imageName !== 'main' ? 'image: ' + S.engine.target.imageName : ''), h('button.x-link', { style: { fontSize: '14px' }, onclick: closeSheet }, 'Close')),
-    h('div.body', back, body),
-    h('nav.bnav', nav.map(([id, label, icon]) => h('button' + (S.tab === id ? '.on' : ''), { onclick: () => { if (S.tab === id) S.stack[id] = []; S.tab = id; drawSheet(); } }, h('span.ic', icon), h('span', label)))),
-  ));
+  const labelOf = (q) => !q ? TAB_NAME[S.tab] : q.kind === 'sub' ? (WS.MORE_ITEMS.find((m) => m[0] === q.id)?.[1] || { code: 'Code', activity: 'Activity', settings: 'Target' }[q.id] || TAB_NAME[S.tab]) : q.kind === 'obj' || q.kind === 'class' ? String(q.id).split('::').pop() : q.kind === 'entity' ? (KBASE.get(q.id)?.name || 'Back').replace(/^.*::/, '') : q.kind === 'fn' ? ((S.engine?.target?.fnByName.get(q.id)?.pretty || '').replace(/\(.*$/, '').split('::').pop() || 'Function') : q.kind === 'cmd' ? q.id : q.kind === 'data' ? (KBASE.get(q.id)?.name || 'Data') : q.kind === 'ecs' ? 'ECS' : 'Back';
+  env.backInfo = () => (p ? { label: labelOf(below), go: () => { S.stack[S.tab].pop(); drawSheet(); } } : null);
+  let body;
+  try { body = p ? pageBody(env, p) : S.tab === 'explore' ? V2.explore(env) : S.tab === 'map' ? V2.mapPage(env) : S.tab === 'review' ? V2.reviewPage(env) : S.tab === 'settings' ? V2.settingsPage(env) : V2.now(env); }
+  catch (e) { console.error('[DC] screen', e); body = [h('div', { style: { color: 'var(--red)', padding: '16px' } }, 'This screen hit an error: ' + e.message)]; }
+  const isV2 = !p || V2KINDS.has(p.kind) || (p.kind === 'entity' && body?._v2);
+  const content = isV2 ? body : [h('div.vh', h('div.g', h('button.vback', { onclick: () => { S.stack[S.tab].pop(); drawSheet(); } }, V2.icon('back', 16), labelOf(below)))), h('div.vold', body)];
+  const review = KBASE.ready ? KBASE.toReview().length : 0;
+  const scroller = h('div.vb', content);
+  S.sheet.box.replaceChildren(h('div.ws.v2', scroller, V2.nav(env, S.tab, review, (id) => { if (S.tab === id) S.stack[id] = []; S.tab = id; drawSheet(); })));
 }
 
 /** A page opened from a section: an entry (specialised by kind), a function, a class, or a More sub-page. */
 function pageBody(env, p) {
-  if (p.kind === 'fn') return WS.functionPage(env, p.id);
+  if (p.kind === 'fn') return V2.functionPage(env, p.id);
+  if (p.kind === 'obj') return V2.objectPage(env, p.id);
+  if (p.kind === 'cmd') return V2.commandPage(env, p.id);
+  if (p.kind === 'data') return V2.dataPage(env, p.id);
+  if (p.kind === 'ecs') return V2.ecsPage(env);
   if (p.kind === 'agent') return WA.agentPage(env, p.id);
   if (p.kind === 'chat') return WA.chatPage(env, p.id);
-  if (p.kind === 'class') return WS.classPage(env, p.id);
+  if (p.kind === 'class') return hasMethods(p.id) ? V2.objectPage(env, p.id) : WS.classPage(env, p.id);
   if (p.kind === 'entity') {
     const e = KBASE.get(p.id); if (!e) return [h('div.x-t2', 'That entry no longer exists.')];
     if (e.kind === 'type') return WS.classPage(env, e.name);
     if (e.kind === 'component') return [...WS.componentPage(env, e), ...kbShow(kbCtx, 'entity:' + e.id, { view: 'entity', sel: e.id }).slice(1)];
     if (e.kind === 'message') return [...WS.messagePage(env, e), ...kbShow(kbCtx, 'entity:' + e.id, { view: 'entity', sel: e.id }).slice(1)];
     if (e.kind === 'format') return WS.formatPage(env, e);
-    if (e.kind === 'schema') return WS.schemaPage(env, e);
+    if (e.kind === 'schema') { p.kind = 'data'; return V2.dataPage(env, e.id); }
+    if (e.kind === 'layout' && e.data?.screen) { p.kind = 'obj'; p.id = e.data.screen; S.ui.obj = 'layout'; return V2.objectPage(env, e.data.screen); }
     if (e.kind === 'layout') return WS.layoutPage(env, e);
     return kbShow(kbCtx, 'entity:' + e.id, { view: 'entity', sel: e.id });
   }
@@ -187,10 +193,13 @@ function pageBody(env, p) {
     if (id === 'assets') return [...WS.assetsSummary(env), h('div.wsclassic', assetsTab(assetsCtx))];
     if (id === 'headers') return [h('div.wsclassic', headersTab())];
     if (id === 'settings') return [h('div.wsclassic', setupTab())];
-    if (id === 'profiler') return profilerScreen(env);
+    if (id === 'profiler') return [h('div.wsclassic', setupStatus()), ...profilerScreen(env)];
+    if (id === 'code') return WS.code(env);
+    if (id === 'agents') return WA.agentsScreen(env);
   }
   return [h('div.x-t2', 'Unknown page.')];
 }
+const hasMethods = (cls) => { const t = S.engine?.target; return !!t && t.functions.some((f) => (f.pretty || '').startsWith(cls + '::')); };
 /** Home, with the agents strip and anything that needs the user right under the status card. */
 function homeWithAgents(env) { const out = WS.home(env); const extra = WA.homeAgents(env); if (extra.length && out.length > 1) out.splice(2, 0, ...extra); return out; }
 function listOf(env, kind, title, sub) {
@@ -254,6 +263,15 @@ function filePick(accept, multiple, fn) {
   i.click();
 }
 
+function setupStatus() {
+  return h('div.section', h('h3', 'Status'),
+      h('div.small.muted', `busy ${S.diag?.busy} · running ${S.running} · paused ${S.paused} · blocks ${S.diag?.blocks ?? '?'} · newest: ${S.diag?.states || '-'} · scan ${S.scanMs ?? '?'} ms`), h('div.small.muted', `auto: ${S.diag?.auto || '-'}`),
+      S.diag?.err ? h('div.small', { style: { color: 'var(--bad)' } }, S.diag.err) : null,
+      S.project.outbox ? h('div.small', `Results waiting to send (try ${S.project.outbox.tries})`) : null,
+      (S.sendLog || []).length ? h('pre.small', { style: { maxHeight: '160px', overflow: 'auto' } }, S.sendLog.join('\n')) : null,
+      S.project.outbox ? h('button.small', { onclick: () => { S.project.outbox.next = 0; S.project.outbox.tries = 0; pumpOutbox(); } }, 'Send waiting results now') : null,
+      h('button.small.primary', { onclick: () => { S.paused = false; const c = A.sortChrono([...S.cards.values()], (x) => x.el).slice(-1)[0]; if (c) { delete S.project.ran[c.key]; c.results = null; closeSheet(); runBlocks([c], { auto: true }); } } }, 'Run the newest block now'));
+}
 function setupTab() {
   const st = S.engineState;
   const engineLine = st === 'ready' ? h('span.tag.ok', 'ready') : st === 'loading' ? h('span.tag.run', 'loading') : st === 'installing' ? h('span.tag.run', 'installing') : st === 'error' ? h('span.tag.bad', 'error') : h('span.tag.warn', 'not installed');
@@ -295,13 +313,7 @@ function setupTab() {
         const r = await send(brief({ projectId: S.project.id, info: t.info(), progress: S.project.progress(gameTotal(t)), headers: Object.keys(S.project.headers), focus: focus.value.trim() }));
         if (r.ok) closeSheet();
       } }, 'Start in this chat')),
-    h('div.section', h('h3', 'Status'),
-      h('div.small.muted', `busy ${S.diag?.busy} · running ${S.running} · paused ${S.paused} · blocks ${S.diag?.blocks ?? '?'} · newest: ${S.diag?.states || '-'} · scan ${S.scanMs ?? '?'} ms`), h('div.small.muted', `auto: ${S.diag?.auto || '-'}`),
-      S.diag?.err ? h('div.small', { style: { color: 'var(--bad)' } }, S.diag.err) : null,
-      S.project.outbox ? h('div.small', `Results waiting to send (try ${S.project.outbox.tries})`) : null,
-      (S.sendLog || []).length ? h('pre.small', { style: { maxHeight: '160px', overflow: 'auto' } }, S.sendLog.join('\n')) : null,
-      S.project.outbox ? h('button.small', { onclick: () => { S.project.outbox.next = 0; S.project.outbox.tries = 0; pumpOutbox(); } }, 'Send waiting results now') : null,
-      h('button.small.primary', { onclick: () => { S.paused = false; const c = A.sortChrono([...S.cards.values()], (x) => x.el).slice(-1)[0]; if (c) { delete S.project.ran[c.key]; c.results = null; closeSheet(); runBlocks([c], { auto: true }); } } }, 'Run the newest block now')),
+    setupStatus(),
     resetSection(),
     h('div.section', h('h3', 'Settings'),
       toggle('Run tool blocks automatically', 'autoRun'), toggle('Send results automatically', 'autoSend'), toggle('Answer AI replies that have no tool block (up to 5 in a row)', 'nudge'), toggle('Fold harness messages', 'fold'), toggle('Auto-answer Arena\'s “Was this task successful?” with Keep working', 'hideTaskPrompt'), toggle('Keep the screen on while working', 'keepAwake'),

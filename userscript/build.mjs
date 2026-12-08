@@ -1,7 +1,7 @@
 // Bundle the userscript (engine included) into one file for the Userscripts app.
 import { build } from 'esbuild';
 import fs from 'node:fs';
-const pkgVersion = '0.25.0';
+const pkgVersion = '0.26.0';
 import zlib from 'node:zlib';
 // Library manifest (which upstream functions were reproduced byte-for-byte), embedded gzip+base64.
 const man = fs.existsSync('../data/lib-manifest.json') ? fs.readFileSync('../data/lib-manifest.json') : Buffer.from('{}');

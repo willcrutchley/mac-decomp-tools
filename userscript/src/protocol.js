@@ -7,6 +7,8 @@ export const TOOLS = {
   classes: { args: '[pattern]', about: 'search classes (recovered from vtables, RTTI, constructors and method names)' },
   class: { args: '<name>', about: 'one class: bases, derived classes, vtable slots, inferred field offsets, methods, and a header skeleton' },
   objc: { args: '[name|regex]', about: 'Objective-C classes, categories and protocols defined in the binary; a name gives its exact @interface (ivars with offsets, properties, protocols, method types) and each method\'s status' },
+  senders: { args: '[pattern]', about: 'client → server commands read from each Protocol::SendCommand*: message size, header bytes (0x10 COMMAND + one-byte code) and each Pack<T> field offset; with a pattern, who sends it' },
+  systems: { args: '', about: 'ECS systems in SystemId order (the slot each RegisterSystem<T> gets in its file’s static initialiser): the update order' },
   inline: { args: '<Class> [name,name,...]', about: 'names a class builds in registers that `strings` cannot see (short std::string stores): layout object and scope names, ids, keys; optional names mark which match a layout file' },
   parsers: { args: '[pattern]', about: 'for each Protocol::_parse_* function: the payload bytes it reads (offset, size) and which std::function slot it calls; the starting point for a message spec and for matching the parser' },
   threads: { args: '', about: 'every thread entry point found from std::thread / pthread_create / SetThreadName use: who starts it, what it waits on (mutex, condition variable, queue, socket, sleep), and whether it hands work back to the main run loop' },

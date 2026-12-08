@@ -100,6 +100,10 @@ int GetBackerTierRank(BackerTier t) { return (int)t + 1; }
   ok(/"inputsTabPanel"[\s\S]*"consumerPricesTabPanel"|"consumerPricesTabPanel"[\s\S]*"inputsTabPanel"/.test(inl.output) && /\* "inputsTabPanel"/.test(inl.output), 'inline: tab panel names recovered from short-string stores');
   const { screenIndex } = await import('../src/inlinestrings.js');
   ok(screenIndex(eng.images.get('main') || eng.target)('buying_plinth.json') === 'turbulenz::boundless::BuyingPlinthScreen', 'screenIndex: buying_plinth.json -> BuyingPlinthScreen');
+  const sd = await tools.senders({ args: 'plinth' });
+  ok(/SellItemsInBuyingPlinth\s+7 B\s+10 33\s+code 0x33\s+\+2 Timestamp[\s\S]*sent by BuyingPlinthScreen::ProcessBuyingButton/.test(sd.output), 'senders: command layout and sender');
+  const so = await tools.systems({ args: '' });
+  ok(/90 systems by SystemId[\s\S]*\n\s+1\s+BlockLinkSystem[\s\S]*\n\s+2\s+TrapTriggerSystem/.test(so.output), 'systems: update order from RegisterSystem<T>(SystemId)');
   const rt = await tools.rendertargets({ args: '' });
   ok(/renderer::HdrEffect\s+5× target/.test(rt.output), 'rendertargets: owners of render targets');
 }

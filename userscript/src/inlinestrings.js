@@ -51,3 +51,28 @@ export function screenIndex(t) {
   }
   return (layoutFile) => m.get(camel(layoutFile)) || null;
 }
+
+/** Fields named by what is built into them: `obj = new X("inputsTabPanel")` followed by `mov [this+0x1e8], obj`
+ *  names +0x1e8 after the inline string the constructor got. Returns [{off, name, type, fn}] for the class. */
+export function fieldsFromInlineNames(t, classPrefix) {
+  const nm = new Map(t.functions.map((f) => [f.name, f.pretty])); const out = new Map();
+  for (const f of t.functions) {
+    const p = f.pretty || ''; if (!p.startsWith(classPrefix + '::') || /::~/.test(p) || f.size < 48) continue;
+    let ins; try { ins = t.disasm(f); } catch { continue; }
+    const strs = inlineStrings(ins); const byOff = new Map(strs.map((s) => [s.off, s]));
+    for (let i = 0; i < ins.length; i++) {
+      if (!/^call/.test(ins[i].text)) continue;
+      // the string consumed by this call: the last lea before it that inlineStrings reported
+      let s = null; for (let j = i - 1; j >= Math.max(0, i - 4); j--) if (byOff.has(ins[j].off)) { s = byOff.get(ins[j].off); break; }
+      if (!s || !/^[a-z][A-Za-z0-9]+$/.test(s.text)) continue;
+      let obj = null; for (let j = i - 1; j >= Math.max(0, i - 4); j--) { const m = /^mov rdi, (\w+)$/.exec(ins[j].text); if (m) { obj = m[1]; break; } }
+      const callee = (nm.get((/call\s+(\S+)/.exec(ins[i].text) || [])[1]) || '');
+      const ctor = /::(\w+)::\1\(/.exec(callee); if (!ctor) continue;
+      for (let j = i + 1; j < Math.min(ins.length, i + 5); j++) {
+        const m = /^mov qword ptr \[(\w+)\+(0x[0-9a-f]+)\], (\w+)$/.exec(ins[j].text) || /^mov \[(\w+)\+(0x[0-9a-f]+)\], (\w+)$/.exec(ins[j].text);
+        if (m && (m[3] === obj || m[3] === 'rax') && m[1] !== 'rbp' && m[1] !== 'rsp') { const off = Number(m[2]); if (!out.has(off)) out.set(off, { off, name: s.text, type: ctor[1] + '*', fn: p.slice(classPrefix.length + 2).replace(/\(.*$/, '') }); break; }
+      }
+    }
+  }
+  return [...out.values()].sort((a, b) => a.off - b.off);
+}

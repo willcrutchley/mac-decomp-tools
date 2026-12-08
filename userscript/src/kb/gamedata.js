@@ -46,7 +46,8 @@ export function inferSchema(rows) {
     return { name: e.name, type, present: e.n, of: total, min: Number.isFinite(e.min) ? e.min : null, max: Number.isFinite(e.max) ? e.max : null, sample: e.sample, unique: e.vals.size === e.n && e.n === total && e.n > 3 };
   });
 }
-export const fieldNote = (f) => [f.unique ? 'unique per record' : '', f.min != null && f.min !== f.max ? `observed ${f.min}–${f.max}` : f.min != null ? `always ${f.min}` : '', f.present < f.of ? `in ${f.present} of ${f.of}` : '', f.sample !== undefined && typeof f.sample === 'string' ? `e.g. ${f.sample.slice(0, 24)}` : ''].filter(Boolean).join(' · ');
+const nf = (v) => (Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(3))));
+export const fieldNote = (f) => [f.sample !== undefined && typeof f.sample === 'string' ? `e.g. ${f.sample.slice(0, 24)}` : '', f.min != null && f.min !== f.max ? `${nf(f.min)}–${nf(f.max)}` : f.min != null ? `always ${nf(f.min)}` : '', f.unique ? 'unique' : '', f.present < f.of ? `in ${Math.round((100 * f.present) / f.of)}% of records` : ''].filter(Boolean).join(' · ');
 
 /** A layout file as a tree of its objects. Parents are names; one that names no object is a part of a template ("<obj>_menu"). */
 export function layoutModel(json) {

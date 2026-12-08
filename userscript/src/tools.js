@@ -1,5 +1,6 @@
 // Execute dc commands against the engine and the project. Each returns {output, summary, data}.
 import { inlineNamesOf } from './inlinestrings.js';
+import { senders, commandCode, systemOrder } from './protomap.js';
 import { threadEntries } from './threadmap.js';
 import { renderTargetOwners } from './rendermap.js';
 import { kvGet, kvSet } from './store.js';
@@ -400,6 +401,23 @@ export function makeTools(ctx) {
       return { output: header + '\n' + lines.join('\n'), summary: `${rows.length} parsers`, data: { rows: rows.map((r) => ({ name: r.name, slot: r.slot && r.slot - 0x20, reads: r.reads, calls: r.calls, loops: r.loops })) } };
     },
 
+    async senders({ args }) {
+      // client → server commands: size, header bytes (0x10 + command code) and packed fields, from each SendCommand*
+      const t = T(); const pat = (args || '').trim().toLowerCase(); const x = await ensureXrefs();
+      const rows = senders(t).filter((r) => !pat || r.name.toLowerCase().includes(pat));
+      if (!rows.length) return { output: 'No Protocol::SendCommand* matches.' };
+      const hx = (v) => v.toString(16).padStart(2, '0');
+      const lines = rows.slice(0, pat ? 40 : 200).map((r) => { const c = commandCode(r); const by = (x.callers?.[r.fn.name] || []).map((k) => t.functions[k]?.pretty?.replace(/\(.*$/, '').replace(/^turbulenz::boundless::/, '')).filter(Boolean);
+        return `${r.name.padEnd(34)} ${r.size ?? '?'} B  ${r.header.map((b) => hx(b.val)).join(' ') || '-'}${c != null ? `  code 0x${hx(c)}` : ''}${r.fields.length ? '  ' + r.fields.map((f) => `+${f.off} ${f.type}`).join(', ') : ''}${pat && by.length ? '\n    sent by ' + by.slice(0, 4).join(', ') : ''}`; });
+      const same = rows.filter((r) => commandCode(r) != null && r.size === 7).length;
+      return { output: `${rows.length} client → server commands (header 0x10 = COMMAND, then a one-byte code; fields are Pack<T> at the offset shown). ${same} are 7 bytes: header plus a timestamp.\n` + lines.join('\n'), summary: `${rows.length} commands`, data: { rows: rows.map((r) => ({ name: r.name, size: r.size, header: r.header, fields: r.fields, code: commandCode(r) })) } };
+    },
+    async systems() {
+      // ECS update order: SystemId passed to RegisterSystem<T> in each system file's static initialiser
+      const t = T(); const x = await ensureXrefs(); const rows = systemOrder(t, x);
+      if (!rows.length) return { output: 'No EntitySystems::RegisterSystem<T> in this image.' };
+      return { output: `${rows.length} systems by SystemId (the slot each registers in; the world runs them in this order unless a system says otherwise):\n` + rows.map((r) => `${String(r.id ?? '?').padStart(3)}  ${r.name}  (${r.file})`).join('\n'), summary: `${rows.length} systems in order`, data: { rows } };
+    },
     async threads() {
       const t = T(); const x = await ensureXrefs();
       const rows = threadEntries(t, x);

@@ -50,3 +50,17 @@ What the reversing found, and the tool it produced:
 - **Layout page** gets "Named by the code" (which objects the screen looks up, in which methods, through which call) and shows the English text under GUI_ scope values when the string table is on the device.
 - **Voxel effect file:** 201 techniques in 4 big families (voxel ×66, blinn ×56, skinned ×56, portal ×12), variants flagged by name parts (alpha, cutout, special, gui, oblique, backalpha); 162 programs each carry glsl_120 and glsl_150 source (one is 126 KB). A flat list is the wrong shape for this; the Techniques tab now shows families with their variant flags.
 - **Still wanted:** a template resolver (expand `scrollListTpl` etc. so the wireframe shows content of scroll lists), a per-technique view that diffs two variants, and `inline` for strings longer than 22 bytes (heap strings are built by a call, not stores).
+
+## 0.26.0: redesign (design canvas, page "Redesign") and the tools the reversing asked for
+
+The redesign is object-first: five sections (Now, Explore, Map, Review, Settings) and one page per thing that gathers its evidence (layout file, fields, code, commands it sends, strings). Reversing BuyingPlinthScreen end to end drove it; the old screens split that evidence over five tabs and fourteen More items.
+
+New tools, each found by reversing:
+- `senders [pattern]`: every client → server command from its `Protocol::SendCommand*`: `new[N]` gives the size, the header store gives `0x10` (COMMAND) and a one-byte code, each `Pack<T>(…, offset)` gives a field. 112 of 132 commands start `0x10, code`; SellItemsInBuyingPlinth is `10 33` + timestamp, 7 bytes, sent by ProcessBuyingButton.
+- `systems`: ECS update order. `CreateSystem<T>` has no callers; its address is taken by `EntitySystems::RegisterSystem<T>::RegisterSystem(SystemId)`, called from each system file's static initialiser with the SystemId in `esi`. Sorting by it gives BlockLink 1, TrapTrigger 2, MovementTrackingInit 3…
+- Field names from constructor strings (`fieldsFromInlineNames`): `new ScrollController("inputsTabPanel")` then `mov [r15+0x1f8], r14` names +0x1f8. Six BuyingPlinthScreen fields named this way; the Function page's annotated view follows exactly these chains.
+
+Still wanted:
+- Fields set by plain stores after a `Pack<T>` (TogglePlinthAdvertise is 8 bytes but only the timestamp is found).
+- Command ↔ message link: the store has COMMAND_SELL_ITEMS_IN_BUYING_PLINTH messages; join them to `senders` by name.
+- Template resolver for layouts, and the reader of each data table (no file names in the string table).
