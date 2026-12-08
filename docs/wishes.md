@@ -41,3 +41,12 @@ Not done
 - **Systems reads/writes.** The ECS matrix can derive writes only for ~10 of 90 systems (the ones that pass a ComponentType immediate to `SetEntityComponentDirty`). Reads come from type-id use. A dataflow tool over component accessors would fill the rest.
 - **Back label.** Detail pages now say where Back goes (‹ Types, ‹ More), as the design does.
 - **Still wanted:** other-language string tables, the `atlas` png sheets, and the Wwise banks to join audio events to their sounds.
+
+## 0.25.0 pass: reversing BuyingPlinthScreen to drive the Layout board
+
+What the reversing found, and the tool it produced:
+- **A layout is tied to code by names the string table cannot see.** `strings buying_plinth` returned nothing. The screen's constructor builds its layout id (`buyingPlinth`) and every element name it looks up (`inputsTabPanel`, `acknowledgeSaleDialog`…) as short std::strings assembled from `mov imm64` stores on the stack. New tool `inline <Class> [names]` reads those stores back; 9 of the 14 objects in `buying_plinth.json` turned up (the six tab panels, the root and two dialogs). The rest of the names in the code are template names (`panelTitleTpl`…, defined in common/) and scroll-list ids that are not layout objects at all.
+- **Screens now find their layout through the same trick.** `screenIndex` maps `buying_plinth.json` → `BuyingPlinthScreen` via the camelCase id the constructor passes to `InteractionScreen`. Before, no layout had a screen.
+- **Layout page** gets "Named by the code" (which objects the screen looks up, in which methods, through which call) and shows the English text under GUI_ scope values when the string table is on the device.
+- **Voxel effect file:** 201 techniques in 4 big families (voxel ×66, blinn ×56, skinned ×56, portal ×12), variants flagged by name parts (alpha, cutout, special, gui, oblique, backalpha); 162 programs each carry glsl_120 and glsl_150 source (one is 126 KB). A flat list is the wrong shape for this; the Techniques tab now shows families with their variant flags.
+- **Still wanted:** a template resolver (expand `scrollListTpl` etc. so the wireframe shows content of scroll lists), a per-technique view that diffs two variants, and `inline` for strings longer than 22 bytes (heap strings are built by a call, not stores).

@@ -79,7 +79,7 @@ export const isLayoutFile = (p) => LAYOUT_RE.test(p);
  * per GUI layout. files: [{path, bytes}], readersOf(path) → function names whose code mentions the file by name.
  * Entries the agent wrote are left alone.
  */
-export async function importGameData(kb, files, { readersOf = () => [], onProgress = () => {} } = {}) {
+export async function importGameData(kb, files, { readersOf = () => [], screenOf = () => null, onProgress = () => {} } = {}) {
   await kb.load(); const counts = { schemas: 0, layouts: 0, failed: [] };
   let i = 0;
   for (const f of files) {
@@ -101,7 +101,7 @@ export async function importGameData(kb, files, { readersOf = () => [], onProgre
       } else if (LAYOUT_RE.test(f.path)) {
         const ex = kb.getKind('layout', name); if (ex && ex.by !== 'import') continue;
         const m = layoutModel(JSON.parse(new TextDecoder().decode(f.bytes)));
-        await kb.put({ kind: 'layout', name, data: { asset: f.path.replace(/^.*?(assets\/)/, '$1'), elements: [], objects: m.count, templates: m.templates, expressions: m.expressions, screen: null }, evidence: [], warnings: [] }, { by: 'import' });
+        await kb.put({ kind: 'layout', name, data: { asset: f.path.replace(/^.*?(assets\/)/, '$1'), elements: [], objects: m.count, templates: m.templates, expressions: m.expressions, screen: screenOf(name) }, evidence: [], warnings: [] }, { by: 'import' });
         counts.layouts++;
       }
     } catch (e) { counts.failed.push(`${name}: ${e.message}`); }

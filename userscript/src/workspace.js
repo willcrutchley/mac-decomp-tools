@@ -9,6 +9,7 @@ import { brief } from './protocol.js';
 import { saveProject, saveSettings, Project } from './store.js';
 import { kbShow, sequenceSvg } from './kbtab.js';
 import { getAsset } from './steam/assettools.js';
+import { screenIndex } from './inlinestrings.js';
 import { importGameData, isTableFile, isLayoutFile, isShaderFile } from './kb/gamedata.js';
 import { loadCompiler, compileKsy, runParser } from './kb/kaitai.js';
 import { inlineSample, isInline, derefOf } from './kb/samples.js';
@@ -86,7 +87,7 @@ function wsEnv() {
       const tt = t(); const strs = tt?.xrefs?.strings ? Object.keys(tt.xrefs.strings) : [];
       const readersOf = (p) => { const base = p.split('/').pop(); const keys = strs.filter((s) => s.includes(base)); return [...new Set(keys.flatMap((k) => tt.xrefs.strings[k] || []))].slice(0, 6).map((k) => tt.functions[k]?.name).filter(Boolean); };
       const files = []; for (const p of have) { try { const { b } = await getAsset(p); files.push({ path: p, bytes: b }); } catch {} }
-      const r = await importGameData(KBASE, files, { readersOf });
+      const sidx = (() => { try { return screenIndex(tt); } catch { return () => null; } })(); const r = await importGameData(KBASE, files, { readersOf, screenOf: sidx });
       toast(`Imported ${r.schemas} data tables, ${r.layouts} layouts and ${r.techniques || 0} effect files${r.failed.length ? `; ${r.failed.length} could not be read` : ''}.`); drawSheet();
     },
     branch: () => SteamSession.S.branch || 'public',
@@ -100,6 +101,12 @@ function wsEnv() {
     recordsState: (id) => wsState.records[id] || null,
     loadRecords: (e) => { wsState.records[e.id] = null; getAsset(e.data.asset).then(({ b }) => { wsState.records[e.id] = WS.decodeRecords(b, e.data.asset); }).catch((err) => { wsState.records[e.id] = { err: err.message }; }).finally(() => drawSheet()); wsState.records[e.id] = undefined; },
     loadLayout: (e) => { const k = 'layout:' + e.id; if (wsState.records[k] !== undefined) return; wsState.records[k] = null; getAsset(e.data.asset).then(({ b }) => { wsState.records[k] = { root: JSON.parse(new TextDecoder().decode(b)) }; }).catch((err) => { wsState.records[k] = { err: err.message }; }).finally(() => drawSheet()); },
+    // English text for a GUI_ id, once the string table has been downloaded (Assets tab); read lazily and kept
+    stringText: (id) => {
+      if (!/^GUI_[A-Z0-9_]+$/.test(id)) return null;
+      const k = 'strings:english'; if (wsState.records[k] === undefined) { wsState.records[k] = null; getAsset('assets/archetypes/strings/english.msgpack').then(({ b }) => { const v = WS.decodeTable(b, 'x.msgpack'); const m = v.value ?? v; wsState.records[k] = { m }; }).catch(() => { wsState.records[k] = { m: {} }; }).finally(() => drawSheet()); }
+      const t = wsState.records[k]?.m?.[id]; return typeof t === 'string' ? t : Array.isArray(t) ? t.join(' / ') : null;
+    },
     manifestFiles: (re) => (SteamSession.S.manifest?.files || []).filter((f) => re.test(f.name)),
     isOnDevice: (name) => isInline(name) || !!SteamSession.S.have[name],
     images: () => S.engine?.images ? [...S.engine.images.entries()].map(([n, im]) => ({ name: n === 'main' ? (S.project.binary?.name || 'boundless.dylib').replace(/^.*\//, '') : n, file: n, functions: im.functions.length })) : [],

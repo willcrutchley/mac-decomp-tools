@@ -30,6 +30,13 @@ ok(m.count === 3 && m.roots.length === 1 && m.roots[0].name === 'menu', 'layout 
 ok(m.expressions.join() === 'visible' && m.templates.join() === 'panel', 'layout expressions and templates');
 let depth = 0; (function w(n, d) { depth = Math.max(depth, d); n.kids.forEach((k) => w(k, d + 1)); })(m.roots[0], 1);
 ok(depth >= 2, 'undefined parent parts are attached, not dropped');
+// inline short strings: libc++ short std::string stores, as the compiler emits them (the string table never sees these)
+{ const { inlineStrings } = await import('../src/inlinestrings.js'); let off = 0; const I = (t) => ({ off: off += 4, text: t });
+  const ins = [I('mov r12, 0x6c656e6150626154'), I('mov [rbp-0x37], r12'), I('mov r13, 0x72656d75736e6f63'), I('mov [rbp-0x3f], r13'), I('mov byte ptr [rbp-0x40], 0x20'), I('mov byte ptr [rbp-0x2f], 0'), I('lea rcx, [rbp-0x40]'), I('call __ZN9turbulenz9boundless16ScrollControllerC1E'),
+    I('mov rax, 0x6e6f43'), I('mov dword ptr [rbp-0x3f], 0x6e6f43'), I('mov byte ptr [rbp-0x40], 0x6'), I('lea rdi, [rbp-0x40]'), I('call foo')];
+  const r = inlineStrings(ins);
+  ok(r.length === 2 && r[0].text === 'consumerTabPanel'.slice(0, 16) && /ScrollController/.test(r[0].call), 'inlineStrings: 16-char name from two overlapping stores, callee noted');
+  ok(r[1].text === 'Con', 'inlineStrings: callee-saved registers survive a call, caller-saved do not, short strings read by their length byte'); }
 // paths
 ok(isTableFile('x/assets/archetypes/a.msgpack') && !isTableFile('x/assets/gui/layouts/a.json'), 'table path match');
 ok(isLayoutFile('assets/gui/layouts/hud.json') && isLayoutFile('assets/gui/layouts/common/lib.json'), 'layout path match incl. common/');

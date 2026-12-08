@@ -95,6 +95,11 @@ int GetBackerTierRank(BackerTier t) { return (int)t + 1; }
   ok(/probably one 3- or 4-byte value/.test(pj.output), 'parsers: byte-wise combined reads are flagged');
   const th = await tools.threads({ args: '' });
   ok(/MeshWorker::PollTasks[\s\S]*Tasks::TaskThreadEntry[\s\S]*hands work back to the main run loop/.test(th.output) && th.data.rows.length >= 6, 'threads: entry points with what they wait on');
+  // names built in registers: the six tab panels of the buying plinth screen, and the layout id its constructor passes up
+  const inl = await tools.inline({ args: 'BuyingPlinthScreen inputsTabPanel,outputsTabPanel' });
+  ok(/"inputsTabPanel"[\s\S]*"consumerPricesTabPanel"|"consumerPricesTabPanel"[\s\S]*"inputsTabPanel"/.test(inl.output) && /\* "inputsTabPanel"/.test(inl.output), 'inline: tab panel names recovered from short-string stores');
+  const { screenIndex } = await import('../src/inlinestrings.js');
+  ok(screenIndex(eng.images.get('main') || eng.target)('buying_plinth.json') === 'turbulenz::boundless::BuyingPlinthScreen', 'screenIndex: buying_plinth.json -> BuyingPlinthScreen');
   const rt = await tools.rendertargets({ args: '' });
   ok(/renderer::HdrEffect\s+5× target/.test(rt.output), 'rendertargets: owners of render targets');
 }

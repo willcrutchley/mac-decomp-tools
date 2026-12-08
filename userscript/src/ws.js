@@ -6,6 +6,7 @@ import { h } from './ui.js';
 import { KINDS, typeLayout, typeHeader, typeDeps, typeHeaderPath } from './kb/model.js';
 import { ecsMatrix } from './kb/catalogue.js';
 import { threadEntries } from './threadmap.js';
+import { inlineNamesOf } from './inlinestrings.js';
 import { renderTargetOwners } from './rendermap.js';
 import { loadCompiler, compileKsy } from './kb/kaitai.js';
 import { sampleLabel } from './kb/samples.js';
@@ -27,7 +28,7 @@ export const WS_CSS = `
 .ws .wsclassic button.ghost{background:none;color:var(--teal)}
 .ws .wsclassic .section h3{color:var(--muted)}
 .ws .x-head{display:flex;align-items:center;gap:12px;padding:6px 4px 12px}
-.ws .x-title{font-size:22px;font-weight:700;letter-spacing:-.01em;line-height:1.2;word-break:break-word}
+.ws .x-title{font-size:22px;font-weight:700;letter-spacing:-.01em;line-height:1.2;overflow-wrap:anywhere;word-break:normal}
 .ws .x-sub{font:12px var(--mono);color:var(--muted);margin-top:2px;word-break:break-word}
 .ws .x-icon{width:44px;height:44px;border-radius:12px;background:var(--card);border:1px solid var(--line);display:grid;place-items:center;color:var(--fg);font-size:18px;flex:none}
 .ws .x-card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;margin:0 0 14px}
@@ -60,6 +61,11 @@ export const WS_CSS = `
 .ws .x-matrix td,.ws .x-matrix th{border:1px solid var(--line);font:11px var(--mono);padding:3px 5px;text-align:center}
 .ws .x-matrix th{color:var(--muted);font-weight:500}
 .ws .x-matrix td.l{text-align:left;color:var(--text2);white-space:nowrap;position:sticky;left:0;background:var(--card)}
+.ws .x-matrix.pills td,.ws .x-matrix.pills th{border:0;padding:2px 2px}
+.ws .x-matrix.pills td.l{padding-right:8px;font:12px var(--mono);max-width:118px;overflow:hidden;text-overflow:ellipsis}
+.ws .x-matrix.pills th{font:10.5px var(--mono);padding-bottom:4px}
+.ws .pl{display:block;min-width:30px;height:22px;line-height:22px;border-radius:7px;font:700 11px var(--mono);background:var(--pill,rgba(128,128,128,.12));color:var(--dim)}
+.ws .pl.W{background:var(--amber);color:var(--amber-ink,#1a1200)}.ws .pl.R{background:rgba(45,212,191,.2);color:var(--teal)}.ws .pl.RW{background:rgba(245,166,35,.28);color:var(--amber)}.ws .pl.U{font-size:9px}
 .ws .x-matrix .w{color:var(--amber);font-weight:700}.ws .x-matrix .r{color:var(--teal);font-weight:700}.ws .x-matrix .u{color:var(--dim);font-size:8px}
 .ws .x-lane{display:grid;grid-template-columns:86px minmax(0,1fr);gap:8px;align-items:center;margin:2px 0}
 .ws .x-lane .blocks{position:relative;height:26px;background:#11151B;border-radius:6px}
@@ -76,7 +82,7 @@ const hex = (n) => '0x' + Number(n).toString(16).toUpperCase();
 const short = (n) => String(n || '').split('::').pop();
 const ago = (t) => { const d = Date.now() - t; return d < 60e3 ? 'now' : d < 3600e3 ? Math.round(d / 60e3) + ' min' : d < 86400e3 ? Math.round(d / 3600e3) + ' h' : new Date(t).toLocaleDateString('en-GB'); };
 const TONE = { verified: 't-teal', partial: 't-amber', unverified: 't-red', guess: 't-amber', observed: 't-teal' };
-const head = (title, sub, right = null) => h('div.x-head', h('div.x-grow', h('div.x-title', title), sub ? h('div.x-sub', sub) : null), right);
+const head = (title, sub, right = null) => h('div.x-head', h('div.x-grow', h('div.x-title', { style: String(title).length > 17 ? { fontSize: '18px' } : {} }, title), sub ? h('div.x-sub', sub) : null), right);
 const card = (...kids) => h('div.x-card', ...kids);
 const sec = (title, right = null) => h('div.x-sec', h('h4', title), right);
 const chip = (t) => h('span.x-chip', t);
@@ -122,7 +128,7 @@ export function home(env) {
   const tagOf = (line) => { const m = /^(page for Objective-C class|type|file|component|message|run)\b/.exec(line); return { 'page for Objective-C class': 'OBJC', type: 'TYPE', file: 'FILE', component: 'COMP', message: 'MSG', run: 'SCAN' }[m?.[1]] || 'NEXT'; };
   const findings = kb.ready ? kb.history({ by: 'agent', limit: 6 }).filter((l) => l.after) : [];
   return [
-    head('Boundless', `${env.S.project.binary?.name || 'binary'} · ${env.branch()} · ${mb(env.S.project.binary?.size || 0)}`, h('button.x-icon', { onclick: () => env.go('more', 'search'), title: 'Search' }, '⌕')),
+    head('Boundless', `${env.S.project.binary?.name || 'binary'} · ${env.branch()} · ${mb(env.S.project.binary?.size || 0)}`, h('button.x-icon', { onclick: () => env.closeSheet && env.closeSheet(), title: 'Back to chat', html: '' }, (() => { const n = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); n.setAttribute('width', '20'); n.setAttribute('height', '20'); n.setAttribute('viewBox', '0 0 24 24'); n.setAttribute('fill', 'none'); n.setAttribute('stroke', 'currentColor'); n.setAttribute('stroke-width', '1.8'); n.setAttribute('stroke-linecap', 'round'); n.setAttribute('stroke-linejoin', 'round'); const pa = document.createElementNS('http://www.w3.org/2000/svg', 'path'); pa.setAttribute('d', 'M4 5h16v11H8l-4 4z'); n.appendChild(pa); return n; })())),
     card(
       h('div.x-row', h('span', { style: { width: '8px', height: '8px', borderRadius: '4px', background: state[1] } }), h('span', { style: { fontSize: '13px', fontWeight: 600, color: state[1] } }, state[0]), h('span', { style: { fontSize: '13px', color: 'var(--muted)' } }, `· round ${S.project.autoSteps || 0}`), h('span.x-grow'), h('span', { style: { fontSize: '12px', color: 'var(--muted)' } }, 'Arena')),
       h('div.x-m13', lastLine),
@@ -330,7 +336,7 @@ export function classPage(env, name) {
   const segs = []; let at = 0;
   if (polymorphic && !(d.lang === 'objc')) { segs.push({ label: 'vptr', from: 0, to: 8, tone: '#39424F' }); at = 8; }
   if (d.lang === 'objc' && d.start) { segs.push({ label: short(bases[0]?.name || 'super'), from: 0, to: d.start, tone: '#34404F' }); at = d.start; }
-  for (const b of chain.slice().reverse().slice(0, 2).reverse()) { const be = kb.ready ? kb.resolve(b, 'type') : null; if (be?.data?.size && be.data.size > at) { segs.push({ label: short(b), from: at, to: be.data.size, tone: '#2A3442' }); at = be.data.size; } }
+  for (const b of chain.slice().reverse().slice(0, 2).reverse()) { const be = kb.ready ? kb.resolve(b, 'type') : null; const bc = db && db.classes.get(b); let end = be?.data?.size || 0; if (!end && bc) { try { end = Math.max(0, ...db.fields(bc).filter((a) => !a.vptr).map((a) => a.off + Math.max(1, ...a.sizes))); } catch { end = 0; } end = Math.ceil(end / 8) * 8; } if (end > at) { segs.push({ label: short(b), from: at, to: end, tone: '#2A3442' }); at = end; } }
   { const b0 = bases[0]?.name; const firstOwn = fields.length ? Math.min(...fields.map((f) => f.off)) : 0; if (b0 && d.lang !== 'objc' && chain.length && !segs.some((g) => g.label === short(chain[chain.length - 1])) && firstOwn > at) { segs.push({ label: short(chain[chain.length - 1]) + '?', from: at, to: firstOwn, tone: '#2A3442' }); at = firstOwn; } }
   const ownEnd = Math.max(at, ...fields.map((f) => f.off + (f.size || 0)));
   if (ownEnd > at) segs.push({ label: 'own', from: at, to: ownEnd, tone: '#2A4A43' });
@@ -340,12 +346,16 @@ export function classPage(env, name) {
   const isObserved = (f) => observed.some((o) => o.off >= f.off && o.off < f.off + (f.size || 1));
   const gaps = typeLayout({ fields, size: total }).filter((s) => !s.field && s.size >= 16 && !observed.some((o) => o.off >= s.off && o.off < s.off + s.size));
   const unexplained = observed.filter((o) => !o.vptr && !(o.off === 0 && polymorphic) && !fields.some((f) => o.off >= f.off && o.off < f.off + (f.size || 1)));
-  const showAll = env.tabState('vtAll') === '1';
+  const showAll = env.tabState('vtAll') === '1'; const fAll = env.tabState('fAll') === '1'; const FL = fAll ? 400 : 8;
   return [
     head(short(full), null),
-    h('div.x-row', { style: { flexWrap: 'wrap', margin: '-6px 0 14px' } }, chip(d.lang === 'objc' ? 'Objective-C class' : d.kind || (polymorphic ? 'class' : 'struct')), fileName ? chip(fileName) : null, slots.length ? chip('vtable from binary') : null, e ? tag(e.confidence, TONE[e.confidence]) : tag('not documented', 't-muted'), !db && !e ? chip('building class model…') : null),
+    h('div.x-row', { style: { flexWrap: 'wrap', margin: '-6px 0 14px' } }, chip(d.lang === 'objc' ? 'Objective-C class' : d.kind || (polymorphic ? 'class' : 'struct')), fileName ? chip(fileName) : null, slots.length ? tag('vtable from binary', 't-teal') : null, e ? tag(e.confidence, TONE[e.confidence]) : null, !db && !e ? chip('building class model…') : null),
     card(sec('Inheritance'), h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
-      [...chain.map((b) => ({ n: b, me: false })), { n: full, me: true }].map((x, i) => h('div', { style: { marginLeft: i * 12 + 'px', padding: '7px 10px', borderRadius: '9px', border: '1px solid ' + (x.me ? 'var(--teal)' : 'var(--line)'), background: x.me ? 'var(--raised)' : 'transparent', fontSize: '13px', cursor: x.me ? 'default' : 'pointer' }, onclick: () => !x.me && env.openClass(x.n) }, short(x.n))),
+      (() => {
+        const pb = chain.length ? db?.classes.get(chain[chain.length - 1]) : null; const sibs = pb ? (pb.derived || []).filter((n) => n !== full).slice(0, 3) : [];
+        const box = (x, i) => h('div', { style: { marginLeft: x.me || !x.sib ? i * 12 + 'px' : 0, padding: '7px 10px', borderRadius: '9px', border: (x.me ? '1.5px solid var(--amber)' : '1px solid var(--line)'), background: x.me ? 'var(--raised)' : 'transparent', fontSize: '13px', cursor: x.me ? 'default' : 'pointer', alignSelf: 'flex-start' }, onclick: () => !x.me && env.openClass(x.n) }, short(x.n));
+        return [...chain.map((b, i) => box({ n: b, me: false }, i)), h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginLeft: chain.length * 12 + 'px', borderLeft: chain.length ? '1px solid var(--line)' : 'none', paddingLeft: chain.length ? '12px' : 0, marginTop: '-2px' } }, box({ n: full, me: true }, 0), ...sibs.map((n) => box({ n, me: false, sib: true }, 0)))];
+      })(),
       derived.slice(0, 6).map((n) => h('div', { style: { marginLeft: (chain.length + 1) * 12 + 'px', padding: '6px 10px', borderRadius: '9px', border: '1px dashed var(--line)', fontSize: '12px', color: 'var(--muted)', cursor: 'pointer' }, onclick: () => env.openClass(n) }, short(n))),
       derived.length > 6 ? h('div.x-m12', { style: { marginLeft: (chain.length + 1) * 12 + 'px' } }, `+${derived.length - 6} more derived`) : null)),
     card(sec('Layout', chip(size ? `${size} bytes` : 'size unknown')),
@@ -356,11 +366,11 @@ export function classPage(env, name) {
       h('div', { style: { position: 'relative', height: '14px' } }, ticks.map((x, i) => h('span.x-m12', { style: { fontSize: '10.5px', position: 'absolute', left: (100 * x) / total + '%', transform: i === 0 ? 'none' : i === ticks.length - 1 && x >= total ? 'translateX(-100%)' : 'translateX(-50%)' } }, '0x' + x.toString(16).toUpperCase().padStart(2, '0')))),
       fields.map((f) => h('div', { style: { display: 'grid', gridTemplateColumns: '58px 1fr auto', gap: '8px', alignItems: 'center', fontSize: '12.5px' } }, h('span.x-m12', hex(f.off)), h('span', { style: { wordBreak: 'break-word' } }, h('span', f.name || '?'), h('span.t-muted', ` : ${f.type || (f.size ? f.size + ' B' : '?')}`)), f.guess ? tag('guess', 't-amber') : isObserved(f) ? tag('observed', 't-teal') : tag('unseen', 't-muted'))),
       gaps.map((g) => h('div.x-m12', `${hex(g.off)}  ${g.size} bytes unread gap`)),
-      unexplained.slice(0, fields.length ? 12 : 40).map((o) => h('div', { style: { display: 'grid', gridTemplateColumns: '58px 1fr auto', gap: '8px', alignItems: 'center', fontSize: '12.5px' } }, h('span.x-m12', hex(o.off)), h('span.t-muted', `unk_0x${o.off.toString(16).toUpperCase()} : ${o.size ? o.size + ' B' : '?'} · ${o.r ?? 0}r ${o.w ?? 0}w`), tag('observed', 't-amber'))),
-      unexplained.length > (fields.length ? 12 : 40) ? h('div.x-m12', `+${unexplained.length - (fields.length ? 12 : 40)} more accesses`) : null,
+      unexplained.slice(0, fields.length ? Math.min(12, FL) : FL).map((o) => h('div', { style: { display: 'grid', gridTemplateColumns: '58px 1fr auto', gap: '8px', alignItems: 'center', fontSize: '12.5px' } }, h('span.x-m12', hex(o.off)), h('span.t-muted', `unk_0x${o.off.toString(16).toUpperCase()} : ${o.size ? o.size + ' B' : '?'} · ${o.r ?? 0}r ${o.w ?? 0}w`), tag('observed', 't-amber'))),
+      unexplained.length > (fields.length ? Math.min(12, FL) : FL) ? h('button.x-link', { onclick: () => env.setTabState('fAll', '1') }, `Show ${unexplained.length - (fields.length ? Math.min(12, FL) : FL)} more observed accesses`) : (fAll && unexplained.length > 8 ? h('button.x-link', { onclick: () => env.setTabState('fAll', '') }, 'Show fewer') : null),
       !fields.length && !observed.length ? empty(db || e ? 'No fields documented or observed yet.' : 'Building the class model to show observed fields…') : null),
     slots.length ? card(sec(`Vtable · ${slots.length} slots`, h('button.x-link', { onclick: () => env.setTabState('vtAll', showAll ? '' : '1') }, showAll ? 'Own only' : 'All slots')),
-      slots.filter((s) => showAll || s.owner === 'own' || s.owner === 'pure').map((s) => h('div', { style: { display: 'grid', gridTemplateColumns: '26px 1fr auto', gap: '8px', fontSize: '12.5px', alignItems: 'baseline' } }, h('span.x-m12', String(s.slot)), h('span', { style: { wordBreak: 'break-word' } }, short((s.name || '').replace(/\(.*$/, '')) + '(' + ((/\((.*)\)/.exec(s.name || '') || [])[1] ? '…' : '') + ')'), h('span.x-m12', { style: { fontSize: '11px' } }, s.owner === 'own' ? 'override' : s.owner === 'pure' ? 'pure' : short(String(s.owner || '').replace(/^inherited from /, '')))))) : null,
+      slots.filter((s) => showAll || ((s.owner === 'own' || s.owner === 'pure') && !/~/.test(s.name || ''))).map((s) => h('div', { style: { display: 'grid', gridTemplateColumns: '26px 1fr auto', gap: '8px', fontSize: '12.5px', alignItems: 'baseline' } }, h('span.x-m12', String(s.slot)), h('span', { style: { wordBreak: 'break-word' } }, short((s.name || '').replace(/\(.*$/, '')) + '(' + ((/\((.*)\)/.exec(s.name || '') || [])[1] ? '…' : '') + ')'), h('span.x-m12', { style: { fontSize: '11px' } }, s.owner === 'own' ? 'override' : s.owner === 'pure' ? 'pure' : short(String(s.owner || '').replace(/^inherited from /, '')))))) : null,
     e ? card(sec('Header'), h('pre', typeHeader(d, e.name, { includes: typeDeps(d, e.name, (id) => kb.resolve(id, 'type')).filter((x) => x.data.lang !== 'objc').map((x) => typeHeaderPath(x.name)) }))) : null,
     e ? h('div.x-row', h('button.x-btn.sm', { onclick: () => env.openEntity(e.id) }, 'Entry, evidence and history')) : null,
   ];
@@ -386,9 +396,9 @@ function ecs(env) {
   const abbr = (c) => (c.length <= 6 ? c : c.replace(/[a-z]+/g, (w) => w.slice(0, 2)).slice(0, 6));
   return [...out, card(sec('Who touches what, in update order', chip(`${rs2.length}×${cs.length}${more ? ' · top' : ''}`)),
     h('input', { type: 'search', placeholder: 'Filter systems or components', value: env.tabState('ecsQ') || '', onkeydown: (e) => { if (e.key === 'Enter') env.setTabState('ecsQ', e.target.value); } }),
-    h('div', { style: { overflow: 'auto', maxHeight: '58vh' } }, h('table.x-matrix', { style: { borderCollapse: 'collapse' } },
+    h('div', { style: { overflow: 'auto', maxHeight: '58vh' } }, h('table.x-matrix.pills', { style: { borderCollapse: 'collapse' } },
       h('thead', h('tr', h('th', ''), cs.map((c) => h('th', { title: c, style: { cursor: 'pointer' }, onclick: () => env.openEntity('component:' + c) }, abbr(c))))),
-      h('tbody', rs2.map((s) => h('tr', h('td.l', { onclick: () => env.openEntity(s.id), title: s.name, style: { cursor: 'pointer', maxWidth: '130px', overflow: 'hidden', textOverflow: 'ellipsis' } }, s.name.replace(/System$/, '')), cs.map((c) => { const v = cell(s, c); return h('td', { class: v, title: `${s.name} · ${c}` }, v === 'u' ? '●' : v.toUpperCase()); })))))),
+      h('tbody', rs2.map((s) => h('tr', h('td.l', { onclick: () => env.openEntity(s.id), title: s.name, style: { cursor: 'pointer', maxWidth: '130px', overflow: 'hidden', textOverflow: 'ellipsis' } }, s.name.replace(/System$/, '')), cs.map((c) => { const v = cell(s, c); return h('td', { title: `${s.name} · ${c}` }, h('span.pl', { class: v === 'u' ? 'U' : v.toUpperCase() }, v === 'u' ? '●' : v.toUpperCase())); })))))),
     more ? h('div.x-t2', `${more} more components: filter to see them.`) : null,
     h('div.x-row', { style: { flexWrap: 'wrap' } }, h('span.x-mono', { style: { color: 'var(--teal)', fontSize: '12px' } }, 'R reads'), h('span.x-mono', { style: { color: 'var(--amber)', fontSize: '12px' } }, 'W writes'), h('span.x-m12', '● touches (from names, not split yet)')))];
 }
@@ -448,7 +458,7 @@ function flowCards(env, f) {
   svg.push('</svg>');
   const el = h('div'); el.innerHTML = svg.join('');
   el.addEventListener('click', (ev) => { const g = ev.target.closest && ev.target.closest('[data-i]'); if (g) env.setTabState(key, +g.getAttribute('data-i')); });
-  const out = [h('div.x-card', sec(f.name, h('span', { style: { font: '11px var(--mono)', color: 'var(--muted)', border: `1px ${f.confidence === 'verified' ? 'solid' : 'dashed'} var(--dim)`, borderRadius: '6px', padding: '2px 6px' } }, f.confidence === 'verified' ? 'verified' : 'draft · order unverified')), el)];
+  const out = [h('div.x-card', sec(f.name.charAt(0).toUpperCase() + f.name.slice(1), h('span', { style: { font: '11px var(--mono)', color: 'var(--muted)', border: `1px ${f.confidence === 'verified' ? 'solid' : 'dashed'} var(--dim)`, borderRadius: '6px', padding: '2px 6px' } }, f.confidence === 'verified' ? 'verified' : 'draft · order unverified')), el)];
   const m = sel >= 0 && steps[sel]?.message ? kb.getKind('message', steps[sel].message) : null;
   if (m) out.push(messageCard(env, m));
   else if (sel >= 0 && steps[sel]?.message) out.push(card(h('div.x-t2', `${steps[sel].message} is not in the store yet.`)));
@@ -562,6 +572,12 @@ export function decodeRecords(bytes, path) {
 }
 
 /** GUI layout: a wireframe of the layout JSON, its element tree, and what fills each element. */
+const nameCache = new Map();
+function codeNamesFor(env, screen) {
+  const t = env.target(); if (!t || !screen) return null;
+  if (!nameCache.has(screen + ':' + t.functions.length)) { try { nameCache.set(screen + ':' + t.functions.length, inlineNamesOf(t, screen)); } catch { nameCache.set(screen + ':' + t.functions.length, null); } }
+  return nameCache.get(screen + ':' + t.functions.length);
+}
 export function layoutPage(env, e) {
   const d = e.data || {}; const rec = env.recordsState('layout:' + e.id);
   if (d.asset && !rec) env.loadLayout(e);
@@ -580,8 +596,19 @@ export function layoutPage(env, e) {
     model ? card(sec('Wireframe', chip(`${flat.length} elements`)), h('div', { style: { display: 'flex', flexWrap: 'wrap' } }, model.roots.map((r, i) => box(r, 0, String(i))))) : card(empty(rec?.err || (d.asset ? 'Reading the layout…' : 'No asset named yet.'))),
     model ? card(sec('Elements'), h('div.x-list', flat.slice(0, 160).map(({ n, depth, path }) => h('button', { style: { paddingLeft: depth * 14 + 4 + 'px', fontSize: '12.5px', color: path === curPath ? 'var(--amber)' : n.real ? 'var(--fg)' : 'var(--muted)' }, onclick: () => env.setTabState('layoutSel', path) }, h('span.x-mono', n.name), h('span.x-m12', ' · ' + layoutKind(n.o)))), flat.length > 160 ? h('div.x-t2', `${flat.length - 160} more elements`) : null)) : null,
     cur?.o ? card(sec(cur.name, chip(layoutKind(cur.o))),
-      Object.keys(cur.o.scope || {}).length ? h('div', Object.entries(cur.o.scope).slice(0, 24).map(([k, v]) => h('div', { style: { display: 'grid', gridTemplateColumns: '130px 1fr', gap: '8px', fontSize: '12px', padding: '4px 0', borderBottom: '1px solid var(--line)' } }, h('span.x-mono', k), h('span.x-mono.t-teal', { style: { wordBreak: 'break-all' } }, typeof v === 'object' ? JSON.stringify(v) : String(v))))) : h('div.x-t2', 'No scope variables of its own.'),
+      Object.keys(cur.o.scope || {}).length ? h('div', Object.entries(cur.o.scope).slice(0, 24).map(([k, v]) => h('div', { style: { display: 'grid', gridTemplateColumns: '130px 1fr', gap: '8px', fontSize: '12px', padding: '4px 0', borderBottom: '1px solid var(--line)' } }, h('span.x-mono', k), h('span', h('span.x-mono.t-teal', { style: { wordBreak: 'break-all' } }, typeof v === 'object' ? JSON.stringify(v) : String(v)), (typeof v === 'string' && env.stringText && env.stringText(v)) ? h('div.x-t2', { style: { fontSize: '12px', marginTop: '2px' } }, '“' + env.stringText(v) + '”') : null)))) : h('div.x-t2', 'No scope variables of its own.'),
       (cur.o.expressions || []).length ? h('div', { style: { marginTop: '8px' } }, h('div.x-t2', 'Expressions'), cur.o.expressions.map((x) => { const fs = exprCode(x); return h('div.x-row', h('span.x-mono', x), fs.length ? h('button.x-link', { onclick: () => env.openFunction(fs[0].name) }, '→ ' + short((fs[0].pretty || fs[0].name).replace(/\(.*$/, ''))) : h('span.x-m12', 'defined in the layout files')); })) : null) : null,
+    (() => {
+      if (!model) return null; const names = codeNamesFor(env, d.screen); if (!names || !names.size) return null;
+      const objs = new Set(model.objects.map((o) => o.name)); const tpls = new Set([...(model.defined || []), ...model.templates]);
+      const hit = [...names.keys()].filter((k) => objs.has(k)).sort(); const tp = [...names.keys()].filter((k) => !objs.has(k) && /Tpl$/.test(k)).sort(); const rest = [...names.keys()].filter((k) => !objs.has(k) && !/Tpl$/.test(k) && /^[a-z][A-Za-z]+$/.test(k)).sort();
+      const fnsOf = (k) => [...new Set(names.get(k).map((x) => x.fn))];
+      const line = (k) => h('div', { style: { padding: '5px 2px', borderBottom: '1px solid var(--line)' } }, h('div.x-row', h('span.x-grow.x-mono', { style: { fontSize: '12.5px' } }, k), (names.get(k)[0].call ? tag(String(names.get(k)[0].call).slice(0, 28), 't-teal') : null)), h('div.x-m12', { style: { fontSize: '11px' } }, 'in ' + fnsOf(k).slice(0, 4).join(', ')));
+      return card(sec('Named by the code', chip('read from ' + short(d.screen))), h('div.x-t2', { style: { marginBottom: '6px' } }, `${hit.length} of ${objs.size} objects here are looked up by name in the screen's code. Those names are built in registers (short strings), so a string search cannot see them.`),
+        hit.length ? h('div.x-list', hit.map(line)) : null,
+        tp.length ? h('div', { style: { marginTop: '8px' } }, h('div.x-t2', `Templates it feeds scroll lists (${tp.length})`), h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '4px' } }, tp.map((k) => chip(k)))) : null,
+        rest.length ? h('div', { style: { marginTop: '8px' } }, h('div.x-t2', `Other names: scroll lists and groups the code fills (${rest.length})`), h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '4px' } }, rest.slice(0, 40).map((k) => chip(k)))) : null);
+    })(),
     model ? h('div.x-t2', { style: { margin: '10px 4px' } }, `Layouts are templates with variables, not coordinates: the wireframe shows how objects nest (dashed boxes are parts that a template creates). ${model.expressions.length ? 'Expressions here: ' + model.expressions.join(', ') + '.' : ''}`) : null];
 }
 const countNodes = (n, kids) => 1 + kids(n).reduce((a, c) => a + countNodes(c, kids), 0);
@@ -595,7 +622,10 @@ export function render(env) {
   const out = [head('Render', `OpenGL · ${techs.length} techniques documented`), seg(env, 'render', [['frame', 'Frame'], ['tech', 'Techniques'], ['voxels', 'Voxels']])];
   if (tab === 'tech') {
     const files = env.manifestFiles(/\.tzfx(\.json)?$/i);
-    return [...out, card(sec('Documented', chip(String(techs.length))), techs.length ? h('div.x-list', techs.map((x) => h('button', { onclick: () => env.openEntity(x.id) }, h('div.x-row', h('span.x-grow', x.name), tag(x.confidence, TONE[x.confidence])), h('div.x-m12', { style: { fontSize: '11px' } }, x.data.asset || '')))) : empty('None yet.')),
+    return [...out, card(sec('Documented', chip(String(techs.length))), techs.length ? h('div.x-list', techs.map((x) => h('button', { onclick: () => env.openEntity(x.id) }, h('div.x-row', h('span.x-grow', x.name), tag(x.confidence, TONE[x.confidence])), h('div.x-m12', { style: { fontSize: '11px' } }, x.data.asset || ''),
+      (x.data.techniques || []).length > 1 ? h('div.x-m12', { style: { fontSize: '11px' } }, `${x.data.techniques.length} techniques · ${(x.data.programs || []).length} programs · ${(x.data.samplers || []).length} textures`) : null,
+      // a family is the name up to the first underscore; the rest are variant flags (alpha, cutout, special, gui, oblique...)
+      (x.data.techniques || []).length > 20 ? (() => { const fam = new Map(); for (const t of x.data.techniques) { const [f, ...v] = t.name.split('_'); const e = fam.get(f) || { n: 0, flags: new Map() }; e.n++; for (const w of v) e.flags.set(w, (e.flags.get(w) || 0) + 1); fam.set(f, e); } return h('div', { style: { marginTop: '6px', display: 'flex', flexDirection: 'column', gap: '4px' } }, [...fam.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 6).map(([f, e]) => h('div', { style: { fontSize: '11.5px' } }, h('span.x-mono', `${f} ×${e.n}`), h('span.x-m12', '  ' + [...e.flags.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([w, n]) => `${w} ${n}`).join(' · '))))); })() : null))) : empty('None yet.')),
       card(sec('Effect files in the game', chip(String(files.length))), files.length ? h('div.x-list', files.slice(0, 80).map((f) => h('div', { style: { padding: '6px 2px', borderBottom: '1px solid var(--line)' } }, h('div.x-row', h('span.x-grow.x-mono', { style: { fontSize: '12px' } }, f.name.split('/').pop()), env.isOnDevice(f.name) ? tag('on device', 't-teal') : tag('in cloud', 't-muted'))))) : empty('Fetch the Steam file list (More → Assets) to see the .tzfx.json effects.'))];
   }
   if (tab === 'voxels') {
@@ -605,8 +635,8 @@ export function render(env) {
   const targets = []; for (const p of passes) for (const x of [...(p.data.inputs || []), ...(p.data.outputs || [])]) if (!targets.includes(x)) targets.push(x);
   const cell = (p, t) => { const r = (p.data.inputs || []).includes(t), w = (p.data.outputs || []).includes(t); return r && w ? 'RW' : w ? 'W' : r ? 'R' : ''; };
   return [...out, card(sec('Passes × render targets', chip(passes.some((p) => p.data.order != null) ? 'documented order' : 'draft · from class names')),
-    targets.length ? h('div', { style: { overflow: 'auto' } }, h('table.x-matrix', { style: { borderCollapse: 'collapse', width: '100%' } }, h('thead', h('tr', h('th', ''), targets.map((x) => h('th', x)))),
-      h('tbody', passes.map((p, i) => h('tr', h('td.l', { style: { cursor: 'pointer' }, onclick: () => env.openEntity(p.id) }, `${p.data.order ?? i + 1}. ${p.name.replace(/Effect$/, '')}`), targets.map((x) => { const v = cell(p, x); return h('td', { class: v.includes('W') ? 'w' : v ? 'r' : '' }, v); })))))) :
+    targets.length ? h('div', { style: { overflow: 'auto' } }, h('table.x-matrix.pills', { style: { borderCollapse: 'collapse', width: '100%' } }, h('thead', h('tr', h('th', ''), targets.map((x) => h('th', x)))),
+      h('tbody', passes.map((p, i) => h('tr', h('td.l', { style: { cursor: 'pointer' }, onclick: () => env.openEntity(p.id) }, `${p.data.order ?? i + 1}. ${p.name.replace(/Effect$/, '')}`), targets.map((x) => { const v = cell(p, x); return h('td', h('span.pl', { class: v }, v)); })))))) :
       h('div.x-list', passes.map((p, i) => { const fx = env.kb.list('technique').find((x) => x.name.toLowerCase() === p.name.toLowerCase().replace(/effect$/, '') || x.name.toLowerCase() === p.name.toLowerCase().replace(/(effect|renderdata)$/, '')); const own = (env.target()?.xrefs?.callers ? renderTargetOwners(env.target(), env.target().xrefs) : []).find((o) => o.owner.split('::').pop() === p.name || o.owner.split('::').pop() === p.name.replace(/Effect$/, '') + 'Effect'); return h('button', { onclick: () => env.openEntity(p.id) }, h('div.x-row', h('span.x-m12', { style: { width: '26px' } }, `${p.data.order ?? i + 1}.`), h('span.x-grow', p.name.replace(/Effect$/, '')), own ? tag(`creates ${own.targets} target${own.targets === 1 ? '' : 's'}`, 't-teal') : null), fx ? h('div.x-m12', { style: { marginLeft: '34px', fontSize: '11px' } }, `${fx.name}.tzfx.json · ${fx.data.techniques.length} techniques, ${fx.data.samplers.length} textures sampled`) : null); })),
     !targets.length ? h('div.x-t2', 'Pass inputs and outputs are not documented yet (kb set pass … {"inputs": [...], "outputs": [...]}). The card below is what the binary shows about who owns the targets.') : null),
     (() => { const t = env.target(); const rows = t?.xrefs?.callers ? renderTargetOwners(t, t.xrefs).map((r) => ({ ...r, owner: r.owner.replace(/^std::__1::__function::__func<.*$/, 'TexturePacker (lambda)') })) : []; if (!rows.length) return t?.xrefs?.callers || !env.indexCallers ? null : card(sec('Render targets by owner'), h('div.x-t2', 'Index the binary to see which classes create render targets.'), h('button.x-btn', { onclick: () => env.indexCallers() }, 'Index the binary'));
@@ -626,7 +656,7 @@ export function consoleCatalogue(env) {
   return [head('Console commands', `${cmds.length} groups · ${total} help lines from the binary`),
     h('div', { style: { marginBottom: '10px' } }, h('input', { type: 'search', placeholder: 'Search commands', value: env.tabState('conQ') || '', onkeydown: (ev) => { if (ev.key === 'Enter') env.setTabState('conQ', ev.target.value); } })),
     h('div.x-row', { style: { flexWrap: 'wrap', marginBottom: '12px' } }, chips.map(([id, label]) => h('button.x-chip', { style: { background: grp === id ? 'var(--line)' : 'transparent', color: grp === id ? 'var(--fg)' : 'var(--muted)', padding: '6px 10px' }, onclick: () => env.setTabState('conGrp', id) }, label))),
-    list.length ? list.flatMap((c) => lines(c).slice(0, grp === c.name ? 40 : 3).map((l, i) => { const [cmd, ...rest] = l.split(/\s*;\s*|\s+-\s+/); return h('div.x-card.tight', { style: { cursor: 'pointer' }, onclick: () => env.openEntity(c.id) }, h('div.x-m13', { style: { color: 'var(--fg)', wordBreak: 'break-word' } }, cmd.trim()), rest.length ? h('div.x-t2', rest.join(' ').trim()) : null, i === 0 ? h('div', { class: c.data.handler ? 't-teal' : 't-dim', style: { fontSize: '12px' } }, c.data.handler ? '→ ' + short((env.target()?.pretty(c.data.handler) || c.data.handler).replace(/\(.*$/, '')) : c.data.registeredIn ? 'one lambda in the shared console setup' : 'handler not found yet') : null); })) : card(empty(cmds.length ? 'No command matches.' : 'Build the catalogues first (Home).'))];
+    list.length ? h('div.x-card', { style: { padding: '2px 16px' } }, list.flatMap((c) => lines(c).slice(0, grp === c.name ? 40 : 3).map((l, i) => ({ c, l, i }))).map(({ c, l, i }, k) => { const [cmd, ...rest] = l.split(/\s*;\s*|\s+-\s+/); return h('div', { style: { cursor: 'pointer', padding: '12px 0', borderTop: k ? '1px solid var(--line)' : 'none' }, onclick: () => env.openEntity(c.id) }, h('div.x-m13', { style: { color: 'var(--fg)', wordBreak: 'break-word' } }, cmd.trim()), rest.length ? h('div.x-t2', rest.join(' ').trim()) : null, i === 0 ? (c.data.handler ? h('div.x-mono', { style: { fontSize: '11.5px', color: 'var(--dim)', marginTop: '3px' } }, '→ ' + short((env.target()?.pretty(c.data.handler) || c.data.handler).replace(/\(.*$/, ''))) : h('div', { style: { fontSize: '12px', marginTop: '3px', color: c.data.registeredIn ? 'var(--dim)' : 'var(--amber)' } }, c.data.registeredIn ? 'one lambda in the shared console setup' : 'handler not found yet')) : null); })) : card(empty(cmds.length ? 'No command matches.' : 'Build the catalogues first (Home).'))];
 }
 
 // ---------------------------------------------------------------- MORE: hub and assets summary
@@ -648,11 +678,19 @@ export function assetsSummary(env) {
   const bins = (s.manifest?.files || []).filter((f) => /\/MacOS\/[^/]+$|\.dylib$/.test(f.name));
   const asked = env.asked();
   const st = env.storage();
-  return [head('Assets', `Steam · ${s.app?.name || 'Boundless'} (app ${s.appId || 324510})`),
-    card(h('div.x-row', h('span', { style: { fontSize: '13px', fontWeight: 600 } }, s.account || s.remembered?.account || 'not signed in'), h('span.x-grow'), tag(s.signedIn ? 'signed in' : s.remembered ? 'saved sign-in' : 'signed out', s.signedIn ? 't-teal' : 't-muted')),
-      [['Branch', s.branch || 'public'], ['Depot', s.app?.depots?.find((d) => d.id === s.depotId)?.name || (s.depotId ? 'depot ' + s.depotId : 'not chosen')], ['Manifest', s.manifestId ? (s.app?.depots?.find((d) => d.id === s.depotId)?.manifests?.[s.branch || 'public']?.gid === s.manifestId ? 'Latest on branch' : s.manifestId) : 'not chosen']].map(([k, v]) => h('div', { style: { display: 'grid', gridTemplateColumns: '84px 1fr', fontSize: '13px', padding: '4px 0' } }, h('span.t-muted', k), h('span', v)))),
-    card(sec('Binaries', chip('fetched first, loaded as targets')), bins.length || imgs.length ? h('div.x-list', [...new Set([...bins.map((f) => f.name.split('/').pop()), ...imgs.map((i) => i.name)])].map((n) => { const img = imgs.find((i) => i.name === n || i.file === n); const f = bins.find((x) => x.name.split('/').pop() === n); const busy = s.busy && s.progress?.label?.endsWith(n); return h('div', { style: { padding: '8px 2px', borderBottom: '1px solid var(--line)' } }, h('div.x-row', h('span.x-grow.x-mono', { style: { fontSize: '13px' } }, n), img ? tag('loaded', 't-teal') : busy ? tag(`downloading ${Math.round((s.progress.f || 0) * 100)}%`, 't-amber') : f && s.have[f.name] ? tag('on device', 't-muted') : tag('in cloud', 't-dim')), h('div.x-m12', { style: { fontSize: '11px' } }, img ? `${fmt(img.functions)} functions` : f ? mb(f.size) : '')); })) : empty('Fetch the file list below to see the app’s binaries.')),
+  const acct = s.account || s.remembered?.account;
+  const files = (s.manifest?.files || []); const aq = (env.tabState('assetQ') || '').trim(); let are = null; try { are = aq ? new RegExp(aq, 'i') : null; } catch { are = null; }
+  const hits = (are ? files.filter((f) => are.test(f.name)) : files.filter((f) => s.have[f.name] || asked.includes(f.name))).slice(0, 12);
+  return [head('Assets', `Steam · ${s.app?.name || 'Boundless'} (app ${s.appId || 324510})`, h('span.x-chip', { style: { alignSelf: 'flex-start', display: 'inline-flex', gap: '6px', alignItems: 'center' } }, h('i', { style: { width: '7px', height: '7px', borderRadius: '50%', background: s.signedIn ? 'var(--teal)' : 'var(--dim)', display: 'inline-block' } }), acct ? acct : 'signed out')),
+    card([['Branch', s.branch || 'public'], ['Depot', s.app?.depots?.find((d) => d.id === s.depotId)?.name || (s.depotId ? 'depot ' + s.depotId : 'not chosen')], ['Manifest', s.manifestId ? (s.app?.depots?.find((d) => d.id === s.depotId)?.manifests?.[s.branch || 'public']?.gid === s.manifestId ? 'Latest on branch' : s.manifestId) : 'not chosen']].map(([k, v]) => h('div', { style: { display: 'grid', gridTemplateColumns: '84px 1fr', fontSize: '13px', padding: '4px 0' } }, h('span.t-muted', k), h('span', { style: { display: 'flex', justifyContent: 'space-between' } }, h('span', v), h('span', { style: { color: 'var(--dim)' } }, '›'))))),
+    card(sec('Binaries', chip('fetched first, loaded as targets')), bins.length || imgs.length ? h('div.x-list', [...new Set([...bins.map((f) => f.name.split('/').pop()), ...imgs.map((i) => i.name)])].map((n) => { const img = imgs.find((i) => i.name === n || i.file === n); const f = bins.find((x) => x.name.split('/').pop() === n); const busy = s.busy && s.progress?.label?.endsWith(n); return h('div', { style: { padding: '8px 2px', borderBottom: '1px solid var(--line)' } }, h('div.x-row', h('span.x-grow.x-mono', { style: { fontSize: '13px' } }, n), img ? tag('loaded', 't-teal') : busy ? tag(`downloading ${Math.round((s.progress.f || 0) * 100)}%`, 't-amber') : f && s.have[f.name] ? tag('on device', 't-muted') : tag('in cloud', 't-dim')), h('div.x-m12', { style: { fontSize: '11px' } }, (/MacOS\/|^Boundless$/.test(n) ? 'main executable · ' : /^boundless\.dylib$/.test(n) ? 'game code · ' : /steam/i.test(n) ? 'Steamworks · ' : '') + (img ? `${fmt(img.functions)} functions` : f ? mb(f.size) : ''))); })) : empty('Fetch the file list below to see the app’s binaries.')),
+    card(sec('Files in manifest', files.length ? chip(String(files.length)) : null),
+      h('input', { type: 'search', placeholder: 'Search paths, e.g. .msgpack', value: env.tabState('assetQ') || '', onkeydown: (e) => { if (e.key === 'Enter') env.setTabState('assetQ', e.target.value); } }),
+      files.length ? h('div.x-list', { style: { marginTop: '8px' } }, hits.length ? hits.map((f) => h('div', { style: { padding: '7px 2px', borderBottom: '1px solid var(--line)' } }, h('div.x-row', h('span.x-grow.x-mono', { style: { fontSize: '12px', wordBreak: 'break-all' } }, f.name), h('span', { style: { fontSize: '12px', flex: 'none', color: s.have[f.name] ? 'var(--teal)' : asked.includes(f.name) ? 'var(--amber)' : 'var(--dim)' } }, s.have[f.name] ? 'on device' : asked.includes(f.name) ? 'agent asked' : 'in cloud')))) : [h('div.x-t2', 'No file matches.')]) : h('div.x-t2', { style: { marginTop: '8px' } }, 'Sign in on the Steam tab to list the files in the manifest.')),
     asked.length ? card(sec('Files the agent asked for', chip(String(asked.length))), h('div.x-list', asked.slice(-20).reverse().map((p) => h('div', { style: { padding: '6px 2px', borderBottom: '1px solid var(--line)' } }, h('div.x-row', h('span.x-grow.x-mono', { style: { fontSize: '12px', wordBreak: 'break-all' } }, p), s.have[p] ? tag('on device', 't-teal') : tag('agent asked', 't-amber')))))) : null,
+    st ? h('div', { style: { margin: '0 4px 4px', height: '6px', borderRadius: '3px', background: 'var(--pill, rgba(128,128,128,.2))', overflow: 'hidden' } }, h('i', { style: { display: 'block', height: '100%', width: Math.min(100, st.quota ? (100 * (st.usage || 0)) / st.quota : 0) + '%', background: 'var(--teal)' } })) : null,
     st ? h('div.x-row', { style: { margin: '0 4px 14px' } }, h('span.x-m12.x-grow', `${mb(st.usage || 0)} of ${mb(st.quota || 0)} on this device`), h('button.x-link', { onclick: () => env.setTabState('assetsManage', env.tabState('assetsManage') ? '' : '1') }, 'Manage')) : null,
   ];
 }
+
+export { decodeTable };

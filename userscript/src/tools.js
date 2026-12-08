@@ -1,4 +1,5 @@
 // Execute dc commands against the engine and the project. Each returns {output, summary, data}.
+import { inlineNamesOf } from './inlinestrings.js';
 import { threadEntries } from './threadmap.js';
 import { renderTargetOwners } from './rendermap.js';
 import { kvGet, kvSet } from './store.js';
@@ -325,6 +326,17 @@ export function makeTools(ctx) {
       };
     },
 
+    async inline({ args }) {
+      // Names a class builds in registers (std::string short-string stores) that `strings` cannot see: layout object
+      // and scope names, ids, keys. Optional second word: a layout file's object names to mark the ones that match.
+      const t = T(); const [cls, ...rest] = (args || '').trim().split(/\s+/); if (!cls) return { output: 'Usage: inline <Class> [name1,name2,...]' };
+      const full = t.functions.find((f) => (f.pretty || '').includes(cls + '::'))?.pretty?.replace(new RegExp('^(.*?' + cls.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')::.*$'), '$1');
+      if (!full) return { output: `No class "${cls}" here.` };
+      const pretty = new Map(t.functions.map((f) => [f.name, f.pretty])); const names = inlineNamesOf(t, full); const want = new Set((rest.join('').split(',')).filter(Boolean));
+      const rows = [...names.entries()].map(([text, at]) => ({ text, at })).sort((a, b) => a.text.localeCompare(b.text));
+      const lines = rows.map((r) => `  ${want.has(r.text) ? '* ' : '  '}"${r.text}"  in ${[...new Set(r.at.map((x) => x.fn))].join(', ')}${r.at[0].call ? '  → ' + (pretty.get(r.at[0].call) || r.at[0].call).replace(/^turbulenz::boundless::/, '').replace(/\(.*$/, '') : ''}`);
+      return { output: `${rows.length} names built inline in ${full}${want.size ? ` (* = names an element of the layout)` : ''}:\n` + lines.join('\n'), summary: `${rows.length} inline names in ${full.split('::').pop()}`, data: { class: full, rows: rows.map((r) => ({ text: r.text, fns: [...new Set(r.at.map((x) => x.fn))] })) } };
+    },
     async parsers({ args }) {
       // Payload layout of every network message parser, read from the code: the DataView's data pointer is
       // loaded from [rsi]; each load through it is a field read at (offset, width); the final indirect call goes

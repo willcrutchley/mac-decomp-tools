@@ -57,7 +57,7 @@ ui.types = 'ecs'; for (const m of ['comps', 'systems']) { ui.ecs = m; check('ECS
 check('Class page (C++ with vtable)', () => WS.classPage(env, 'turbulenz::boundless::components::Attributes'), /Inheritance[\s\S]*Layout[\s\S]*Vtable · \d+ slots/);
 check('Class page (documented struct)', () => WS.classPage(env, 'turbulenz::boundless::ProfileData'), /Layout[\s\S]*64 bytes[\s\S]*longCalls[\s\S]*guess[\s\S]*Header/);
 check('Component page', () => WS.componentPage(env, kb.getKind('component', 'Position')), /components::Position[\s\S]*Serialize[\s\S]*Pack \/ Unpack[\s\S]*Fields[\s\S]*Sent in ENTITY_COMPONENT_DATA · persisted/);
-for (const m of ['messages', 'flows', 'states']) { ui.net = m; check('Network · ' + m, () => WS.network(env), m === 'messages' ? /JOIN_GAME[\s\S]*server → client · id 30 · join_game\.ksy/ : m === 'flows' ? /join a world/ : /connection|No state machines/); }
+for (const m of ['messages', 'flows', 'states']) { ui.net = m; check('Network · ' + m, () => WS.network(env), m === 'messages' ? /JOIN_GAME[\s\S]*server → client · id 30 · join_game\.ksy/ : m === 'flows' ? /[Jj]oin a world/ : /connection|No state machines/); }
 check('Message page', () => WS.messagePage(env, kb.getKind('message', 'JOIN_GAME')), /Handler[\s\S]*Transport[\s\S]*WebSocket[\s\S]*Payload[\s\S]*join_game\.ksy · 1 fields unknown/);
 check('Formats', () => WS.formats(env), /Binary formats \(Kaitai\)[\s\S]*join_game\.ksy[\s\S]*parses 70%[\s\S]*Game data[\s\S]*GUI layouts/);
 check('Format page', () => WS.formatPage(env, kb.getKind('format', 'join_game')), /join_game\.ksy[\s\S]*compiles[\s\S]*parses[\s\S]*Payload of JOIN_GAME[\s\S]*Open in editor[\s\S]*Ask agent to fix/);
