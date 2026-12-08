@@ -53,7 +53,9 @@ export const DEFAULT_SETTINGS = {
   autoSend: true, // send results without waiting for me
   nudge: true, // when the AI's reply has no tool block, answer anyway so the loop never stops
   maxAutoSteps: 1000, // consecutive automatic result messages before pausing
-  resultBudget: 40000, // characters per results message; longer output is paged with `more`, never cut
+  resultBudget: 24000, // characters per results message; longer output is paged with `more`, never cut
+  freshChat: true, // move the lead to a fresh chat (with a handover) when its chat gets long
+  freshChatChars: 320000, // about 90k tokens of history
   fold: true, // fold harness messages in the transcript
   hideTaskPrompt: true, // hide Arena's 'Was this task successful? Yes / No / Keep working' prompt
   keepAwake: true, // keep the screen on while the automatic loop is running (iOS stops pages when it locks)
@@ -119,7 +121,8 @@ export function saveProject(p, now = false) {
 }
 export async function loadSettings() {
   const st = { ...DEFAULT_SETTINGS, ...((await kvGet('settings')) || {}) };
-  if (st.maxAutoSteps < 200) st.maxAutoSteps = DEFAULT_SETTINGS.maxAutoSteps; // the old default of 30 paused long sessions silently
+  if (st.maxAutoSteps < 200) st.maxAutoSteps = DEFAULT_SETTINGS.maxAutoSteps;
+  if (!st.resultBudget || st.resultBudget >= 40000 || st.resultBudget === 14000) st.resultBudget = DEFAULT_SETTINGS.resultBudget; // the old defaults; 24k keeps the history lean // the old default of 30 paused long sessions silently
   return st;
 }
 export const saveSettings = (s) => kvSet('settings', s);

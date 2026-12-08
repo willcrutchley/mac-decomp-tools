@@ -163,8 +163,7 @@ const MAX_NUDGES = 5; // consecutive AI replies without a tool block that are an
 /** Answer for an AI reply that has no tool block, so the automatic loop never stops on it. */
 function nudgeMessage(n) {
   return [marker(S.project.id, 'results'), '### (no tool block)', '```',
-    `Your last message had no \`dc\` tool block, so nothing ran (automatic reply ${n} of ${MAX_NUDGES} in a row).`,
-    'Keep going: pick the next function or step and send a `dc` block at the end of your reply, then end the reply. `dc` runs here on my device after your reply ends; your own bash or code tools cannot run or test it, so do not use them for that. Results always come back automatically.',
+    `No \`dc\` block in your last reply, so nothing ran (${n}/${MAX_NUDGES}). Carry on: end your reply with a \`dc\` block; it runs on my device after the reply ends.`,
     '```'].join('\n');
 }
 
@@ -214,7 +213,7 @@ async function runBlocks(cards, { auto }) {
   }
   if (!results.length) results.push({ tool: 'parse', args: '', error: 'The tool block contained no commands. Put one command per line (see the brief).' });
   const notes = takeInbox('lead'); if (notes) results.unshift({ tool: 'messages', args: '', output: notes, summary: 'notes' });
-  const msg = resultsMessage(S.project.id, results, S.settings.resultBudget === 14000 ? 40000 : S.settings.resultBudget);
+  const msg = resultsMessage(S.project.id, results, S.settings.resultBudget, 'lead:' + A.chatPath());
   if (S.paused) { // paused while these ran: they go when the lead is resumed
     S.project.heldResults = msg; save();
     for (const c of cards) { c.sig = null; drawCard(c); }
@@ -231,6 +230,11 @@ async function runBlocks(cards, { auto }) {
     }
   }
   for (const c of cards) { c.sent = true; c.sig = null; drawCard(c); }
+  // a long chat costs every later round its whole history: past the limit, carry on in a fresh chat with a handover
+  if (auto && S.settings.freshChat && (S.project.chatChars || 0) > S.settings.freshChatChars && !HUB.isAgentChat()) {
+    const ok = await HUB.newLeadChat({ hard: false, carry: msg, reason: 'auto' }).catch(() => false);
+    if (ok !== false) return;
+  }
   enqueue(msg);
 }
 
@@ -260,6 +264,7 @@ function delivered(ob) {
 }
 function enqueue(text) {
   S.lastEnqueue = Date.now();
+  S.project.chatChars = (S.project.chatChars || 0) + text.length; S.project.chatRounds = (S.project.chatRounds || 0) + 1;
   S.project.outbox = { text, path: A.chatPath(), baseline: A.resultBubbleCount(S.project.id), lastId: lastMsgId(), tries: 0, next: 0, at: Date.now() };
   save();
   sendLog('queued ' + text.length + ' chars');
@@ -353,7 +358,7 @@ async function scan() {
       if (card.host.nextElementSibling !== b.el || !card.host.isConnected) b.el.before(card.host);
       if (!b.el.hasAttribute('data-dc-hidden')) b.el.setAttribute('data-dc-hidden', '');
       card.msgId = msgId;
-      if (b.text !== card.raw) { card.raw = b.text; card.key = key; card.changed = now; card.parsed = parseBlock(b.text); card.final = false; }
+      if (b.text !== card.raw) { S.project.chatChars = (S.project.chatChars || 0) + Math.max(0, b.text.length - (card.raw || '').length) * 3; card.raw = b.text; card.key = key; card.changed = now; card.parsed = parseBlock(b.text); card.final = false; }
       if (firstScan) S.seenAtLoad.get(path).add(key);
       const ran = S.project.ran[card.key];
       if (ran && card.state !== 'running') { card.state = 'done'; card.results = ran.results; }
@@ -420,7 +425,7 @@ function autoRespond(last, all, now) {
     if (!results.length) { for (const c of mine) { delete S.project.ran[c.key]; c.state = 'ready'; } return; }
     st.resent = (st.resent || 0) + 1; st.at = now; save();
     sendLog('resending results for the newest reply (' + st.resent + ')');
-    enqueue(resultsMessage(S.project.id, results, S.settings.resultBudget === 14000 ? 40000 : S.settings.resultBudget));
+    enqueue(resultsMessage(S.project.id, results, S.settings.resultBudget, 'lead:' + A.chatPath()));
     return;
   }
   // no tool block in the reply

@@ -21,6 +21,7 @@ done
 [ -n "$KSC" ] && t kbtab env KSC="$KSC" node test/kbtab.mjs
 t zip node test/zip.mjs
 t gamedata node test/gamedata.mjs
+t lean node test/lean.mjs
 [ -n "$KSC" ] && t format-board env KSC="$KSC" node test/format-board.mjs
 # engine suites (need the binary and the compiler)
 if [ -n "$BIN" ] && [ -n "$CLANG" ] && [ -n "$CXXFILT" ] && [ -n "$SYSROOT" ]; then

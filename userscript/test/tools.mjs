@@ -100,6 +100,11 @@ int GetBackerTierRank(BackerTier t) { return (int)t + 1; }
   ok(/"inputsTabPanel"[\s\S]*"consumerPricesTabPanel"|"consumerPricesTabPanel"[\s\S]*"inputsTabPanel"/.test(inl.output) && /\* "inputsTabPanel"/.test(inl.output), 'inline: tab panel names recovered from short-string stores');
   const { screenIndex } = await import('../src/inlinestrings.js');
   ok(screenIndex(eng.images.get('main') || eng.target)('buying_plinth.json') === 'turbulenz::boundless::BuyingPlinthScreen', 'screenIndex: buying_plinth.json -> BuyingPlinthScreen');
+  const ds = await tools.dossier({ args: 'BuyingPlinthScreen' });
+  ok(/bases: .*InteractionScreen[\s\S]*\+0x1f8 8B .*inputsTabPanel: ScrollController\*[\s\S]*sends: .*SellItemsInBuyingPlinth \(0x33, 7 B\) from ProcessBuyingButton[\s\S]*methods: /.test(ds.output), 'dossier: a class in one round');
+  const sy = await tools.study({ args: 'tb::BuyingPlinthScreen::PreSetup' });
+  ok(/call ScrollController::ScrollController\(…\)/.test(sy.output) && /; "consumerTabPanel"/.test(sy.output) && /called by/.test(sy.output) && !/__ZN9turbulenz9boundless16ScrollController/.test(sy.output), 'study: named calls, inline strings, tb:: input');
+  const hp = await tools.help({ args: 'dossier' }); ok(/one class in one round/.test(hp.output), 'help: a tool’s description');
   const sd = await tools.senders({ args: 'plinth' });
   ok(/SellItemsInBuyingPlinth\s+7 B\s+10 33\s+code 0x33\s+\+2 Timestamp[\s\S]*sent by BuyingPlinthScreen::ProcessBuyingButton/.test(sd.output), 'senders: command layout and sender');
   const so = await tools.systems({ args: '' });

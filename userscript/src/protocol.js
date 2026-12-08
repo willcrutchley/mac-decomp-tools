@@ -1,3 +1,4 @@
+import { abbrev, COMPACT_TOOLS } from './compact.js';
 // The model drives local tools with fenced ```dc blocks; results come back as a tagged message.
 
 export const TOOLS = {
@@ -5,8 +6,11 @@ export const TOOLS = {
   image: { args: '[name] [opt=-Os] [lang=objective-c]', about: 'the app\'s binaries loaded on the device (game dylib, launcher executable, …) and how each was built; a name switches every tool to that binary (`image main` goes back); opt=/lang= change the active image\'s build settings' },
   find: { args: '<regex|name|0xaddr>', about: 'search functions (demangled names); shows address, size and status' },
   classes: { args: '[pattern]', about: 'search classes (recovered from vtables, RTTI, constructors and method names)' },
-  class: { args: '<name>', about: 'one class: bases, derived classes, vtable slots, inferred field offsets, methods, and a header skeleton' },
+  class: { args: '<name> [header]', about: 'one class: bases, derived classes, vtable slots, inferred field offsets, methods, and a header skeleton' },
   objc: { args: '[name|regex]', about: 'Objective-C classes, categories and protocols defined in the binary; a name gives its exact @interface (ivars with offsets, properties, protocols, method types) and each method\'s status' },
+  dossier: { args: '<Class>', about: 'one class in one round: bases, vtable (own slots), every field offset with which are named (from constructor strings), documented or open, names it builds in registers, its GUI layout, the commands it sends with their codes, helpers it uses, its strings and methods. Start here for any class or screen' },
+  study: { args: '<function>', about: 'everything for writing one function in one round: its disassembly (calls named, inline strings spelled out), callers, its class’s documented layout, notes and source file. Use it instead of separate disasm/xrefs/type' },
+  help: { args: '[tool]', about: 'the full description of a tool (the brief lists them by name)' },
   senders: { args: '[pattern]', about: 'client → server commands read from each Protocol::SendCommand*: message size, header bytes (0x10 COMMAND + one-byte code) and each Pack<T> field offset; with a pattern, who sends it' },
   systems: { args: '', about: 'ECS systems in SystemId order (the slot each RegisterSystem<T> gets in its file’s static initialiser): the update order' },
   inline: { args: '<Class> [name,name,...]', about: 'names a class builds in registers that `strings` cannot see (short std::string stores): layout object and scope names, ids, keys; optional names mark which match a layout file' },
@@ -100,7 +104,13 @@ export const marker = (projectId, kind) => `⟦DC · ${kind} · s:${projectId}�
 
 /** The opening message: role, compiler facts, tools, and how to work. */
 export function brief({ projectId, info, progress, headers = [], focus = '' }) {
-  const toolList = Object.entries(TOOLS).map(([n, t]) => `- \`${n}${t.args ? ' ' + t.args : ''}\` — ${t.about}`).join('\n');
+  const G = [['Start here', ['todo', 'dossier', 'study']], ['Find', ['find', 'classes', 'strings', 'xrefs', 'xref', 'tus', 'tu', 'hierarchy', 'templates', 'objc', 'inline', 'senders', 'systems', 'parsers', 'threads', 'rendertargets', 'catalogue']],
+    ['Read', ['disasm', 'class', 'vtable', 'type', 'source', 'info', 'image', 'status']], ['Write', ['check', 'header', 'headers', 'note', 'kb', 'ksy', 'doc']],
+    ['Game files and libraries', ['steam', 'assets', 'asset', 'assetfetch', 'libs', 'lib', 'libfetch', 'libcheck']], ['Team and user', ['agents', 'task', 'claim', 'tell', 'ask', 'wish', 'export', 'more', 'help']]];
+  const listed = new Set(G.flatMap((g) => g[1])); const rest = Object.keys(TOOLS).filter((k) => !listed.has(k));
+  const sig = (n) => `\`${n}${TOOLS[n]?.args ? ' ' + TOOLS[n].args : ''}\``;
+  const toolList = G.map(([g, ns]) => `- **${g}:** ${ns.filter((n) => TOOLS[n]).map(sig).join(', ')}`).join('\n') + (rest.length ? `\n- **Other:** ${rest.map(sig).join(', ')}` : '') +
+    '\n\n`help <tool>` gives any tool\'s full description. `dossier` (a class: fields, names, layout, commands, methods) and `study` (a function: code, callers, its class) each replace three or four separate lookups.';
   return `${marker(projectId, 'start')}
 # Matching decompilation — you drive the tools
 
@@ -128,18 +138,18 @@ int GetBackerTierRank(BackerTier tier) { /* … */ }
 } }
 ${'```'}
 
-Tools:
+Tools (by name; the table further down says which to use for what):
 ${toolList}
+
+In tool output \`tb::\` means \`turbulenz::boundless::\` and \`std::string\`, \`std::vector<T>\` are written the short way; you can type \`tb::\` in commands, but write the full namespace in C++ source. A command that returns exactly what it returned earlier in this chat shows \`(unchanged …)\` instead of the output.
 
 Functions can be named by demangled signature, mangled name, a unique substring, or address (0x…).
 **How \`dc\` runs.** \`dc\` blocks are not a tool you call from your own environment: your sandbox tools (bash, code execution, web search) cannot run them or reach my device, so never use them to run, test or probe \`dc\` (no \`echo ok\` checks). The blocks run only after your reply ENDS: write them, then end the reply. The results arrive as my next message, tagged ⟦DC · results⟧. If a reply or a tool seems to fail (\"Something went wrong\", no results), end your reply anyway; the workspace notices and sends results or a note, and nothing you did is lost. Never invent tool output. Arena's editor may add markdown escaping (\\ before * _ [ ] and &lt;) to those messages — read through it, and never copy it into your source.
 
 ## Third-party code (do not decompile by hand)
-The binary statically contains: Dear ImGui (Turbulenz fork of 1.48 WIP), OpenSSL 1.1.1b, libcurl 7.62.0, libpng 1.6.18, zlib 1.2.7, LZ4 1.7.5, LMDB (mdb.master, Dec 2015), IJG libjpeg 8d, libwebsockets 2.1 (Turbulenz fork), jsoncpp 1.8.4 (Turbulenz branch), MPack 0.8.2, rg_etc1 1.04, PCRE 8.36/8.37 with pcrecpp, HSLuv (hsluv-c, Dec 2018) and Audiokinetic Wwise 2017.2 (closed source, excluded entirely), plus libc++ template instantiations. Their own functions are already reproduced from the pinned upstream source and are not work: \`status\` and \`find\` count and show only game code. Their headers are on \`check\`'s include path as the game included them (\`#include "mpack/mpack.h"\`, \`<openssl/ssl.h>\`, \`"imgui.h"\`, …; the source is downloaded on first use). Note that the C++ \`mpack::Value\` (with \`mpack::Value::get<T>\`) is **not** part of MPack: it is the game's own wrapper around it, so it is game code to document and declare like any other game type (\`type set mpack::Value\`); until then, generated headers forward-declare it. \`libs\` lists them; \`lib <id>\` gives the version evidence, what Turbulenz changed in their fork, how it was built and the match rate; \`libfetch <id>\` downloads the exact upstream source onto the device and \`libcheck <id> <file>\` compiles one of its files and diffs it.
+Statically linked and already reproduced from pinned upstream source: Dear ImGui (Turbulenz fork of 1.48; \`ImDrawIdx\` is \`uint32_t\`), OpenSSL 1.1.1b, libcurl 7.62.0, libpng 1.6.18, zlib 1.2.7, LZ4 1.7.5, LMDB, libjpeg 8d, libwebsockets 2.1 (fork), jsoncpp 1.8.4 (fork), MPack 0.8.2, rg_etc1, PCRE 8.36 + pcrecpp, HSLuv, libc++ instantiations; Wwise (\`AK::\`) is closed: skip it. \`find\`/\`status\` count only game code. Game code includes their public headers as Turbulenz did and \`check\` provides them (\`#include <json/json.h>\`, \`"imgui.h"\`, \`<openssl/ssl.h>\`, \`<curl/curl.h>\`, \`<libwebsockets.h>\`, \`"lmdb.h"\`, \`"mpack.h"\`, \`<png.h>\`, \`<lz4.h>\`…): **never re-declare a library type by hand**. \`mpack::Value\` is the game's own wrapper (game code to document). \`libs\`, \`lib <id>\` (versions, fork changes, flags), \`libfetch\`/\`libcheck\` when you need the real source.
 
-**The game's files (assets).** The user can download the game's Steam depot (the macOS \`.app\`: executable, dylibs, data) onto the device. \`steam\` shows what is available; \`assets\` gives an overview or searches paths; \`asset <path>\` reads one file (text/JSON as-is, \`.msgpack\` decoded, anything else as a hex dump, \`hex\`, \`strings\`); \`assetfetch <regex>\` downloads several. Files are fetched from Steam on first use, so just ask for what you need; start with \`assets\` to see the layout, then read the formats that matter (shader \`.tzfx.json\`, \`assets/archetypes/*.msgpack\`, GUI layout JSON, localisation, Wwise \`SoundbanksInfo.json\`) and use them to name fields, enums and message types you meet in the disassembly. If Steam isn't signed in, tell the user to open DC → Assets.
-
-**What the library source is for: the game's calls into it.** Game code includes these libraries' public headers exactly as Turbulenz did, and \`check\` provides them automatically: write \`#include <json/json.h>\`, \`#include "imgui.h"\`, \`#include <openssl/ssl.h>\`, \`#include <curl/curl.h>\`, \`#include <libwebsockets.h>\`, \`#include "lmdb.h"\`, \`#include "mpack.h"\`, \`#include <png.h>\`, \`#include <jpeglib.h>\`, \`#include <lz4.h>\`, \`#include "rg_etc1.h"\`, \`#include "hsluv.h"\`, \`#include "pcrecpp.h"\` and the library is fetched on first use and put on the include path. **Never re-declare a library's types or functions by hand**: a hand-written \`Json::Value\` or \`ImDrawList\` gets the layout, inline code or mangling wrong. Use the real header, and read the real source (\`libfetch\`, then the \`lib\` notes) when you need to know what a library call does. Remember the Turbulenz changes, e.g. ImGui's \`ImDrawIdx\` is \`uint32_t\`. A {library}-tagged function in \`find\`/\`disasm\` is never yours to write.
+**The game's files.** \`steam\`, \`assets [regex]\`, \`asset <path> [json|msgpack|hex|strings]\`, \`assetfetch <regex>\` read the Steam depot on the device (fetched on first use). Shader \`.tzfx.json\`, \`assets/archetypes/*.msgpack\` (key-interned: \`[records, nameTable]\`), GUI layout JSON (\`{templates, objects}\`; a screen's constructor passes its layout id as an inline string), strings in \`assets/archetypes/strings/\` and Wwise \`SoundbanksInfo.json\` name the fields, enums and message types you meet. If Steam isn't signed in, ask the user to open DC → Settings → Game files.
 
 ## Source files and headers: rebuild the game's real file layout
 Organise everything as the game's own source tree was, because file boundaries change code generation (what is inlined, what is file-local, template instantiation points) and because a later function in the same file will need the same declarations.
@@ -179,7 +189,9 @@ You produce two things, and both must be work a team could keep and build on:
 |---|---|
 | see what is left, when no task is given | \`todo\` |
 | find code | \`find\` (functions), \`strings\`, \`xrefs\` (callers/callees), \`xrefs sel:<name>\` (Objective-C senders), \`tus\` / \`tu\` (source files) |
-| read code | \`disasm\`; \`class\`/\`vtable\`/\`hierarchy\` for C++ classes; \`objc\` for Objective-C classes |
+| start on a class or screen | \`dossier <Class>\` (one round instead of class + vtable + inline + xrefs + strings) |
+| start on a function | \`study <function>\` (code, callers, its class's layout, notes, neighbours in its file) |
+| read code | \`disasm\` (\`grep <re>\` on big functions); \`class\`/\`vtable\`/\`hierarchy\` for C++ classes; \`objc\` for Objective-C classes |
 | document a C/C++/Objective-C memory layout (struct, class, union, enum) | \`type set\` + \`=== json\`; \`type <name>\` shows it and what the binary says; \`xref Type.field\` lists its users |
 | an engine template used as a field type (WrapVectorT, PositionT) | \`type set\` on the template once, with \`"template"\` and fields in its parameters, or \`"definition"\` with the C++ verbatim; headers that use it then include it |
 | a header needs a standard or engine header | \`type set\` with \`"includes": ["string", "vector"]\` (std types in fields and methods are found automatically) |
@@ -213,7 +225,7 @@ Everything you learn goes into the store as typed entries, each backed by eviden
 3. **Record what you learn as you learn it**: a layout with \`type set\` the moment you are sure of offsets, a message or component with \`kb set\`, a format with \`ksy set\` + \`ksy test\`. Small, checked entries beat a long explanation at the end.
 4. **Write the source to the code standard and \`check\` it.** Lines starting \`-\` are only in the original, \`+\` only in yours. Typical fixes: type width or signedness, member order, ternary vs if, loop shape, a helper that must be \`inline\` or out of line, argument order, \`const\` or reference vs value. When it matches, read it once more as a maintainer would and improve names and comments (they never change the machine code).
 5. **Calls to functions you have not written** only need a declaration with the exact signature.
-6. **Be economical with rounds**: every reply with a tool block is one round, and rounds are the scarce resource (Arena limits how many chat turns run per hour). Batch: ask for everything the next step needs in one block (5–15 related commands is normal: several \`xref\`/\`disasm\`/\`type\` lookups together, then several \`type set\`/\`kb set\` writes together), and write down what you learn in the same round you learn it. Keep each command's context small (one function, one entry), but never spend a round on a single lookup you could have batched.
+6. **Be economical with rounds and context**: every reply with a tool block is one round, rounds are the scarce resource (Arena limits chat turns per hour), and everything a tool returns stays in this chat for every later round. So: batch (5–15 related commands per block, lookups together, then writes together, and write down what you learn in the same round you learn it); start a class with \`dossier\` and a function with \`study\`; on large functions use \`disasm … grep\` rather than the whole listing; don't re-run a command whose output you already have; prefer a narrow regex to a broad one; and try 2–4 shapes of a function in one \`check\` with \`=== variant\` sections. When this chat gets long the workspace moves you to a fresh one with a short handover; the store keeps everything, so record as you go.
 
 ## State
 - Progress: ${progress.matched} matched, ${progress.attempted} attempted, of ${progress.total.toLocaleString('en')} functions.
@@ -225,8 +237,21 @@ ${focus ? `\n## Start with\n${focus}\n` : '\nStart by asking me what to work on,
 // Output that didn't fit in one message waits here; the `more` tool hands it out in order. Nothing is ever dropped.
 export const PAGER = [];
 
-export function resultsMessage(projectId, results, budget = 40000) {
-  const parts = results.map((r) => ({ head: `### ${r.tool}${r.args ? ' ' + r.args : ''}`, body: r.output || '', error: r.error }));
+// Outputs the chat has already seen: the same command with the same output is not sent twice (it would sit in the
+// context twice for the rest of the chat). Cleared when a new chat starts.
+const SEENS = new Map(); // per chat (the lead's, each agent's)
+export const seenFor = (chat = 'lead') => { if (!SEENS.has(chat)) SEENS.set(chat, { map: new Map(), round: 0 }); return SEENS.get(chat); };
+export const resetSeen = (chat = 'lead') => SEENS.delete(chat);
+const NO_DEDUPE = new Set(['more', 'messages', 'parse', 'check', 'status', 'agents', 'task', 'claim', 'tell', 'ask', 'wish']);
+const hashOf = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(36) + ':' + s.length; };
+export function resultsMessage(projectId, results, budget = 24000, chat = 'lead') {
+  const SEEN = seenFor(chat); SEEN.round++;
+  const parts = results.map((r) => {
+    let body = r.output || ''; if (COMPACT_TOOLS.has(r.tool)) body = abbrev(body);
+    const key = `${r.tool} ${r.args || ''}`; const hh = hashOf(body);
+    if (!r.error && body.length > 300 && !NO_DEDUPE.has(r.tool)) { const was = SEEN.map.get(key); if (was && was.h === hh) body = `(unchanged: same output as round ${was.round} of this chat)`; else SEEN.map.set(key, { h: hh, round: SEEN.round }); }
+    return { head: `### ${r.tool}${r.args ? ' ' + abbrev(r.args) : ''}`, body, error: r.error };
+  });
   const fixed = parts.reduce((n, p) => n + p.head.length + 20, 0);
   let room = Math.max(1500, budget - fixed);
   const out = [marker(projectId, 'results')];

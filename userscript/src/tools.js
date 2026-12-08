@@ -1,5 +1,7 @@
 // Execute dc commands against the engine and the project. Each returns {output, summary, data}.
-import { inlineNamesOf } from './inlinestrings.js';
+import { inlineNamesOf, inlineStrings, fieldsFromInlineNames } from './inlinestrings.js';
+import { disasmLine, expandArgs } from './compact.js';
+import { TOOLS } from './protocol.js';
 import { senders, commandCode, systemOrder } from './protomap.js';
 import { threadEntries } from './threadmap.js';
 import { renderTargetOwners } from './rendermap.js';
@@ -290,7 +292,10 @@ export function makeTools(ctx) {
       { const lid = libOf(f); if (lid === 'std' || lid === 'runtime') head.push(`NOT GAME CODE (${CATEGORY(lid)}): it is produced by the compiler from the game's source and headers, so it is never decompiled or checked on its own. Work on the game function that uses it instead.`); else if (lid) { const L = libById(lid); const rep = libReproduced(f.name); head.push(`LIBRARY CODE: ${L.name} ${L.version}. ${rep ? `Already reproduced byte-for-byte from the upstream source (${libManifest()[lid]?.build || 'offline build'}).` : 'Not reproduced exactly yet (its build options differ from what was tried).'} Do not hand-decompile it${L.archive ? `: its upstream source is public (run \`libfetch ${lid}\` then \`libcheck ${lid} <file>\`)` : '; its source is not public'}. Run \`lib ${lid}\` for details.`); } }
       if (f.aliases?.length) head.push('aliases: ' + f.aliases.join(', '));
       if (st?.note) head.push('note: ' + st.note);
-      const body = ins.map((i) => `${('+' + i.off.toString(16)).padStart(6)}  ${i.text}`);
+      // calls by name, and the short strings the compiler builds in registers spelled out where they are used
+      let strs = []; try { strs = inlineStrings(ins); } catch {}
+      const sAt = new Map(strs.map((x) => [x.off, x.text]));
+      const body = ins.map((i) => `+${i.off.toString(16)} ${disasmLine(t, i.text)}${sAt.has(i.off) ? `   ; "${sAt.get(i.off)}"` : ''}`);
       return { output: head.join('\n') + '\n\n' + body.join('\n'), summary: `${ins.length} instructions`, data: { fn: f.name } };
     },
 
@@ -401,6 +406,60 @@ export function makeTools(ctx) {
       return { output: header + '\n' + lines.join('\n'), summary: `${rows.length} parsers`, data: { rows: rows.map((r) => ({ name: r.name, slot: r.slot && r.slot - 0x20, reads: r.reads, calls: r.calls, loops: r.loops })) } };
     },
 
+    async help({ args }) {
+      // full descriptions on demand, so the brief can list tools by name only
+      const n = (args || '').trim().split(/\s+/)[0];
+      if (!n) return { output: Object.entries(TOOLS).map(([k, v]) => `${k}${v.args ? ' ' + v.args : ''}\n    ${v.about}`).join('\n'), summary: 'all tools' };
+      const v = TOOLS[n]; if (!v) return { output: `No tool "${n}". Tools: ${Object.keys(TOOLS).join(', ')}` };
+      return { output: `${n}${v.args ? ' ' + v.args : ''}\n${v.about}`, summary: n };
+    },
+    async dossier({ args }) {
+      // one class, everything the tools can say about it in one round: bases, vtable, fields (named from constructor
+      // strings, documented, or only observed), names it builds, layout file, commands it sends, GUI strings, methods
+      const t = T(); const q = (args || '').trim(); if (!q) return { output: 'Usage: dossier <Class>' };
+      const db = await CDB(); let c = null; try { c = db.resolve(q); } catch {}
+      const cls = c?.name || t.functions.find((f) => (f.pretty || '').includes(q + '::'))?.pretty?.replace(/::[^:]*\(.*$/, '') || q;
+      const methods = t.functions.filter((f) => (f.pretty || '').startsWith(cls + '::'));
+      if (!methods.length && !c) return { output: `No class "${q}" here (try \`classes ${q}\`).` };
+      const set = new Set(methods.map((f) => f.name)); const out = [`${cls}  (${methods.length} methods, ${methods.reduce((a, f) => a + f.size, 0)} B of code)`];
+      const chain = []; { let cur = c; const seen = new Set(); while (cur?.bases?.length && chain.length < 6) { const b = cur.bases[0].name; if (seen.has(b)) break; seen.add(b); chain.push(b); cur = db.classes.get(b); } }
+      if (chain.length) out.push('bases: ' + chain.join(' › '));
+      const slots = c ? db.slots(c) : []; const own = slots.filter((x) => x.owner === 'own' && !/~/.test(x.text));
+      if (slots.length) out.push(`vtable: ${slots.length} slots; own: ${own.map((x) => `[${x.i}] ${x.text.replace(/^.*::/, '').replace(/\(.*$/, '')}`).join(', ') || 'none'}`);
+      let named = []; try { named = fieldsFromInlineNames(t, cls); } catch {}
+      const docF = (ctx.kb?.resolve?.(cls, 'type')?.data?.fields) || [];
+      const obs = c ? db.fields(c).filter((a) => !a.vptr) : [];
+      const nm = new Map(named.map((f) => [f.off, f])); const dm = new Map(docF.map((f) => [f.off, f]));
+      const fl = obs.slice().sort((a, b) => a.off - b.off).map((a) => { const n = nm.get(a.off), d = dm.get(a.off); return `  +0x${a.off.toString(16)} ${Math.max(1, ...a.sizes)}B ${a.reads}r${a.writes}w${n ? `  ${n.name}: ${n.type} (ctor string in ${n.fn})` : d ? `  ${d.name}: ${d.type || ''} (documented)` : ''}`; });
+      out.push(`fields: ${obs.length} offsets used, ${named.length} named from constructor strings, ${docF.length} documented`);
+      const keep = fl.filter((l) => /\(/.test(l)); const rest = fl.filter((l) => !/\(/.test(l));
+      out.push(...keep, ...rest.slice(0, 24)); if (rest.length > 24) out.push(`  … ${rest.length - 24} more unnamed offsets (\`class ${cls.replace(/^.*::/, '')}\` lists them all)`);
+      let names = new Map(); try { names = inlineNamesOf(t, cls); } catch {}
+      if (names.size) out.push(`names built in registers (${names.size}): ` + [...names.keys()].sort().join(', '));
+      const lay = ctx.kb?.list?.('layout')?.find((l) => l.data?.screen === cls);
+      if (lay) out.push(`layout: ${lay.name} (${lay.data.objects ?? '?'} objects; ${[...names.keys()].length ? 'names above that are object names are looked up by the code' : ''})`);
+      const sends = new Map(); const helpers = new Map();
+      for (const f of methods) for (const k of t.callees(f)) { const p = t.pretty(k.name) || ''; const m = /Protocol::SendCommand(\w+)\(/.exec(p); if (m) sends.set(m[1], [...(sends.get(m[1]) || []), f.pretty.replace(/\(.*$/, '').replace(/^.*::/, '')]); const hp = /boundless::(\w+helpers)::/.exec(p); if (hp) helpers.set(hp[1], (helpers.get(hp[1]) || 0) + 1); }
+      if (sends.size) { const sl = senders(t); out.push('sends: ' + [...sends].map(([n, by]) => { const r = sl.find((x) => x.name === n); const cc = r ? commandCode(r) : null; return `${n}${cc != null ? ' (0x' + cc.toString(16) + ', ' + r.size + ' B)' : ''} from ${[...new Set(by)].join('/')}`; }).join('; ')); }
+      if (helpers.size) out.push('uses: ' + [...helpers].sort((a, b) => b[1] - a[1]).map(([n, k]) => `${n}×${k}`).join(', '));
+      const strs = t.xrefs?.strings; if (strs) { const idx = new Set(methods.map((f) => t.functions.indexOf(f))); const g = Object.entries(strs).filter(([k, v]) => v.some((i) => idx.has(i))).map(([k]) => k); if (g.length) out.push(`strings (${g.length}): ` + g.slice(0, 20).map((x) => JSON.stringify(x.slice(0, 50))).join(', ')); }
+      out.push('methods: ' + methods.slice().sort((a, b) => a.addr - b.addr).map((f) => `${f.pretty.replace(/\(.*$/, '').replace(/^.*::/, '')} ${f.size}B${ctx.project.fns[f.name]?.status === 'matched' ? ' ✓' : ''}`).join(', '));
+      return { output: out.join('\n'), summary: `${cls.replace(/^.*::/, '')}: ${methods.length} methods, ${named.length} fields named` };
+    },
+    async study({ args }) {
+      // everything needed before writing one function, in one round: its code (calls named, inline strings spelled
+      // out), who calls it, its class's fields, what the store already says, and its neighbours in the source file
+      const t = T(); const f = t.resolveFunction((args || '').trim());
+      const out = [];
+      const d = await tools.disasm({ args: f.name }); const lines = d.output.split('\n');
+      out.push(lines.length > 320 ? lines.slice(0, 300).join('\n') + `\n… ${lines.length - 300} more lines (\`disasm ${f.name} grep <pattern>\` for the rest)` : d.output);
+      try { const x = await ensureXrefs(); const by = (x.callers[f.name] || []).map((k) => t.functions[k]?.pretty?.replace(/\(.*$/, '')).filter(Boolean); out.push(`\ncalled by (${by.length}): ${by.slice(0, 12).join(', ') || 'none direct (virtual or a callback)'}`); } catch {}
+      const cls = (f.pretty || '').replace(/\(.*$/, '').split('::').slice(0, -1).join('::');
+      if (cls) { try { const ty = await tools.type({ args: cls }); const tl = ty.output.split('\n'); const cut = tl.findIndex((l) => /^=== json/.test(l)); out.push('\n' + tl.slice(0, Math.min(cut > 0 ? cut : 28, 28)).join('\n')); } catch {} }
+      const notes = ctx.project.fns[f.name]?.note; if (notes) out.push('\nnote: ' + notes);
+      try { const { byFn } = tuMap(); const tu = byFn.get(t.functions.indexOf(f)); if (tu) { const g = tu.game; const i = g.indexOf(f); const near = g.slice(Math.max(0, i - 3), i + 4).map((x) => (x === f ? '» ' : '') + x.pretty.replace(/\(.*$/, '').split('::').slice(-2).join('::') + (ctx.project.fns[x.name]?.status === 'matched' ? ' ✓' : '')); out.push(`\nfile: ${tu.path || tu.file} (${g.length} game functions); around it: ${near.join(', ')}`); } } catch {}
+      return { output: out.join('\n'), summary: `${f.pretty?.replace(/\(.*$/, '').split('::').pop()}: code, callers, class` };
+    },
     async senders({ args }) {
       // client → server commands: size, header bytes (0x10 + command code) and packed fields, from each SendCommand*
       const t = T(); const pat = (args || '').trim().toLowerCase(); const x = await ensureXrefs();
@@ -689,6 +748,8 @@ export function makeTools(ctx) {
 
     async class({ args }) {
       const db = await CDB(); const t = T();
+      // `class X header` adds the header skeleton (it repeats the fields as C++, so only on request)
+      const wantHeader = /\s+header\s*$/.test(args || ''); args = (args || '').replace(/\s+header\s*$/, '');
       if (t.objc().classes.some((x) => x.name === (args || '').trim())) return tools.objc({ args });
       const c = db.resolve(args || '');
       const anc = db.ancestors(c), desc = db.descendants(c);
@@ -705,7 +766,7 @@ export function makeTools(ctx) {
         if (!ms.length) continue;
         out.push(`${label} (${ms.length}):\n` + ms.slice(0, 80).map((m) => { const f = t.fnByName.get(m.fn); return `  ${f ? hex(f.addr) : ''} ${String(m.size).padStart(5)} B  ${m.virtual ? 'virtual ' : ''}${m.name}(${m.params})${m.cv ? ' ' + m.cv : ''}${statusOf(f || {}) ? '  [' + statusOf(f) + ']' : ''}`; }).join('\n') + (ms.length > 80 ? `\n  … ${ms.length - 80} more` : ''));
       }
-      out.push('starting point for a header:\n' + db.skeleton(c));
+      out.push(wantHeader ? 'starting point for a header:\n' + db.skeleton(c) : `(a header skeleton: \`class ${c.name.replace(/^turbulenz::boundless::/, 'tb::')} header\`; to document it, \`type set\`)`);
       return { output: out.join('\n\n'), summary: `${c.methods.length} methods` };
     },
 
@@ -763,6 +824,7 @@ export function makeTools(ctx) {
   };
   Object.assign(tools, makeAssetTools());
   if (ctx.kb) Object.assign(tools, makeKbTools({ ctx, T, CDB, tuMap, isGame, libOf, line, statusOf, tools, xrefIndex: ensureXrefs, libHeadersFor }).tools);
+  for (const [k, fn] of Object.entries(tools)) if (typeof fn === 'function') tools[k] = (o = {}) => fn.call(tools, { ...o, args: expandArgs(o.args) });
   return tools;
 }
 

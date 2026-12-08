@@ -94,9 +94,9 @@ function handover() {
  * Open a new Arena Agent chat for the lead and switch this tab to it. `hard`: first remove all agent work (back to
  * the first scan), the extra agents, tasks, claims, notes and questions; the tool wishes are kept.
  */
-async function newLeadChat({ hard = false } = {}) {
-  const t = S.engine?.target; if (!t) return toast('Load the binary first.');
-  if (!(await helperReady())) return toast('Needs the page helper script (mac-decomp-page.user.js) to open a new chat.');
+async function newLeadChat({ hard = false, carry = '', reason = '' } = {}) {
+  const t = S.engine?.target; if (!t) { toast('Load the binary first.'); return false; }
+  if (!(await helperReady())) { if (reason !== 'auto' || !S.warnedHelper) toast('Needs the page helper script (mac-decomp-page.user.js) to open a new chat.'); S.warnedHelper = true; return false; }
   try {
     S.paused = true;
     if (hard) {
@@ -105,10 +105,10 @@ async function newLeadChat({ hard = false } = {}) {
       saveAgents();
     }
     const lead = agentById('lead');
-    const text = brief({ projectId: S.project.id, info: t.info(), progress: S.project.progress(gameTotal(t)), headers: Object.keys(S.project.headers), focus: '' }) + (AG.list.length > 1 ? roleBrief(lead) : '') + (hard ? '' : handover());
+    const text = brief({ projectId: S.project.id, info: t.info(), progress: S.project.progress(gameTotal(t)), headers: Object.keys(S.project.headers), focus: '' }) + (AG.list.length > 1 ? roleBrief(lead) : '') + (hard ? '' : handover()) + (carry ? `\n\n## The results of your last round (from the previous chat)\n${carry.replace(/^⟦DC[^\n]*\n/, '').slice(0, 9000)}${carry.length > 9000 ? '\n… (cut; run again what you need)' : ''}` : '');
     toast(hard ? 'Reset done; opening a new chat for the lead…' : 'Opening a new chat for the lead…');
     const { chatId } = await createChat(text);
-    S.project.outbox = null; S.project.autoSteps = 0; S.nudges = 0; saveProject(S.project, true);
+    S.project.outbox = null; S.project.autoSteps = 0; S.nudges = 0; S.project.chatChars = text.length; S.project.chatRounds = 0; S.project.chats = (S.project.chats || 0) + 1; saveProject(S.project, true);
     await new Promise((r) => setTimeout(r, 600));
     location.assign('/agent/' + chatId);
   } catch (e) { S.paused = false; toast('Could not open a new chat: ' + (e.message || e)); }
@@ -168,7 +168,7 @@ const agentsApi = {
 function RUNNER_BRIEF(a) { const t = S.engine?.target; return brief({ projectId: S.project.id, info: t.info(), progress: S.project.progress(gameTotal(t)), headers: Object.keys(S.project.headers), focus: '' }) + roleBrief(a); }
 const RUNNER = makeRunner({
   runCmd: (agentId, c) => { if (!S.engine?.target) throw new Error('The binary is not loaded in the workspace yet.'); const t = tools(); if (!t[c.tool]) throw new Error(`Unknown tool "${c.tool}".`); return asActor(agentId, () => t[c.tool]({ args: c.args, sections: c.sections })).then((r) => { (S.project.log ||= []).push({ at: Date.now(), ms: 0, agent: agentId, cmds: [{ tool: c.tool, args: (c.args || '').slice(0, 80), summary: r.summary || '' }] }); if (S.project.log.length > 300) S.project.log.splice(0, S.project.log.length - 300); return r; }); },
-  results: (agentId, list, pager) => { const n = PAGER.length; const m = resultsMessage(S.project.id, list, S.settings.resultBudget === 14000 ? 40000 : S.settings.resultBudget); pager.push(...PAGER.splice(n)); return m; },
+  results: (agentId, list, pager) => { const n = PAGER.length; const m = resultsMessage(S.project.id, list, S.settings.resultBudget, 'agent:' + agentId + ':' + (agentById(agentId)?.chatId || '')); pager.push(...PAGER.splice(n)); return m; },
   parse: (t) => parseBlock(t), isDc: (t, l) => isDcBlock(t, l),
   brief: (a) => RUNNER_BRIEF(a),
   nudge: (n) => nudgeMessage(n),
