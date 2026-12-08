@@ -163,7 +163,7 @@ const MAX_NUDGES = 5; // consecutive AI replies without a tool block that are an
 /** Answer for an AI reply that has no tool block, so the automatic loop never stops on it. */
 function nudgeMessage(n) {
   return [marker(S.project.id, 'results'), '### (no tool block)', '```',
-    `No \`dc\` block in your last reply, so nothing ran (${n}/${MAX_NUDGES}). Carry on: end your reply with a \`dc\` block; it runs on my device after the reply ends.`,
+    `No \`dc\` block in your last reply, so nothing ran (${n}/${MAX_NUDGES}). Carry on: end your reply with a \`dc\` block holding every command you can already foresee needing; it runs on my device after the reply ends.`,
     '```'].join('\n');
 }
 

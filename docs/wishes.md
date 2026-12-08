@@ -64,3 +64,6 @@ Still wanted:
 - Fields set by plain stores after a `Pack<T>` (TogglePlinthAdvertise is 8 bytes but only the timestamp is found).
 - Command ↔ message link: the store has COMMAND_SELL_ITEMS_IN_BUYING_PLINTH messages; join them to `senders` by name.
 - Template resolver for layouts, and the reader of each data table (no file names in the string table).
+
+## 0.27.1 pass
+- Brief rule 6 now asks for work packages: plan the whole stretch, 10-25 commands per block, 3-5 targets per round, notes written in the round that found them, one line between blocks. The no-block nudge asks for every command the agent can foresee.

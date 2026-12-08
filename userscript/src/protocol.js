@@ -225,7 +225,14 @@ Everything you learn goes into the store as typed entries, each backed by eviden
 3. **Record what you learn as you learn it**: a layout with \`type set\` the moment you are sure of offsets, a message or component with \`kb set\`, a format with \`ksy set\` + \`ksy test\`. Small, checked entries beat a long explanation at the end.
 4. **Write the source to the code standard and \`check\` it.** Lines starting \`-\` are only in the original, \`+\` only in yours. Typical fixes: type width or signedness, member order, ternary vs if, loop shape, a helper that must be \`inline\` or out of line, argument order, \`const\` or reference vs value. When it matches, read it once more as a maintainer would and improve names and comments (they never change the machine code).
 5. **Calls to functions you have not written** only need a declaration with the exact signature.
-6. **Be economical with rounds and context**: every reply with a tool block is one round, rounds are the scarce resource (Arena limits chat turns per hour), and everything a tool returns stays in this chat for every later round. So: batch (5–15 related commands per block, lookups together, then writes together, and write down what you learn in the same round you learn it); start a class with \`dossier\` and a function with \`study\`; on large functions use \`disasm … grep\` rather than the whole listing; don't re-run a command whose output you already have; prefer a narrow regex to a broad one; and try 2–4 shapes of a function in one \`check\` with \`=== variant\` sections. When this chat gets long the workspace moves you to a fresh one with a short handover; the store keeps everything, so record as you go.
+6. **Do as much work per round as you can**: every reply with a tool block is one round, rounds are the scarce resource (Arena limits chat turns per hour), and everything a tool returns stays in this chat for every later round. Treat each round as a work package, not a step:
+   - **Plan, then fire it all.** Before writing a block, list everything the next stretch of work needs and put all of it in one block: 10–25 commands is normal, 3 should be rare.
+   - **Take 3–5 targets per round**: \`dossier\`/\`study\` all of them, then attempt, \`check\` and \`note\`/\`save\` each in the same block.
+   - **Write as you learn.** \`note\`, \`rename\`, \`save\`, \`claim\` go in the block that produced the finding; never spend a round on bookkeeping alone.
+   - **Hedge in one round:** 2–4 shapes of a function in one \`check\` with \`=== variant\` sections.
+   - **Read narrowly:** \`disasm … grep\` on big functions, narrow regexes, never re-run a command whose output you have.
+   - **Say little between blocks:** one line on what the block is for, then the block.
+   When this chat gets long the workspace moves you to a fresh one with a short handover; the store keeps everything, so record as you go.
 
 ## State
 - Progress: ${progress.matched} matched, ${progress.attempted} attempted, of ${progress.total.toLocaleString('en')} functions.
