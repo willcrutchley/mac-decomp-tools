@@ -74,3 +74,12 @@ Still wanted:
 - New store kinds `term` and `tour`.
 - `Class::method` without the namespace now resolves to the method, not its lambdas.
 - Next: the workspace screens for Atlas, File story, Vtable map, Field map and Control flow; mddoc in the export zip; per-method read/write split in `fieldmap`.
+
+## 0.29.0 pass: algorithms on the device
+- Fingerprints (engine/src/fingerprint.js): every game function normalised and MinHashed; identical twins, lookalikes by shape, recurring blocks.
+- Field types from call prototypes (engine/src/typeflow.js): field types voted from the parameters of the functions each field is passed to, embedded objects, sizes from runs.
+- Diagnosis (engine/src/diagnose.js): check names the kind of difference (order, registers, tail call, calls, offsets, frame) with the usual fix.
+- Permuter (engine/src/permute.js): after a close check, the harness compiles source rewrites on the device and reports the best.
+- Proactive context: the first disasm/cfg/calltree/check of a function in a chat appends what the harness found.
+- Fix: a compiled function shorter than the target no longer reads into the next function of the object.
+- Next: translation memory keyed by block (matched asm block to source lines via our own DWARF), layout checks with -fdump-record-layouts, more permuter rewrites, a decompiler draft lens.

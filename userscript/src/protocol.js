@@ -13,6 +13,8 @@ export const TOOLS = {
   calltree: { args: '<function> [depth=3] [up]', about: 'callees as a tree (functions of other files are leaves; commands sent are marked), or callers with `up`; says when the root is only reached through a vtable' },
   flow: { args: '<CommandName|function>', about: 'how a client command is reached: the caller chain from the entry point to each sender, then each sender\'s calls into other files and the SEND, in code order with offsets' },
   hot: { args: '[pattern] [n=25]', about: 'game functions with the most distinct callers (library code left out); a pattern filters by name or file. Documenting these first makes the most code readable' },
+  similar: { args: '<function>', about: 'functions with identical code (twins) and lookalikes by shape (registers and offsets ignored), matched ones marked, plus the common blocks it shares with many functions' },
+  fieldtypes: { args: '<Class>', about: 'field types read from the prototypes of the functions each field is passed to (votes = call sites), embedded objects, and sizes implied by runs of the same embedded type' },
   vtables: { args: '<BaseClass>', about: 'a matrix of the direct subclasses × vtable slots: who overrides which slot (O), inherits (·) or leaves it pure (P), with each slot\'s name and override count. Shows the methods a new subclass must define' },
   fieldmap: { args: '<Class> [n=30]', about: 'the busiest field offsets × the methods that touch them, with size, reads, writes and known names: a method\'s working set and a field\'s users at a glance' },
   cfg: { args: '<function>', about: 'basic blocks in address order: size, branch targets (↺ = back edge, a loop), the calls in each with commands sent marked and exception cleanup flagged. A map before reading a long disasm' },
@@ -116,7 +118,7 @@ export const marker = (projectId, kind) => `⟦DC · ${kind} · s:${projectId}�
 
 /** The opening message: role, compiler facts, tools, and how to work. */
 export function brief({ projectId, info, progress, headers = [], focus = '' }) {
-  const G = [['Start here', ['todo', 'dossier', 'study']], ['Understand', ['atlas', 'deps', 'calltree', 'flow', 'hot', 'vtables', 'fieldmap', 'cfg', 'wire', 'glossary', 'tour', 'mddoc']], ['Find', ['find', 'classes', 'strings', 'xrefs', 'xref', 'tus', 'tu', 'hierarchy', 'templates', 'objc', 'inline', 'senders', 'systems', 'parsers', 'threads', 'rendertargets', 'catalogue']],
+  const G = [['Start here', ['todo', 'dossier', 'study']], ['Understand', ['atlas', 'deps', 'calltree', 'flow', 'hot', 'similar', 'fieldtypes', 'vtables', 'fieldmap', 'cfg', 'wire', 'glossary', 'tour', 'mddoc']], ['Find', ['find', 'classes', 'strings', 'xrefs', 'xref', 'tus', 'tu', 'hierarchy', 'templates', 'objc', 'inline', 'senders', 'systems', 'parsers', 'threads', 'rendertargets', 'catalogue']],
     ['Read', ['disasm', 'class', 'vtable', 'type', 'source', 'info', 'image', 'status']], ['Write', ['check', 'header', 'headers', 'note', 'kb', 'ksy', 'doc']],
     ['Game files and libraries', ['steam', 'assets', 'asset', 'assetfetch', 'libs', 'lib', 'libfetch', 'libcheck']], ['Team and user', ['agents', 'task', 'claim', 'tell', 'ask', 'wish', 'export', 'more', 'help']]];
   const listed = new Set(G.flatMap((g) => g[1])); const rest = Object.keys(TOOLS).filter((k) => !listed.has(k));
@@ -206,7 +208,7 @@ You produce two things, and both must be work a team could keep and build on:
 | understand a file or feature | \`deps <file>\`, \`flow <Command>\`, \`hot\`, \`tour\`; \`kb set term\` for each new word |
 | read code | \`disasm\` (\`grep <re>\` on big functions); \`class\`/\`vtable\`/\`hierarchy\` for C++ classes; \`objc\` for Objective-C classes |
 | document a memory layout (struct, class, union, enum) | \`type set\` + \`=== json\`; \`type <name>\` shows it and what the binary says; \`xref Type.field\` lists its users |
-| an engine template used as a field type (WrapVectorT, PositionT) | \`type set\` on the template once, with \`"template"\` and fields in its parameters, or \`"definition"\` with the C++ verbatim; headers that use it then include it |
+| an engine template as a field type | \`type set\` on the template once, with \`"template"\` or \`"definition"\` |
 | declare a class's methods in its generated header | \`type set\` with \`"methods": ["NetworkDevice() noexcept", "void Send(const Packet& p)"]\`; constructors and the destructor the binary defines are declared for you. Never hand-edit a generated header: the next \`type header\` overwrites it |
 | document a **binary file format or network payload** | \`ksy set <name>\` + \`=== ksy\` (a Kaitai spec, required), then \`ksy test <name> <asset>\` on a real file, or on \`hex <bytes>\` you worked out from the code, or \`bin <symbol+off> <len>\` bytes read from the binary (a table in the data section; pointers to strings show as the string); \`ksy enum <name> bin <symbol+off> count=N stride=S\` writes the \`enums:\` block for a table of {value, char* name}; readers and notes with \`kb set format\` |
 | document **JSON or msgpack data** (archetypes, settings, GUI) | \`kb set schema\` with a JSON Schema in \`"schema"\`; read the file with \`asset <path> json\` / \`msgpack\` first |
@@ -218,7 +220,7 @@ You produce two things, and both must be work a team could keep and build on:
 | make code that matches | \`type header <name>\` (headers from the store), then \`check\` + \`=== source\`; \`header\` for hand-written headers |
 | look at the game's files | \`assets\`, \`asset <path> [hex|text|json|msgpack]\` |
 | correct anything already recorded | \`kb set\` (merges), \`kb mv\`, \`kb rm\` |
-| say a tool was missing or got in your way | \`wish <title>\` + \`=== text\` (needed, did instead, cost) |
+| report a missing tool | \`wish <title>\` + \`=== text\` |
 | a decision only the user can make | \`ask yes|text <question>\` |
 
 Words mean one thing here: a **technique** is a rendering effect (\`.tzfx.json\`), a **pass** is a step of the frame, a **format** is a byte layout with a KSY spec, a **schema** is the structure of JSON/msgpack data, a **type** is a memory layout, a **layout** is a GUI layout file, a **message** is a network message, a **command** is a debug console command. Do not use a kind for something else because its name fits loosely.
@@ -244,6 +246,7 @@ Everything you learn goes into the store as typed entries, each backed by eviden
    - **Hedge in one round:** 2–4 shapes of a function in one \`check\` with \`=== variant\` sections.
    - **Read narrowly:** \`disasm … grep\` on big functions, narrow regexes, never re-run a command whose output you have.
    - **Say little between blocks:** one line on what the block is for, then the block.
+   - **Use \`harness:\` lines**: the device's own analysis (twins, lookalikes, field types, rewrites tried).
    When this chat gets long the workspace moves you to a fresh one with a short handover; the store keeps everything, so record as you go.
 
 ## State

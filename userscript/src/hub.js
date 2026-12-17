@@ -108,7 +108,7 @@ async function newLeadChat({ hard = false, carry = '', reason = '' } = {}) {
     const text = brief({ projectId: S.project.id, info: t.info(), progress: S.project.progress(gameTotal(t)), headers: Object.keys(S.project.headers), focus: '' }) + (AG.list.length > 1 ? roleBrief(lead) : '') + (hard ? '' : handover()) + (carry ? `\n\n## The results of your last round (from the previous chat)\n${carry.replace(/^⟦DC[^\n]*\n/, '').slice(0, 9000)}${carry.length > 9000 ? '\n… (cut; run again what you need)' : ''}` : '');
     toast(hard ? 'Reset done; opening a new chat for the lead…' : 'Opening a new chat for the lead…');
     const { chatId } = await createChat(text);
-    S.project.outbox = null; S.project.autoSteps = 0; S.nudges = 0; S.project.chatChars = text.length; S.project.chatRounds = 0; S.project.chats = (S.project.chats || 0) + 1; saveProject(S.project, true);
+    S.project.outbox = null; S.project.autoSteps = 0; S.nudges = 0; S.project.chatChars = text.length; S.project.chatRounds = 0; S.project.harnessSeen = []; S.project.chats = (S.project.chats || 0) + 1; saveProject(S.project, true);
     await new Promise((r) => setTimeout(r, 600));
     location.assign('/agent/' + chatId);
   } catch (e) { S.paused = false; toast('Could not open a new chat: ' + (e.message || e)); }

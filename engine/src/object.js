@@ -73,7 +73,11 @@ export class ObjectFile {
     // linked image (where only some survive). When the target has this function, use its extent.
     let size = fn.size;
     const tf = target?.fnByName?.get(fn.name);
-    if (tf && tf.size > size) size = Math.min(tf.size, sect.size - fnOff);
+    if (tf && tf.size > size) {
+      // …but never into the next global function: a shorter compile (a tail call where the target calls) is a real difference
+      const nextExt = this.defined.find((d) => d.sect === sect.index && d.addr > fn.addr && d.ext);
+      size = Math.min(tf.size, sect.size - fnOff, nextExt ? nextExt.addr - fn.addr : Infinity);
+    }
     const bytes = this.m.u8.subarray(sect.offset + fnOff, sect.offset + fnOff + size);
     const relocFor = (off, len) => {
       const lo = fnOff + off, hi = lo + len;

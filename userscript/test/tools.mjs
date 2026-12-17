@@ -115,6 +115,32 @@ int GetBackerTierRank(BackerTier t) { return (int)t + 1; }
   const cf = await tools.cfg({ args: 'BuyingPlinthScreen::ProcessBuyingButton' }); ok(/90 blocks, 459 instructions[\s\S]*SEND 0x33 SellItemsInBuyingPlinth/.test(cf.output), 'cfg: basic blocks, unique method resolved without the namespace');
   const wr = await tools.wire({ args: 'SetReferencedEntity' }); ok(/\[2\.\.6\] Timestamp  \[7\.\.10\] \? 4 B/.test(wr.output), 'wire: unpacked bytes shown');
   const md = await tools.mddoc({ args: 'buyingplinthscreen.cpp' }); ok(/^# buyingplinthscreen\.cpp[\s\S]*## Classes[\s\S]*```mermaid\nflowchart TD[\s\S]*sequenceDiagram[\s\S]*\+4f2 cmd 0x33 SellItemsInBuyingPlinth[\s\S]*## Open questions/.test(md.output) && md.data.file === 'buyingplinthscreen.md', 'mddoc: a markdown document for a file');
+  // algorithms on the device: fingerprints, field types from call prototypes, diagnosis and the permuter
+  const sm = await tools.similar({ args: 'BuyingPlinthScreen::UpdateScreenInteraction' }); ok(/100% SellingPlinthScreen::UpdateScreenInteraction/.test(sm.output), 'similar: the selling plinth twin is found');
+  const ftp = await tools.fieldtypes({ args: 'BuyingPlinthScreen' }); ok(/\+0x1b0\s+GameWorld\*/.test(ftp.output) && /\+0x1f8\s+ScrollController\*/.test(ftp.output) && /\+0x2b0\s+Inventory \(embedded\)/.test(ftp.output) && /sizeof\(Inventory\) = 0x90/.test(ftp.output), 'fieldtypes: types from call prototypes, embedded objects, sizes from runs');
+  const vi = `namespace turbulenz { namespace boundless {
+struct GameWorld; struct Entity;
+namespace shopplinthhelpers { bool CanModifyPlinth(GameWorld&, const Entity&, const Entity&); }
+struct Ent8 { char pad[0x100]; unsigned short id; };
+struct EntityLike { void* vt; Ent8* data; };
+class Screen { public: virtual ~Screen(); char pad[0x1a8]; };
+class InteractionScreen : public Screen { public: virtual bool ValidateInteraction() const = 0; };
+class BuyingPlinthScreen : public InteractionScreen {
+public:
+  bool ValidateInteraction() const override;
+  GameWorld* m_world; void* m_1b8; const Entity* m_player; char pad1c8[0x10]; const EntityLike* m_plinth;
+};
+bool BuyingPlinthScreen::ValidateInteraction() const {
+  if (!m_plinth || m_plinth->data->id == 0xffff) return false;
+  if (!reinterpret_cast<const char*>(m_world)[0x229]) return true;
+  return shopplinthhelpers::CanModifyPlinth(*m_world, *reinterpret_cast<const Entity*>(m_plinth), *m_player);
+}
+}}
+`;
+  const ck = await tools.check({ args: 'BuyingPlinthScreen::ValidateInteraction', sections: { source: vi } });
+  ok(/tailcall: The target calls shopplinthhelpers::CanModifyPlinth/.test(ck.output) && /harness tried \d+ rewrites: 78\.4% with callee-returns-uint8/.test(ck.output), 'check: diagnosis names the tail call; the permuter finds the callee return type');
+  const dz = await tools.disasm({ args: 'BuyingPlinthScreen::OnTeardown' }); ok(/harness: BuyingPlinthScreen::OnTeardown\n  looks like: CreativePortalScreen::OnTeardown/.test(dz.output), 'proactive: the first disasm of a function brings what the harness found');
+  const dz2 = await tools.disasm({ args: 'BuyingPlinthScreen::OnTeardown' }); ok(!/harness:/.test(dz2.output), 'proactive: only once per chat');
   const hp = await tools.help({ args: 'dossier' }); ok(/one class in one round/.test(hp.output), 'help: a tool’s description');
   const sd = await tools.senders({ args: 'plinth' });
   ok(/SellItemsInBuyingPlinth\s+7 B\s+10 33\s+code 0x33\s+\+2 Timestamp[\s\S]*sent by BuyingPlinthScreen::ProcessBuyingButton/.test(sd.output), 'senders: command layout and sender');

@@ -36,7 +36,7 @@ const S = {
 const fnv = (s) => { let x = 2166136261; for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 16777619); } return (x >>> 0).toString(36); };
 const save = () => saveProject(S.project);
 const tools = () => {
-  const t = makeTools({ engine: S.engine, project: S.project, kb: KBASE, kaitai: KAITAI, save, onProgress: (label, f) => { count('progress redraws'); S.progress = f >= 1 ? null : { label, f }; redrawCards(); drawSheet(); } });
+  const t = makeTools({ engine: S.engine, project: S.project, kb: KBASE, kaitai: KAITAI, get settings() { return S.settings; }, save, onProgress: (label, f) => { count('progress redraws'); S.progress = f >= 1 ? null : { label, f }; redrawCards(); drawSheet(); } });
   return wrapAll('tool ', Object.assign(t, makeAgentTools({ actor: () => CUR_ACTOR, hark: () => (S.settings.harkUrl && S.settings.harkOn?.asks !== false ? HUB.hark : null), needYou: (...x) => HUB.needYou(...x) })));
 };
 // ---- several agents: commands run one at a time, each as the agent that sent it (claims, attribution) ----

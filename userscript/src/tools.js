@@ -5,6 +5,9 @@ import { TOOLS } from './protocol.js';
 import { senders, commandCode, systemOrder } from './protomap.js';
 import { threadEntries } from './threadmap.js';
 import { renderTargetOwners } from './rendermap.js';
+import { FingerprintIndex, lastName } from '../../engine/src/fingerprint.js';
+import { permute } from '../../engine/src/permute.js';
+import { inferFieldTypes, fieldTypesOf, sizesFromRuns, prototype } from '../../engine/src/typeflow.js';
 import { atlasText, depsText, callTreeText, flowText, hotText, glossaryText, tourText, familyOf, vtableMatrixText, fieldMapText, cfgText, wireText, mdDoc } from './doctools.js';
 import { kvGet, kvSet } from './store.js';
 import { PAGER } from './protocol.js';
@@ -108,6 +111,47 @@ export function makeTools(ctx) {
       for (const k of tu.fns) byFn.set(k, tu);
     }
     return (t.tuCache = { tus, byFn, paths });
+  }
+
+  // ---- algorithms that run on the device and feed the agent without being asked
+  const gameFns = () => { const tm = tuMap(); return tm.tus.filter((u) => u.kind === 'game').flatMap((u) => u.game); };
+  const prettyOf = (n) => T().pretty(n) || n;
+  const FPX = () => {
+    const t = T(); if (t.fpIndex) return t.fpIndex;
+    ctx.onProgress?.('Fingerprinting game functions…', 0.05);
+    t.fpIndex = new FingerprintIndex().build(gameFns(), (f) => t.disasm(f), prettyOf, (x) => ctx.onProgress?.('Fingerprinting game functions…', x));
+    ctx.onProgress?.('', 1);
+    return t.fpIndex;
+  };
+  const TYPES = async () => {
+    const t = T(); if (t.fieldVotes) return t.fieldVotes;
+    const db = await CDB();
+    const isClass = (q) => { if (!q || !db.classes.has(q)) return false; const parts = q.split('::'); const last = parts[parts.length - 1] || ''; return /^[A-Z~]/.test(last) || last.includes('<'); };
+    ctx.onProgress?.('Reading field types from call prototypes…', 0.3);
+    t.fieldVotes = inferFieldTypes(gameFns(), (f) => t.disasm(f), prettyOf, isClass);
+    ctx.onProgress?.('', 1);
+    return t.fieldVotes;
+  };
+  const isMatched = (f) => ctx.project.fns[f.name]?.status === 'matched';
+  const shortName = (p) => (p || '').replace(/\(.*$/, '').replace(/turbulenz::boundless::/g, '');
+  /** What the harness found about one function: identical twins, lookalikes (matched ones with their source), idioms, field types. */
+  async function harnessNotes(f, { brief = false } = {}) {
+    const t = T(), out = [];
+    let ix; try { ix = FPX(); } catch { return out; }
+    const tw = ix.twins(f);
+    if (tw.length) out.push(`same code as ${tw.length} other function${tw.length === 1 ? '' : 's'}: ${tw.slice(0, 4).map((g) => shortName(g.pretty) + (isMatched(g) ? ' ✓' : '')).join(', ')}${tw.length > 4 ? ', …' : ''}`);
+    const nn = ix.near(f, { min: 0.6, limit: 6 }).filter((r) => !tw.includes(r.fn));
+    if (nn.length) out.push('looks like: ' + nn.map((r) => `${shortName(r.fn.pretty)} ${Math.round(r.sim * 100)}%${isMatched(r.fn) ? ' ✓' : ''}`).join(', '));
+    const src = [...tw, ...nn.map((r) => r.fn)].find(isMatched);
+    if (src && !brief) { const s = (ctx.project.fns[src.name].source || '').split('\n'); out.push(`matched source of ${shortName(src.pretty)} (start here):\n` + s.slice(0, 14).map((l) => '  ' + l).join('\n') + (s.length > 14 ? `\n  … ${s.length - 14} more lines (\`source ${src.name}\`)` : '')); }
+    const id = ix.idiomsIn(f, (g) => t.disasm(g), prettyOf).slice(0, brief ? 2 : 4);
+    if (id.length) out.push('common blocks here: ' + id.map((x) => `${x.key.split(' ; ').slice(-1)[0].replace(/^call /, '→ ')} (${x.len} ins at +0x${x.at[0].toString(16)}, seen in ${x.fns} functions)`).join('; '));
+    const me = prototype(f.pretty);
+    if (me) { try { const v = await TYPES(); const ft = fieldTypesOf(v, me.qual); if (ft.length) {
+      const used = new Set(t.disasm(f).flatMap((i) => [...(i.text.matchAll(/\[\w+\+0x([0-9a-f]+)\]/g))].map((m) => parseInt(m[1], 16))));
+      const mine = ft.filter((x) => used.has(x.off)); if (mine.length) out.push('field types (from call prototypes): ' + mine.slice(0, 10).map((x) => `+0x${x.off.toString(16)} ${x.type}`).join(', '));
+    } } catch {} }
+    return out;
   }
 
   async function ensureXrefs() {
@@ -444,6 +488,7 @@ export function makeTools(ctx) {
       if (sends.size) { const sl = senders(t); out.push('sends: ' + [...sends].map(([n, by]) => { const r = sl.find((x) => x.name === n); const cc = r ? commandCode(r) : null; return `${n}${cc != null ? ' (0x' + cc.toString(16) + ', ' + r.size + ' B)' : ''} from ${[...new Set(by)].join('/')}`; }).join('; ')); }
       if (helpers.size) out.push('uses: ' + [...helpers].sort((a, b) => b[1] - a[1]).map(([n, k]) => `${n}×${k}`).join(', '));
       const strs = t.xrefs?.strings; if (strs) { const idx = new Set(methods.map((f) => t.functions.indexOf(f))); const g = Object.entries(strs).filter(([k, v]) => v.some((i) => idx.has(i))).map(([k]) => k); if (g.length) out.push(`strings (${g.length}): ` + g.slice(0, 20).map((x) => JSON.stringify(x.slice(0, 50))).join(', ')); }
+      try { const ft = fieldTypesOf(await TYPES(), cls); if (ft.length) { const sz = sizesFromRuns(ft); out.push(`field types from call prototypes (${ft.length}): ` + ft.slice(0, 30).map((x) => `+0x${x.off.toString(16)} ${x.type}${x.others.length ? ' (?)' : ''}`).join(', ') + (sz.size ? `; sizes implied: ${[...sz].map(([k, v]) => `sizeof(${k}) = 0x${v.toString(16)}`).join(', ')}` : '')); } } catch {}
       out.push('methods: ' + methods.slice().sort((a, b) => a.addr - b.addr).map((f) => `${f.pretty.replace(/\(.*$/, '').replace(/^.*::/, '')} ${f.size}B${ctx.project.fns[f.name]?.status === 'matched' ? ' ✓' : ''}`).join(', '));
       return { output: out.join('\n'), summary: `${cls.replace(/^.*::/, '')}: ${methods.length} methods, ${named.length} fields named` };
     },
@@ -458,6 +503,7 @@ export function makeTools(ctx) {
       const cls = (f.pretty || '').replace(/\(.*$/, '').split('::').slice(0, -1).join('::');
       if (cls) { try { const ty = await tools.type({ args: cls }); const tl = ty.output.split('\n'); const cut = tl.findIndex((l) => /^=== json/.test(l)); out.push('\n' + tl.slice(0, Math.min(cut > 0 ? cut : 28, 28)).join('\n')); } catch {} }
       const notes = ctx.project.fns[f.name]?.note; if (notes) out.push('\nnote: ' + notes);
+      try { const h = await harnessNotes(f); if (!(ctx.project.harnessSeen ||= []).includes(f.name)) ctx.project.harnessSeen.push(f.name); if (h.length) out.push('\nharness found:\n' + h.map((l) => '  ' + l).join('\n')); } catch {}
       try { const { byFn } = tuMap(); const tu = byFn.get(t.functions.indexOf(f)); if (tu) { const g = tu.game; const i = g.indexOf(f); const near = g.slice(Math.max(0, i - 3), i + 4).map((x) => (x === f ? '» ' : '') + x.pretty.replace(/\(.*$/, '').split('::').slice(-2).join('::') + (ctx.project.fns[x.name]?.status === 'matched' ? ' ✓' : '')); out.push(`\nfile: ${tu.path || tu.file} (${g.length} game functions); around it: ${near.join(', ')}`); } } catch {}
       return { output: out.join('\n'), summary: `${f.pretty?.replace(/\(.*$/, '').split('::').pop()}: code, callers, class` };
     },
@@ -518,6 +564,27 @@ export function makeTools(ctx) {
       const named = (c) => { const m = new Map(); for (const f of ctx.kb?.resolve?.(c.name, 'type')?.data?.fields || []) m.set(f.off, f.name); try { for (const f of fieldsFromInlineNames(t, c.name)) m.set(f.off, f.name); } catch {} return m; };
       const md = mdDoc({ t, x, tm, db, u, matched: (f) => ctx.project.fns[f.name]?.status === 'matched', purpose: e?.data?.purpose || '', named });
       return { output: md, summary: `${u.file}.md, ${md.length} chars`, data: { file: u.file.replace(/\.\w+$/, '') + '.md', markdown: md } };
+    },
+    async similar({ args }) {
+      const t = T(); const q = (args || '').trim(); if (!q) throw new Error('usage: similar <function>');
+      const f = t.resolveFunction(q); const ix = FPX();
+      const tw = ix.twins(f), nn = ix.near(f, { min: 0.4, limit: 15 }).filter((r) => !tw.includes(r.fn));
+      const out = [`${shortName(f.pretty)} ${f.size} B`];
+      out.push(tw.length ? `identical code (${tw.length}): ` + tw.slice(0, 12).map((g) => shortName(g.pretty) + (isMatched(g) ? ' ✓' : '')).join(', ') : 'identical code: none');
+      out.push(nn.length ? 'lookalikes (shape, ignoring registers and offsets):\n' + nn.map((r) => `  ${String(Math.round(r.sim * 100)).padStart(3)}% ${shortName(r.fn.pretty)} ${r.fn.size} B${isMatched(r.fn) ? ' ✓ matched' : ''}`).join('\n') : 'lookalikes: none above 40%');
+      const id = ix.idiomsIn(f, (g) => t.disasm(g), prettyOf);
+      if (id.length) out.push('common blocks:\n' + id.slice(0, 6).map((x) => `  +0x${x.at[0].toString(16)} ${x.len} ins, in ${x.fns} functions: ${x.key.slice(0, 140)}`).join('\n'));
+      return { output: out.join('\n'), summary: `${tw.length} twins, ${nn.length} lookalikes` };
+    },
+    async fieldtypes({ args }) {
+      const q = (args || '').trim(); if (!q) throw new Error('usage: fieldtypes <Class>');
+      const db = await CDB(); const c = db.resolve(q); if (!c) throw new Error(`No class "${q}".`);
+      const ft = fieldTypesOf(await TYPES(), c.name); const sz = sizesFromRuns(ft);
+      if (!ft.length) return { output: `${shortName(c.name)}: no field is passed to a function with a known prototype.` };
+      const out = [`${shortName(c.name)}: ${ft.length} field types from call prototypes (votes = call sites)`];
+      for (const x of ft) out.push(`  +0x${x.off.toString(16).padEnd(4)} ${x.type}  ×${x.n}${x.others.length ? '  also: ' + x.others.slice(0, 3).join(', ') : ''}  e.g. ${x.where[0]}`);
+      if (sz.size) out.push('sizes implied by runs of the same embedded type: ' + [...sz].map(([k, v]) => `sizeof(${k}) = 0x${v.toString(16)}`).join(', '));
+      return { output: out.join('\n'), summary: `${ft.length} field types` };
     },
     async glossary({ args }) { return { output: glossaryText(ctx.kb, (args || '').trim()), summary: 'glossary' }; },
     async tour({ args }) {
@@ -621,7 +688,7 @@ export function makeTools(ctx) {
         const runs = [];
         for (let i = 0; i < vs.length && i < 6; i++) {
           ctx.onProgress?.(`Compiling variant ${i + 1} of ${vs.length}…`, i / vs.length);
-          const r = await tools.check({ args, sections: { source: vs[i] } });
+          const r = await tools.check({ args, sections: { source: vs[i], noPermute: true } });
           const res = r.data?.results?.filter((x) => !x.missing) || [];
           const score = r.data?.ok === false ? -1 : res.length ? res.reduce((n, x) => n + (x.exact ? 1 : x.ratio || 0), 0) / res.length : 0;
           runs.push({ i, r, score, exact: res.length > 0 && res.every((x) => x.exact) });
@@ -676,11 +743,30 @@ export function makeTools(ctx) {
         if (x.exact) { lines.push(`✓ ${name}: MATCHES (${x.targetCount} instructions)`); sums.push('✓'); }
         else {
           lines.push(`≈ ${name}: ${pct(x.ratio)} (${x.equal} of ${x.targetCount} target instructions line up; yours has ${x.mineCount})\n-  only in the original   +  only in yours\n${x.text}`);
+          if (x.diagnosis?.length) lines.push('diagnosis:\n' + x.diagnosis.map((d) => `  ${d.kind}: ${d.say}`).join('\n'));
           // the original embeds a source path (a log or assert's __FILE__): say how to compile under it
           const paths = [...new Set(t.disasm(x.fn).filter((i) => i.ref?.norm.startsWith('str:') && /^\/.*\.(mm|m|cpp|cc|c|h|hpp)$/.test(i.ref.norm.slice(4))).map((i) => i.ref.norm.slice(4)))];
           if (paths.length && !fileArg) lines.push(`   (the original uses the source path "${paths[0]}"${paths.length > 1 ? ` and ${paths.length - 1} more` : ''}: its __FILE__. Compile with \`check file=${paths[0]} line=<number of your first line>\` so __FILE__ and __LINE__ come out the same, or put \`#line <n>\` lines in the source to set the line numbers of particular functions.)`);
           sums.push(pct(x.ratio));
         }
+      }
+      // The harness tries source rewrites on its own when one function is close but not matching (a permuter):
+      // compiles are cheap on the device, rounds with the agent are not.
+      const near1 = r.results.filter((x) => !x.missing && !x.exact);
+      if (near1.length === 1 && near1[0].ratio >= 0.5 && (ctx.settings?.autoPermute ?? true) && !sections.noPermute) {
+        const fnName = near1[0].fn.name, budget = ctx.settings?.permuteBudget || 24;
+        const opts = { lang, headers: { ...lh.headers, ...ctx.project.headers }, extra: [...lh.extra, ...(opt && opt !== '-O3' ? [opt] : [])] };
+        const score = async (src) => { const c = await ctx.engine.check(fileArg || lineArg ? `#line ${lineArg || 1} "${fileArg || 'unit.cpp'}"\n` + src : src, [fnName], opts); if (!c.ok) return -1; const x = c.results[0]; return !x || x.missing ? -1 : x.exact ? 1 : x.ratio; };
+        try {
+          const p = await permute(source, score, { budget, onStep: (n, b) => ctx.onProgress?.(`Trying rewrites ${n}/${b}…`, n / b) });
+          if (p.score > near1[0].ratio + 1e-9) {
+            const a = source.split('\n'), b = p.best.split('\n'); const ch = [];
+            for (let k = 0; k < Math.max(a.length, b.length); k++) if (a[k] !== b[k]) { if (a[k] != null) ch.push('-  ' + a[k]); if (b[k] != null) ch.push('+  ' + b[k]); }
+            lines.push(`harness tried ${p.tried} rewrites: ${p.score >= 1 ? 'MATCH' : pct(p.score)} with ${p.steps.map((x) => x.name.replace(/#\d+$/, '')).join(' + ')}:\n${ch.slice(0, 16).join('\n')}`);
+            if (p.score >= 1) ctx.project.recordCheck(fnName, 1, true, p.best);
+          } else lines.push(`harness tried ${p.tried} rewrites; none scored better.`);
+        } catch {}
+        ctx.onProgress?.('', 1);
       }
       ctx.save();
       const sk = Object.entries(skipped).filter(([, n]) => n).map(([k, n]) => `${n} ${k === 'std' ? 'std::' : k === 'runtime' ? 'compiler-generated' : 'library'}`);
@@ -889,7 +975,28 @@ export function makeTools(ctx) {
   };
   Object.assign(tools, makeAssetTools());
   if (ctx.kb) Object.assign(tools, makeKbTools({ ctx, T, CDB, tuMap, isGame, libOf, line, statusOf, tools, xrefIndex: ensureXrefs, libHeadersFor }).tools);
-  for (const [k, fn] of Object.entries(tools)) if (typeof fn === 'function') tools[k] = (o = {}) => fn.call(tools, { ...o, args: expandArgs(o.args) });
+  // Proactive context: the first time this chat touches a function through these tools, the harness adds what
+  // its own analysis found (twins, lookalikes with matched source, common blocks, field types) without being asked.
+  const PROACTIVE = new Set(['disasm', 'cfg', 'calltree', 'check']);
+  let depth = 0;
+  const seenFns = () => (ctx.project.harnessSeen ||= []);
+  async function proactive(k, o, r) {
+    if (!PROACTIVE.has(k) || !r || typeof r.output !== 'string') return r;
+    let fns = [];
+    try {
+      if (k === 'check') fns = (r.data?.results || []).filter((x) => !x.exact).map((x) => T().fnByName.get(x.name)).filter(Boolean);
+      else { const first = (o.args || '').trim().split(/\s+(?:grep|up|\d+)\b/)[0].trim(); if (first) fns = [T().resolveFunction(first)]; }
+    } catch { return r; }
+    const add = [];
+    for (const f of fns.slice(0, 3)) {
+      if (seenFns().includes(f.name)) continue;
+      const h = await harnessNotes(f, { brief: k !== 'check' }).catch(() => []);
+      seenFns().push(f.name); if (seenFns().length > 400) seenFns().shift();
+      if (h.length) add.push(`harness: ${shortName(f.pretty)}\n` + h.map((l) => '  ' + l).join('\n'));
+    }
+    return add.length ? { ...r, output: r.output + '\n\n' + add.join('\n') } : r;
+  }
+  for (const [k, fn] of Object.entries(tools)) if (typeof fn === 'function') tools[k] = async (o = {}) => { const oo = { ...o, args: expandArgs(o.args) }; depth++; let r; try { r = await fn.call(tools, oo); } finally { depth--; } return depth ? r : proactive(k, oo, r); };
   return tools;
 }
 

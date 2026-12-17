@@ -54,7 +54,7 @@ export const DEFAULT_SETTINGS = {
   nudge: true, // when the AI's reply has no tool block, answer anyway so the loop never stops
   maxAutoSteps: 1000, // consecutive automatic result messages before pausing
   resultBudget: 24000, // characters per results message; longer output is paged with `more`, never cut
-  freshChat: true, // move the lead to a fresh chat (with a handover) when its chat gets long
+  freshChat: true, autoPermute: true, permuteBudget: 24, // move the lead to a fresh chat (with a handover) when its chat gets long
   freshChatChars: 320000, // about 90k tokens of history
   fold: true, // fold harness messages in the transcript
   hideTaskPrompt: true, // hide Arena's 'Was this task successful? Yes / No / Keep working' prompt

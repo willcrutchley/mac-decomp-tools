@@ -5,6 +5,7 @@ import { initX86 } from './x86.js';
 import { runWasi, buildTree, overlay, readFile } from './wasi.js';
 import { report } from './diff.js';
 import { COMPAT_HEADERS } from './compat.js';
+import { diagnose } from './diagnose.js';
 
 /**
  * The original game's build: Apple clang 10.0.0 (Xcode 10.0/10.1), -O3, Objective-C++ / C++14,
@@ -205,8 +206,8 @@ export class Engine {
     }
     const obj = readFile(r.root, '/work/unit.o');
     const errors = (r.stderr || '').replace(/\/work\/unit\.cpp/g, 'unit.cpp').replace(/\/proj\/include\//g, '').trim();
-    if (r.code !== 0 || !obj) return { ok: false, errors: errors || `compiler exited with ${r.code}`, ms: r.ms };
-    return { ok: true, obj: new ObjectFile(obj), objBytes: obj, errors, ms: r.ms };
+    if (r.code !== 0 || !obj) return { ok: false, errors: errors || `compiler exited with ${r.code}`, ms: r.ms, stdout: r.stdout || '' };
+    return { ok: true, obj: new ObjectFile(obj), objBytes: obj, errors, ms: r.ms, stdout: r.stdout || '' };
   }
 
   /**
@@ -229,11 +230,12 @@ export class Engine {
         results.push({ fn: tf, missing: true, have: obj.functions.map((f) => f.name) });
         continue;
       }
-      const rep = report(t.disasm(tf), obj.disasm(mf, t), opts.report);
-      results.push({ fn: tf, ...rep });
+      const ti = t.disasm(tf), mi = obj.disasm(mf, t);
+      const rep = report(ti, mi, opts.report);
+      results.push({ fn: tf, ...rep, diagnosis: rep.exact ? [] : diagnose(ti, mi, (n) => t.pretty(n) || n) });
     }
     return { ok: true, errors: c.errors, ms: c.ms, results, objFunctions: obj.functions.map((f) => f.name) };
   }
 }
 
-export { Target, ObjectFile, report };
+export { Target, ObjectFile, report, diagnose };
