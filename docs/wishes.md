@@ -83,3 +83,15 @@ Still wanted:
 - Proactive context: the first disasm/cfg/calltree/check of a function in a chat appends what the harness found.
 - Fix: a compiled function shorter than the target no longer reads into the next function of the object.
 - Next: translation memory keyed by block (matched asm block to source lines via our own DWARF), layout checks with -fdump-record-layouts, more permuter rewrites, a decompiler draft lens.
+
+## 0.30.0: the workbench, built to the design doc and the visual direction
+
+- **Ten verbs replace seventy tools** (`look find sql check say write ask todo team help`); the old names are gone, with no aliases. Every earlier tool is a lens of `look`, a filter of `find` or a table for `sql`, and their hints are rewritten in verbs. The brief is ~8,500 characters (was 22,000).
+- **References** (`kind:name` + position) everywhere; near misses suggest the right one.
+- **Claims**: an append-only log on the device (claims, questions, rounds, visits, scores, the user's events). Conflicts, stale claims, guesses that expire into questions after 50 rounds; the user outranks agents. The earlier store is migrated once; unmapped data stays as notes.
+- **`write <ref> struct`**: C++ laid out by clang (`-fdump-record-layouts`) and checked against field uses, call-prototype types, vtables and reach.
+- **SQLite** (sql.js, loaded on first use) over facts, claims and rounds; only the tables a query names are built; `save as` gives live tiles.
+- **Harness context on every command**, sent only when new: twins, lookalikes with matched source, translation-memory blocks, common blocks, field types, return types, names from keys and format strings, sibling slot overrides, callees' state, others' claims and questions.
+- **Algorithms**: translation memory by block (DWARF line tables of matched compiles), header synthesis, return types from register use, names from keys/format strings/serialiser pairs, a broader permuter (29 rewrites) that also runs between rounds and learns which rewrites pay off, a work order for `todo`.
+- **Interface** to the visual-direction canvas: Trace, Explore (Code with source bands + aligned diff, Graph, Bytes pattern view, commands as packets), Progress, Library (review, Diátaxis sections, private export to the device), History (replay, blame, compare, over time), and a side-by-side workbench on wide screens.
+- Not built: the Ghidra decompiler in WebAssembly (`look fn:X draft` is a scaffold from the facts instead).

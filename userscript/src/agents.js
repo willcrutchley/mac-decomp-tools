@@ -77,7 +77,7 @@ export function guardWrite(actor, id) {
   const c = liveClaim(id);
   if (c && c.agent !== actor) {
     const who = agentById(c.agent)?.name || c.agent;
-    throw new Error(`${id} is being worked on by ${who} until ${hhmm(c.until)}${c.note ? ` (${c.note})` : ''}. Send them a note with \`tell @${who} …\`, pick another task, or ask the lead.`);
+    throw new Error(`${id} is being worked on by ${who} until ${hhmm(c.until)}${c.note ? ` (${c.note})` : ''}. Send them a note with \`team tell @${who} …\`, pick another task, or ask the lead.`);
   }
   if (AG.list.length > 1) { AG.claims[id] = { agent: actor, until: Math.max(c?.until || 0, Date.now() + 20 * 60e3), note: c?.note || '', at: c?.at || Date.now() }; saveAgents(); }
 }
@@ -111,7 +111,7 @@ export function makeAgentTools(ctx) {
       const s = String(args || '').trim(); const [verb, ...rest] = s.split(/\s+/); const tail = rest.join(' ');
       if (!verb || verb === 'list') {
         const open = AG.tasks.filter((t) => t.state !== 'done'); const doneN = AG.tasks.length - open.length;
-        return { output: open.length ? open.map(taskRow).join('\n') + (doneN ? `\n(${doneN} done)` : '') : 'No open tasks. ' + (me().role === 'lead' ? 'Plan some with `task add`.' : 'Ask the lead, or pick from `todo`.'), summary: `${open.length} open` };
+        return { output: open.length ? open.map(taskRow).join('\n') + (doneN ? `\n(${doneN} done)` : '') : 'No open tasks. ' + (me().role === 'lead' ? 'Plan some with `team task add`.' : 'Ask the lead, or pick from `todo`.'), summary: `${open.length} open` };
       }
       if (verb === 'add') {
         let rest = tail; let entity = null;
@@ -129,7 +129,7 @@ export function makeAgentTools(ctx) {
         const gone = AG.tasks.filter((t) => ns.includes(t.n)); AG.tasks = AG.tasks.filter((t) => !ns.includes(t.n)); saveAgents();
         return { output: gone.length ? `Deleted ${gone.map((t) => '#' + t.n).join(', ')}.` : 'No such task.', summary: `deleted ${gone.length}` };
       }
-      const t = findTask(rest[0]); if (!t) throw new Error('No such task. `task` lists them.');
+      const t = findTask(rest[0]); if (!t) throw new Error('No such task. `team task` lists them.');
       const why = rest.slice(1).join(' ');
       if (verb === 'take') { if (t.agent && t.agent !== me().id && t.state !== 'open') return { output: `#${t.n} belongs to ${agentById(t.agent)?.name}.`, summary: 'rejected' }; t.agent = me().id; t.state = 'doing'; }
       else if (verb === 'done') { t.state = 'done'; t.note = why || t.note; t.doneAt = Date.now(); const lead = 'lead'; if (me().id !== lead) deliver(lead, `**${me().name} finished task #${t.n}:** ${t.title}${why ? ' — ' + why : ''}`); if (t.entity && AG.claims[t.entity]?.agent === me().id) delete AG.claims[t.entity]; }
@@ -198,11 +198,11 @@ export const pendingAsks = () => AG.asks.filter((a) => a.status === 'pending');
 export function roleBrief(a) {
   const r = ROLES[a.role] || ROLES.free;
   const others = AG.list.filter((x) => x.id !== a.id).map((x) => `${x.name} (${ROLES[x.role]?.label || x.role}${isTeamLead(x) ? ' team lead' : ''})`).join(', ');
-  const common = `\n\n## You are one of several agents\nYou are **${a.name}**${a.role === 'lead' ? ', the lead' : ''}. ${others ? `Working alongside you: ${others}.` : ''} You share one binary and one knowledge store.\n- \`agents\` shows who is doing what; \`task\` lists the plan; \`task take <n>\` / \`task done <n> <note>\` keep it current.\n- Writing an entry claims it for 20 minutes; an entry another agent holds is refused until they finish. \`claim <id> [minutes]\` before longer work.\n- \`tell @name <message>\` reaches another agent with their next results; \`tell @all …\` reaches everyone.\n- \`ask yes|text <question>\` asks the user (on their phone when set up); the answer arrives later — keep working meanwhile.\n- \`wish <title>\` with \`=== text\` records tooling that would have made this job easier (a missing tool, a better output, a check that would have caught a mistake). Be specific; the list goes to the people who build these tools.`;
-  if (a.role === 'lead') return common + `\n\n## As the lead\nPlan the work as tasks (\`task add <title> @name [kind:name]\`), one clear outcome each, sized for an hour or less. Where several agents share a part, the first of them is its **team lead**: give that part's larger pieces of work to the team lead, who splits them for the team. Read what finished tasks produced (\`kb get\`, \`activity\` in results), send back what is wrong with \`tell\`, and settle overlaps. Keep everyone busy: when someone finishes, give them the next task.`;
+  const common = `\n\n## You are one of several agents\nYou are **${a.name}**${a.role === 'lead' ? ', the lead' : ''}. ${others ? `Working alongside you: ${others}.` : ''} You share one binary and one store of claims.\n- \`team\` shows who is doing what; \`team task\` lists the plan; \`team task take <n>\` / \`team task done <n> <note>\` keep it current.\n- Writing about a reference holds it for 20 minutes; one another agent holds is refused until they finish. \`team claim <ref> [minutes]\` before longer work.\n- \`team tell @name <message>\` reaches another agent with their next results; \`team tell @all …\` reaches everyone.\n- \`ask user yes|text <question>\` asks the user (on their phone when set up); the answer arrives later, keep working meanwhile.\n- \`ask tools <title>\` with \`=== text\` records tooling that would have made this job easier. Be specific.`;
+  if (a.role === 'lead') return common + `\n\n## As the lead\nPlan the work as tasks (\`team task add <title> @name [ref]\`), one clear outcome each, sized for an hour or less. Where several agents share a part, the first of them is its **team lead**: give that part's larger pieces of work to the team lead, who splits them for the team. Read what finished tasks produced (\`look <ref>\`, \`look <ref> history\`), send back what is wrong with \`team tell\`, and settle overlaps. Keep everyone busy: when someone finishes, give them the next task.`;
   const team = teamOf(a.role); const tl = teamLead(a.role);
   const teamText = team.length < 2 ? '' : isTeamLead(a)
     ? `\n\n## You lead the ${r.label} team\nYour team: ${team.filter((x) => x.id !== a.id).map((x) => x.name).join(', ')}. When you get a larger piece of work, split it into subtasks with one clear outcome each and hand them out (\`task add <subtask> @name [kind:name]\`), keep a share for yourself, review what they record, and report to the lead with \`task done\` when the whole piece is finished. When a teammate is idle, give them the next subtask.`
-    : `\n\n## Your team\n${tl.name} leads the ${r.label} team and hands you subtasks: take what they assign, report with \`task done <n> <note>\`, and ask them (\`tell @${tl.name}\`) rather than the lead when you need the next one.`;
-  return common + teamText + `\n\n## Your part\n${r.label}: ${r.about}.${r.area.length ? ` Your entries are mainly ${r.area.join(', ')}; you may read anything, and write elsewhere when a task needs it.` : ''} Start with \`task\`: take what is assigned to you, else the next open task in your area, else ask ${team.length > 1 && !isTeamLead(a) ? `your team lead with \`tell @${tl.name}\`` : 'the lead with \`tell @Lead\`'}.`;
+    : `\n\n## Your team\n${tl.name} leads the ${r.label} team and hands you subtasks: take what they assign, report with \`team task done <n> <note>\`, and ask them (\`team tell @${tl.name}\`) rather than the lead when you need the next one.`;
+  return common + teamText + `\n\n## Your part\n${r.label}: ${r.about}.${r.area.length ? ` Your entries are mainly ${r.area.join(', ')}; you may read anything, and write elsewhere when a task needs it.` : ''} Start with \`team task\`: take what is assigned to you, else the next open task in your area, else ask ${team.length > 1 && !isTeamLead(a) ? `your team lead with \`team tell @${tl.name}\`` : 'the lead with \`team tell @Lead\`'}.`;
 }

@@ -30,6 +30,7 @@ if [ -n "$BIN" ] && [ -n "$CLANG" ] && [ -n "$CXXFILT" ] && [ -n "$SYSROOT" ]; t
   t block-profile node test/block-profile.mjs "$BIN" "$CLANG" "$CXXFILT" "$SYSROOT"
   t classes node test/classes.mjs "$BIN" "$CLANG" "$CXXFILT" "$SYSROOT"
   t tools node test/tools.mjs "$BIN" "$CLANG" "$CXXFILT" "$SYSROOT"
+  t verbs node test/verbs.mjs "$BIN" "$CLANG" "$CXXFILT" "$SYSROOT"
   [ -n "$KSC" ] && t ws-screens node test/ws-screens.mjs "$BIN" "$CXXFILT" "$KSC"
 fi
 echo "$((ran - fail)) of $ran suites passed"

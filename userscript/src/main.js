@@ -5,6 +5,8 @@ import { isDcBlock, parseBlock, resultsMessage, foldSummary, marker } from './pr
 import { makeTools } from './tools.js';
 import { loadProject, saveProject, loadSettings, blobGet, blobSet, blobDel, kvGet, kvSet, kbBackend } from './store.js';
 import { KB } from './kb/store.js';
+import { makeWorkbench } from './wb/session.js';
+import { handoverNote } from './wb/handover.js';
 const KBASE = new KB(kbBackend);
 // The Kaitai compiler: downloaded on first use (jsDelivr, ~6 MB) and kept on the device.
 const KAITAI = {
@@ -35,12 +37,25 @@ const S = {
 
 const fnv = (s) => { let x = 2166136261; for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 16777619); } return (x >>> 0).toString(36); };
 const save = () => saveProject(S.project);
+const onProgress = (label, f) => { count('progress redraws'); S.progress = f >= 1 ? null : { label, f }; redrawCards(); drawSheet(); };
+// The workbench: claims, rounds, the harness and the agent's ten verbs (wb/). The internal tools are lenses behind them.
+const WB = makeWorkbench({ S, KBASE, kvGet, kvSet, blobGet, blobSet, net: SteamSession.net, save: () => save(), onProgress, actor: () => CUR_ACTOR,
+  assets: () => (SteamSession.S.manifest?.files || []).map((f) => f.name), agentNames: () => AG.list.map((a) => a.name) });
+/** The internal tools (used by the workspace's screens) with the verbs on top: the agent's commands reach only the verbs. */
 const tools = () => {
-  const t = makeTools({ engine: S.engine, project: S.project, kb: KBASE, kaitai: KAITAI, get settings() { return S.settings; }, save, onProgress: (label, f) => { count('progress redraws'); S.progress = f >= 1 ? null : { label, f }; redrawCards(); drawSheet(); } });
-  return wrapAll('tool ', Object.assign(t, makeAgentTools({ actor: () => CUR_ACTOR, hark: () => (S.settings.harkUrl && S.settings.harkOn?.asks !== false ? HUB.hark : null), needYou: (...x) => HUB.needYou(...x) })));
+  const t = makeTools({ engine: S.engine, project: S.project, kb: KBASE, kaitai: KAITAI, get settings() { return S.settings; }, permuteWeights: () => S.project?.permuteWeights, save, onProgress });
+  const agentTools = makeAgentTools({ actor: () => CUR_ACTOR, hark: () => (S.settings.harkUrl && S.settings.harkOn?.asks !== false ? HUB.hark : null), needYou: (...x) => HUB.needYou(...x) });
+  Object.assign(t, agentTools);
+  const verbs = S.engine?.target ? WB.verbsFor(t, agentTools, { actor: () => CUR_ACTOR }) : {};
+  if (S.engine?.target && !migrated) { // the earlier store becomes claims, once
+    migrated = WB.migrate((n) => !!t._x.T().fnByName && /^SendCommand/.test('SendCommand' + n) && t._x.T().functions.some((f) => (f.pretty || '').includes('Protocol::SendCommand' + n + '(')), (n) => { const f = t._x.T().fnByName.get(n); return f ? verbs._wb.fnRefOf(f) : 'fn:' + n; })
+      .then((c) => { if (c && (c.claims + c.attachments + c.sources)) toast(`The store now records claims: ${c.claims} claims, ${c.attachments} attachments and ${c.sources} matched sources carried over${c.notes ? `, ${c.notes} kept as notes` : ''}.`, null, 8000); }).catch((e) => console.error('[DC] migrate', e));
+  }
+  return wrapAll('tool ', Object.assign(Object.create(null), t, verbs, { _internal: t }));
 };
 // ---- several agents: commands run one at a time, each as the agent that sent it (claims, attribution) ----
 let CUR_ACTOR = 'lead';
+let migrated = null;
 KBASE.guard = (actor, id) => guardWrite(actor, id);
 KBASE.actor = 'lead';
 let actorQ = Promise.resolve();
@@ -176,8 +191,10 @@ async function runBlocks(cards, { auto }) {
   }
   const onlyAssets = cards.every((c) => c.parsed.cmds.every((x) => ['steam', 'assets', 'asset', 'assetfetch', 'more'].includes(x.tool)));
   if (!S.engine.target && !onlyAssets) { toast('Load the game binary first (DC panel → Setup).', { label: 'Open', fn: () => openSheet('setup') }); return; }
+  await WB.stopIdleWork();
   S.running = true;
   const results = [];
+  const roundStart = Date.now(); WB.startRound('lead', 'lead:' + A.chatPath());
   try {
     const t = tools();
     for (const card of cards) {
@@ -213,6 +230,8 @@ async function runBlocks(cards, { auto }) {
   }
   if (!results.length) results.push({ tool: 'parse', args: '', error: 'The tool block contained no commands. Put one command per line (see the brief).' });
   const notes = takeInbox('lead'); if (notes) results.unshift({ tool: 'messages', args: '', output: notes, summary: 'notes' });
+  const you = WB.userLines('lead:' + A.chatPath()); if (you.length) results.unshift({ tool: 'you', args: '', output: you.join('\n'), summary: `${you.length} from the user` });
+  WB.endRound({ agent: 'lead', chat: 'lead:' + A.chatPath(), results, ms: Date.now() - roundStart, chars: results.reduce((n, r) => n + (r.output || r.error || '').length, 0) }).catch((e) => console.error('[DC] round', e));
   const msg = resultsMessage(S.project.id, results, S.settings.resultBudget, 'lead:' + A.chatPath());
   if (S.paused) { // paused while these ran: they go when the lead is resumed
     S.project.heldResults = msg; save();
@@ -230,6 +249,7 @@ async function runBlocks(cards, { auto }) {
     }
   }
   for (const c of cards) { c.sent = true; c.sig = null; drawCard(c); }
+  setTimeout(() => WB.startIdle(), 1500); // the harness permutes close sources while the agent thinks
   // a long chat costs every later round its whole history: past the limit, carry on in a fresh chat with a handover
   if (auto && S.settings.freshChat && (S.project.chatChars || 0) > S.settings.freshChatChars && !HUB.isAgentChat()) {
     const ok = await HUB.newLeadChat({ hard: false, carry: msg, reason: 'auto' }).catch(() => false);
@@ -505,11 +525,11 @@ function drawCardNow(card) {
 }
 
 // ---------- the workspace panel (workspace.js) ----------
-const W = makeWorkspace({ S, KBASE, KAITAI, VERSION, tools, save, send, runBlocks, pumpOutbox, redrawCards, restartEngine: () => { enginePromise = null; return startEngine(); }, loadBinaryFile, addImageFile, removeImage, hub: () => HUB });
+const W = makeWorkspace({ S, KBASE, WB, KAITAI, VERSION, tools, save, send, runBlocks, pumpOutbox, redrawCards, restartEngine: () => { enginePromise = null; return startEngine(); }, loadBinaryFile, addImageFile, removeImage, hub: () => HUB });
 const { drawLauncher, drawSheet, drawAll, openSheet, push, resetAgentWork } = W;
 
 // ---------- the agents (hub.js) ----------
-const HUB = makeHub({ S, KBASE, tools, asActor, enqueue, drawSheet, drawAll, push, nudgeMessage, gameTotal, resetAgentWork, lastActivity: () => lastActivity, env: W.env });
+const HUB = makeHub({ S, KBASE, WB, tools, asActor, enqueue, drawSheet, drawAll, push, nudgeMessage, gameTotal, resetAgentWork, lastActivity: () => lastActivity, env: W.env });
 
 // ---------- boot ----------
 

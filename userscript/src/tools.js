@@ -1,7 +1,7 @@
 // Execute dc commands against the engine and the project. Each returns {output, summary, data}.
 import { inlineNamesOf, inlineStrings, fieldsFromInlineNames } from './inlinestrings.js';
 import { disasmLine, expandArgs } from './compact.js';
-import { TOOLS } from './protocol.js';
+import { INTERNAL_TOOLS as TOOLS } from './protocol.js';
 import { senders, commandCode, systemOrder } from './protomap.js';
 import { threadEntries } from './threadmap.js';
 import { renderTargetOwners } from './rendermap.js';
@@ -710,7 +710,7 @@ export function makeTools(ctx) {
       const refs = rest.trim() ? splitRefs(rest) : [];
       ctx.onProgress?.('Compiling…', 0.2);
       const lh = await libHeadersFor([source, ...Object.values(ctx.project.headers || {})]);
-      const r = await ctx.engine.check(unit, refs, { lang, headers: { ...lh.headers, ...ctx.project.headers }, extra: [...lh.extra, ...(opt && opt !== '-O3' ? [opt] : [])], report: { context: 2, maxLines: 140 } });
+      const r = await ctx.engine.check(unit, refs, { lang, headers: { ...lh.headers, ...ctx.project.headers }, extra: [...lh.extra, ...(opt && opt !== '-O3' ? [opt] : [])], report: sections.report || { context: 2, maxLines: 140 } });
       ctx.onProgress?.('', 1);
       if (!r.ok) return { output: `Compile failed (${r.ms} ms)${lh.used.length ? ` [library headers: ${lh.used.join(', ')}]` : ''}:\n${r.errors.slice(0, 6000)}`, summary: 'compile error', data: { ok: false } };
       const lines = [];
@@ -752,26 +752,27 @@ export function makeTools(ctx) {
       }
       // The harness tries source rewrites on its own when one function is close but not matching (a permuter):
       // compiles are cheap on the device, rounds with the agent are not.
-      const near1 = r.results.filter((x) => !x.missing && !x.exact);
+      const near1 = r.results.filter((x) => !x.missing && !x.exact); let permuted = null;
       if (near1.length === 1 && near1[0].ratio >= 0.5 && (ctx.settings?.autoPermute ?? true) && !sections.noPermute) {
         const fnName = near1[0].fn.name, budget = ctx.settings?.permuteBudget || 24;
         const opts = { lang, headers: { ...lh.headers, ...ctx.project.headers }, extra: [...lh.extra, ...(opt && opt !== '-O3' ? [opt] : [])] };
         const score = async (src) => { const c = await ctx.engine.check(fileArg || lineArg ? `#line ${lineArg || 1} "${fileArg || 'unit.cpp'}"\n` + src : src, [fnName], opts); if (!c.ok) return -1; const x = c.results[0]; return !x || x.missing ? -1 : x.exact ? 1 : x.ratio; };
         try {
-          const p = await permute(source, score, { budget, onStep: (n, b) => ctx.onProgress?.(`Trying rewrites ${n}/${b}…`, n / b) });
+          const p = await permute(source, score, { budget, weights: ctx.permuteWeights?.(), onStep: (n, b) => ctx.onProgress?.(`Trying rewrites ${n}/${b}…`, n / b) });
           if (p.score > near1[0].ratio + 1e-9) {
             const a = source.split('\n'), b = p.best.split('\n'); const ch = [];
             for (let k = 0; k < Math.max(a.length, b.length); k++) if (a[k] !== b[k]) { if (a[k] != null) ch.push('-  ' + a[k]); if (b[k] != null) ch.push('+  ' + b[k]); }
             lines.push(`harness tried ${p.tried} rewrites: ${p.score >= 1 ? 'MATCH' : pct(p.score)} with ${p.steps.map((x) => x.name.replace(/#\d+$/, '')).join(' + ')}:\n${ch.slice(0, 16).join('\n')}`);
             if (p.score >= 1) ctx.project.recordCheck(fnName, 1, true, p.best);
           } else lines.push(`harness tried ${p.tried} rewrites; none scored better.`);
+          permuted = { fn: fnName, from: near1[0].ratio, score: p.score, tried: p.tried, steps: p.steps.map((x) => x.name.replace(/#\d+$/, '')), best: p.best, log: p.log || [] };
         } catch {}
         ctx.onProgress?.('', 1);
       }
       ctx.save();
       const sk = Object.entries(skipped).filter(([, n]) => n).map(([k, n]) => `${n} ${k === 'std' ? 'std::' : k === 'runtime' ? 'compiler-generated' : 'library'}`);
       lines.push(`\n(compiled in ${(r.ms / 1000).toFixed(1)} s${sk.length ? `; not scored: ${sk.join(', ')} functions from headers` : ''})`);
-      return { output: lines.join('\n'), summary: sums.join(' ') || 'no functions', data: { results: r.results.map((x) => ({ name: x.fn.name, pretty: x.fn.pretty, exact: x.exact, ratio: x.ratio, text: x.text, missing: x.missing })) } };
+      return { output: lines.join('\n'), summary: sums.join(' ') || 'no functions', data: { source, opts: { lang, opt, fileArg, lineArg }, permuted, results: r.results.map((x) => ({ name: x.fn.name, pretty: x.fn.pretty, exact: x.exact, ratio: x.ratio, text: x.text, missing: x.missing, rows: x.rows, regions: x.regions, diagnosis: x.diagnosis })) } };
     },
 
     async header({ args, sections }) {
@@ -975,28 +976,9 @@ export function makeTools(ctx) {
   };
   Object.assign(tools, makeAssetTools());
   if (ctx.kb) Object.assign(tools, makeKbTools({ ctx, T, CDB, tuMap, isGame, libOf, line, statusOf, tools, xrefIndex: ensureXrefs, libHeadersFor }).tools);
-  // Proactive context: the first time this chat touches a function through these tools, the harness adds what
-  // its own analysis found (twins, lookalikes with matched source, common blocks, field types) without being asked.
-  const PROACTIVE = new Set(['disasm', 'cfg', 'calltree', 'check']);
-  let depth = 0;
-  const seenFns = () => (ctx.project.harnessSeen ||= []);
-  async function proactive(k, o, r) {
-    if (!PROACTIVE.has(k) || !r || typeof r.output !== 'string') return r;
-    let fns = [];
-    try {
-      if (k === 'check') fns = (r.data?.results || []).filter((x) => !x.exact).map((x) => T().fnByName.get(x.name)).filter(Boolean);
-      else { const first = (o.args || '').trim().split(/\s+(?:grep|up|\d+)\b/)[0].trim(); if (first) fns = [T().resolveFunction(first)]; }
-    } catch { return r; }
-    const add = [];
-    for (const f of fns.slice(0, 3)) {
-      if (seenFns().includes(f.name)) continue;
-      const h = await harnessNotes(f, { brief: k !== 'check' }).catch(() => []);
-      seenFns().push(f.name); if (seenFns().length > 400) seenFns().shift();
-      if (h.length) add.push(`harness: ${shortName(f.pretty)}\n` + h.map((l) => '  ' + l).join('\n'));
-    }
-    return add.length ? { ...r, output: r.output + '\n\n' + add.join('\n') } : r;
-  }
-  for (const [k, fn] of Object.entries(tools)) if (typeof fn === 'function') tools[k] = async (o = {}) => { const oo = { ...o, args: expandArgs(o.args) }; depth++; let r; try { r = await fn.call(tools, oo); } finally { depth--; } return depth ? r : proactive(k, oo, r); };
+  // Internal tools: the agent reaches them only through the verbs (wb/verbs.js), which add the harness's context.
+  for (const [k, fn] of Object.entries(tools)) if (typeof fn === 'function') tools[k] = async (o = {}) => fn.call(tools, { ...o, args: expandArgs(o.args) });
+  Object.defineProperty(tools, '_x', { enumerable: false, value: { T, tuMap, FPX, TYPES, CDB, libOf, isGame, gameFns, harnessNotes, ensureXrefs, statusOf, gameTotal, libHeadersFor, imageProfile, shortName } });
   return tools;
 }
 

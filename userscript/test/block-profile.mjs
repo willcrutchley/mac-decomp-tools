@@ -5,7 +5,7 @@ import { Engine } from '../../engine/src/engine.js';
 import { readDirInto } from '../../engine/test/load-sys.mjs';
 import { makeTools } from '../src/tools.js';
 import { Project } from '../src/store.js';
-import { parseBlock } from '../src/protocol.js';
+import { parseBlock, INTERNAL_TOOLS } from '../src/protocol.js';
 import { KB, memoryBackend } from '../src/kb/store.js';
 const [, , dylib, clangWasm, cxxfiltWasm, sysDir] = process.argv;
 const sysFiles = {}; readDirInto(sysFiles, sysDir, '/sys');
@@ -15,7 +15,7 @@ const project = new Project({ binary: { sha: 'main' }, headers: { 'boundless_typ
 const kb = new KB(memoryBackend());
 const tools = makeTools({ engine: eng, project, kb, save() {}, onProgress() {} });
 const block = fs.readFileSync(new URL('./fixtures/profile-block.txt', import.meta.url), 'utf8');
-const { cmds, errors } = parseBlock(block);
+const { cmds, errors } = parseBlock(block, { tools: INTERNAL_TOOLS }); // the machinery behind `write … struct` and headers
 console.log('parsed', cmds.map((c) => c.tool + ' ' + c.args.slice(0, 40)), errors);
 let fails = cmds.length === 6 ? 0 : 1;
 for (const c of cmds) {

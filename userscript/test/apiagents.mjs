@@ -7,7 +7,7 @@ Object.assign(globalThis, { window: dom.window, document: dom.window.document, C
 const ok = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) process.exitCode = 1; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const chats = {}; const posted = []; const count = {}; let fail429 = null; let nextChat = 0; let STREAM = null; const streamedIds = new Set();
-let script = (n) => n === 1 ? 'Taking on the network.\n\n```dc\nagents\ntask\n```' : 'All done, no tools this time.';
+let script = (n) => n === 1 ? 'Taking on the network.\n\n```dc\nteam\nteam task\n```' : 'All done, no tools this time.';
 const reply = (c, text, extra = {}) => c.push({ id: 'zz' + String(c.length).padStart(4, '0'), role: 'assistant', parts: [{ type: 'tool-web_search', state: 'output-available' }, { type: 'text', text, state: 'done' }], metadata: { timing: { completedAt: Date.now() }, ...extra } });
 document.addEventListener('dc-page-req', (e) => {
   const req = JSON.parse(e.detail); let result;
@@ -62,16 +62,16 @@ delete QUOTA.chat;
 // for the flow tests, no spacing
 const realInterval = BUDGET.interval; BUDGET.interval = () => 0;
 const a = AGm.addAgent('network');
-const ran = []; const T = AGm.makeAgentTools({ actor: () => a.id });
+const ran = []; const T = AGm.makeAgentTools({ actor: () => a.id }); T.team = ({ args }) => (/^task\b/.test(args || '') ? T.task({ args: args.replace(/^task\s*/, '') }) : T.agents({ args }));
 const R = makeRunner({ paused: () => false, runCmd: async (id, c) => { ran.push([id, c.tool]); return T[c.tool]({ args: c.args }); }, results: (id, list) => P.resultsMessage('pa', list), parse: P.parseBlock, isDc: P.isDcBlock, brief: (x) => 'BRIEF for ' + x.name, nudge: (n) => 'nudge ' + n, onChange: () => {} });
 const run = async (n = 6) => { for (let i = 0; i < n; i++) { await R.tick([a]); await sleep(15); a.listenAt = 0; } };
 await run(1);
 ok(a.chatId === 'chat0' && posted[0].create.message.parts[0].text === 'BRIEF for Network' && posted[0].create.recaptchaV3Token === 'tok-agentic_chat_submit', 'a new agent’s chat is created with the brief');
 await run(6);
-ok(ran.map((r) => r[1]).join(',') === 'agents,task' && ran.every((r) => r[0] === a.id), 'its tool block ran as that agent');
+ok(ran.map((r) => r[1]).join(',') === 'team,team' && ran.every((r) => r[0] === a.id), 'its tool block ran as that agent');
 ok(!posted.some((p) => p.review), 'Arena’s check-in is not answered by default');
 const res = posted.find((p) => p.payload);
-ok(/### agents[\s\S]*### task/.test(res.payload.message.parts[0].text) && res.payload.message.metadata.lastUserMessageId === posted[0].create.message.id && res.payload.metadata.recaptchaV3Token === 'tok-chat_submit', 'results sent back as the next message');
+ok(/### team[\s\S]*### team task/.test(res.payload.message.parts[0].text) && res.payload.message.metadata.lastUserMessageId === posted[0].create.message.id && res.payload.metadata.recaptchaV3Token === 'tok-chat_submit', 'results sent back as the next message');
 await run(8);
 ok(posted.filter((p) => p.payload).some((p) => p.payload.message.parts[0].text === 'nudge 1'), 'a reply without a tool block gets a nudge');
 await run(40);
@@ -79,7 +79,7 @@ ok(a.status.state === 'idle' && a.nudges === 5, 'after five nudges it waits for 
 const before = { ...count };
 await run(20);
 ok((count.chat || 0) === (before.chat || 0) && (count.leaf || 0) === (before.leaf || 0) && (count.events || 0) === (before.events || 0), 'an agent waiting on the user costs no requests at all');
-AGm.deliver(a.id, 'Note from Lead: try CHUNK next'); script = () => '```dc\nagents\n```';
+AGm.deliver(a.id, 'Note from Lead: try CHUNK next'); script = () => '```dc\nteam\n```';
 const chatReads = count.chat;
 await run(2);
 ok(posted.filter((p) => p.payload).at(-1).payload.message.parts[0].text.includes('try CHUNK') && count.chat === chatReads, 'notes reach an idle agent without reading its chat');
@@ -95,7 +95,7 @@ ok(localStorage.getItem('dc:arenaPageOrder') === 'newest' && count.chat - reads0
   const st = feedStream({}, 'id: 1\ndata: {"type":"start","messageId":"m1"}\n\ndata: {"type":"text-start","id":"t"}\ndata: {"type":"text-delta","id":"t","delta":"Hello "}\ndata: {"chunk":{"type":"text-delta","id":"t","delta":"world"}}\ndata: {"type":"finish"}\n');
   ok(streamedReply(st)?.text === 'Hello world', 'a reply is rebuilt from AI SDK stream chunks, wrapped or not');
   BUDGET.interval = () => 0; STREAM = 'arena';
-  const b = AGm.addAgent('render'); script = (n) => '```dc\nagents\n```';
+  const b = AGm.addAgent('render'); script = (n) => '```dc\nteam\n```';
   const R2 = makeRunner({ paused: () => false, runCmd: async (id, c) => { ran.push([id, c.tool]); return T[c.tool]({ args: c.args }); }, results: (id, list) => P.resultsMessage('pa', list), parse: P.parseBlock, isDc: P.isDcBlock, brief: (x) => 'BRIEF', nudge: (n) => 'nudge ' + n, onChange: () => {} });
   await R2.tick([b]); await sleep(20); // create
   const reads = count.chat || 0; const n0 = ran.filter((r) => r[0] === b.id).length;
@@ -124,7 +124,7 @@ ok(!posted.slice(nIn).some((p) => p.payload || p.stop), 'a paused agent sends no
 R.resume(a); await R.tick([a]); await sleep(30);
 ok(!a.paused && posted.slice(nIn).some((p) => p.payload && /Resumed/.test(p.payload.message.parts[0].text)), 'resuming tells it it was stopped, and it carries on');
 // paused while its tools run: the rest are skipped and the results wait for resume
-script = () => '```dc\nagents\nagents\n```';
+script = () => '```dc\nteam\nteam\n```';
 { const ran0 = ran.length; let paused = false; const R3 = makeRunner({ runCmd: async (id, c) => { ran.push([id, c.tool]); if (!paused) { paused = true; a.paused = true; } return T[c.tool]({ args: c.args }); }, results: (id, list) => P.resultsMessage('pa', list), parse: P.parseBlock, isDc: P.isDcBlock, brief: (x) => 'B', nudge: (n) => 'nudge ' + n, onChange: () => {} });
   a.paused = false; a.stopped = false; a.unreviewed = null; a.handled = null; a.waiting = true; a.pending = null; a.signal = true; a.streamed = null; a.lastSent = null; a.sentAt = 0;
   chats.chat0.push({ id: 'u-x', role: 'user', parts: [{ type: 'text', text: 'go' }], metadata: {} }); reply(chats.chat0, script());

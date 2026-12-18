@@ -4,6 +4,7 @@
 // passes what this needs in `ctx`.
 import * as A from './arena.js';
 import { toast } from './ui.js';
+import { handoverNote } from './wb/handover.js';
 import { brief, resultsMessage, marker, PAGER, parseBlock, isDcBlock } from './protocol.js';
 import { saveProject, kvGet, kvSet } from './store.js';
 import * as SteamSession from './steam/session.js';
@@ -79,17 +80,6 @@ function useChat(id, link) {
   toast(`${a.name} will use that chat; its brief goes there now.`);
 }
 // ---------------- start over: move the lead to a new chat, or reset everything
-/** What a new lead chat needs to carry on: the team, open tasks, and what was done last. */
-function handover() {
-  const open = AG.tasks.filter((t) => t.state !== 'done');
-  const name = (id) => agentById(id)?.name || id || 'free';
-  const recent = (S.project.log || []).filter((l) => !l.agent).slice(-12).map((l) => '- ' + l.cmds.map((c) => `${c.tool} ${c.args}`.trim()).join(' · '));
-  return `\n\n## Carrying on from an earlier chat\nThis is a fresh chat for the same project; the knowledge store, headers and sources are all still there (\`todo\`, \`kb\`, \`activity\` in results show where things stand).` +
-    (workers().length ? `\nThe team: ${workers().map((a) => `${a.name} (${a.role})`).join(', ')}.` : '') +
-    (open.length ? `\nOpen tasks:\n${open.map((t) => `- #${t.n} [${t.state} · ${name(t.agent)}] ${t.title}${t.entity ? ' → ' + t.entity : ''}`).join('\n')}` : '') +
-    (recent.length ? `\nThe last commands the previous lead ran:\n${recent.join('\n')}` : '') +
-    `\nStart with \`todo\` and \`task\`, then carry on.`;
-}
 /**
  * Open a new Arena Agent chat for the lead and switch this tab to it. `hard`: first remove all agent work (back to
  * the first scan), the extra agents, tasks, claims, notes and questions; the tool wishes are kept.
@@ -105,10 +95,10 @@ async function newLeadChat({ hard = false, carry = '', reason = '' } = {}) {
       saveAgents();
     }
     const lead = agentById('lead');
-    const text = brief({ projectId: S.project.id, info: t.info(), progress: S.project.progress(gameTotal(t)), headers: Object.keys(S.project.headers), focus: '' }) + (AG.list.length > 1 ? roleBrief(lead) : '') + (hard ? '' : handover()) + (carry ? `\n\n## The results of your last round (from the previous chat)\n${carry.replace(/^⟦DC[^\n]*\n/, '').slice(0, 9000)}${carry.length > 9000 ? '\n… (cut; run again what you need)' : ''}` : '');
+    const text = brief({ projectId: S.project.id, info: t.info(), progress: S.project.progress(gameTotal(t)), headers: Object.keys(S.project.headers), focus: '' }) + (AG.list.length > 1 ? roleBrief(lead) : '') + (hard ? '' : handoverNote(ctx.WB.claims, { tasks: AG.tasks, agentName: (id) => agentById(id)?.name || id, team: workers().map((a) => `${a.name} (${a.role})`) }));
     toast(hard ? 'Reset done; opening a new chat for the lead…' : 'Opening a new chat for the lead…');
     const { chatId } = await createChat(text);
-    S.project.outbox = null; S.project.autoSteps = 0; S.nudges = 0; S.project.chatChars = text.length; S.project.chatRounds = 0; S.project.harnessSeen = []; S.project.chats = (S.project.chats || 0) + 1; saveProject(S.project, true);
+    S.project.outbox = null; S.project.autoSteps = 0; S.nudges = 0; S.project.chatChars = text.length; S.project.chatRounds = 0; S.project.harnessSeen = []; S.project.harnessCtx = {}; S.project.chats = (S.project.chats || 0) + 1; saveProject(S.project, true);
     await new Promise((r) => setTimeout(r, 600));
     location.assign('/agent/' + chatId);
   } catch (e) { S.paused = false; toast('Could not open a new chat: ' + (e.message || e)); }
@@ -167,8 +157,8 @@ const agentsApi = {
 // ---------------- extra agents through Arena's chat requests (the default)
 function RUNNER_BRIEF(a) { const t = S.engine?.target; return brief({ projectId: S.project.id, info: t.info(), progress: S.project.progress(gameTotal(t)), headers: Object.keys(S.project.headers), focus: '' }) + roleBrief(a); }
 const RUNNER = makeRunner({
-  runCmd: (agentId, c) => { if (!S.engine?.target) throw new Error('The binary is not loaded in the workspace yet.'); const t = tools(); if (!t[c.tool]) throw new Error(`Unknown tool "${c.tool}".`); return asActor(agentId, () => t[c.tool]({ args: c.args, sections: c.sections })).then((r) => { (S.project.log ||= []).push({ at: Date.now(), ms: 0, agent: agentId, cmds: [{ tool: c.tool, args: (c.args || '').slice(0, 80), summary: r.summary || '' }] }); if (S.project.log.length > 300) S.project.log.splice(0, S.project.log.length - 300); return r; }); },
-  results: (agentId, list, pager) => { const n = PAGER.length; const m = resultsMessage(S.project.id, list, S.settings.resultBudget, 'agent:' + agentId + ':' + (agentById(agentId)?.chatId || '')); pager.push(...PAGER.splice(n)); return m; },
+  runCmd: (agentId, c) => { if (!S.engine?.target) throw new Error('The binary is not loaded in the workspace yet.'); if (!ctx.WB.inRound(agentId)) ctx.WB.startRound(agentId, 'agent:' + agentId); const t = tools(); if (!t[c.tool]) throw new Error(`Unknown tool "${c.tool}".`); return asActor(agentId, () => t[c.tool]({ args: c.args, sections: c.sections })).then((r) => { (S.project.log ||= []).push({ at: Date.now(), ms: 0, agent: agentId, cmds: [{ tool: c.tool, args: (c.args || '').slice(0, 80), summary: r.summary || '' }] }); if (S.project.log.length > 300) S.project.log.splice(0, S.project.log.length - 300); return r; }); },
+  results: (agentId, list, pager) => { ctx.WB.endRound({ agent: agentId, chat: 'agent:' + agentId, results: list, chars: list.reduce((n, r) => n + (r.output || '').length, 0) }).catch(() => {}); const you = ctx.WB.userLines('agent:' + agentId); if (you.length) list.unshift({ tool: 'you', args: '', output: you.join('\n'), summary: 'from the user' }); const n = PAGER.length; const m = resultsMessage(S.project.id, list, S.settings.resultBudget, 'agent:' + agentId + ':' + (agentById(agentId)?.chatId || '')); pager.push(...PAGER.splice(n)); return m; },
   parse: (t) => parseBlock(t), isDc: (t, l) => isDcBlock(t, l),
   brief: (a) => RUNNER_BRIEF(a),
   nudge: (n) => nudgeMessage(n),

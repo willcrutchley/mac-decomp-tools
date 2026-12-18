@@ -45,7 +45,7 @@ export function score(A, B) {
  * Human/model-readable diff. target/mine are instruction arrays ({text, norm}).
  * Only differing hunks with `context` lines around them are shown.
  */
-export function report(target, mine, { context = 2, maxLines = 160 } = {}) {
+export function report(target, mine, { context = 2, maxLines = 160, hunks = Infinity } = {}) {
   const A = target.map((i) => i.norm), B = mine.map((i) => i.norm);
   // Pair anonymous private data references ({anon}) with the target instruction of the same shape:
   // the k-th such instruction of a shape pairs with the k-th target instruction of that shape.
@@ -71,11 +71,12 @@ export function report(target, mine, { context = 2, maxLines = 160 } = {}) {
   ops.forEach((o, idx) => {
     if (o.op !== '=') for (let j = Math.max(0, idx - context); j <= Math.min(ops.length - 1, idx + context); j++) show.add(j);
   });
-  let last = -1, shown = 0;
+  let last = -1, shown = 0, nh = 0, total = 0;
+  for (let idx = 0; idx < ops.length; idx++) if (show.has(idx) && !show.has(idx - 1)) total++;
   for (let idx = 0; idx < ops.length; idx++) {
     if (!show.has(idx)) continue;
     if (shown >= maxLines) { lines.push(`  … ${ops.length - idx} more lines not shown`); break; }
-    if (idx !== last + 1) lines.push('  ⋯');
+    if (idx !== last + 1) { if (++nh > hunks) { lines.push(`  ⋯ ${total - hunks} more differing region${total - hunks === 1 ? '' : 's'}`); break; } if (last >= 0) lines.push('  ⋯'); }
     const o = ops[idx];
     if (o.op === '=') lines.push(`  ${target[o.a].text}`);
     else if (o.op === '-') lines.push(`- ${target[o.a].text}`);
@@ -85,6 +86,8 @@ export function report(target, mine, { context = 2, maxLines = 160 } = {}) {
   }
   return {
     exact, ratio, equal, targetCount: A.length, mineCount: B.length,
-    text: lines.join('\n'),
+    text: lines.join('\n'), regions: total,
+    // aligned rows for a two-column view: [op, target offset, target text, our offset, our text]
+    rows: ops.map((o) => [o.op, o.a != null ? target[o.a].off : null, o.a != null ? target[o.a].text : '', o.b != null ? mine[o.b].off : null, o.b != null ? mine[o.b].text : '']),
   };
 }

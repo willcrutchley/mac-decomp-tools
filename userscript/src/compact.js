@@ -2,7 +2,7 @@
 // read tools print names the short way: `tb::` for turbulenz::boundless::, std:: without its inline namespace,
 // std::string and the default allocators spelled as people write them. Input accepts the same short forms.
 // Tools whose output the model copies into source (check, source, header, type, kb) are left as they are.
-export const COMPACT_TOOLS = new Set(['find', 'class', 'classes', 'disasm', 'xrefs', 'xref', 'tu', 'tus', 'vtable', 'hierarchy', 'templates', 'strings', 'todo', 'objc', 'inline', 'senders', 'systems', 'threads', 'rendertargets', 'parsers', 'dossier', 'catalogue', 'status', 'more']);
+export const COMPACT_TOOLS = new Set(['look', 'sql', 'check', 'find', 'class', 'classes', 'disasm', 'xrefs', 'xref', 'tu', 'tus', 'vtable', 'hierarchy', 'templates', 'strings', 'todo', 'objc', 'inline', 'senders', 'systems', 'threads', 'rendertargets', 'parsers', 'dossier', 'catalogue', 'status', 'more']);
 
 const STR = 'std::basic_string<char, std::char_traits<char>, std::allocator<char> >';
 export function abbrev(s) {

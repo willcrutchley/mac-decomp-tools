@@ -475,7 +475,7 @@ export function settingsPage(env) {
   const engine = S.engineState === 'ready' ? tag('ready', 'teal') : S.engineState === 'error' ? tag('error', 'red') : tag(S.engineState || 'not set up', 'amber');
   const steam = env.steam?.S || {}; const stor = env.storage?.();
   const mb = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.round(n / 1e6) + ' MB');
-  return [header(env, { title: 'Settings' }), h('main.vmain', { style: { gap: '18px' } },
+  return [header(env, { title: 'Settings', back: env.backInfo?.() || null }), h('main.vmain', { style: { gap: '18px' } },
     group('Target', [{ title: (S.project.binary?.name || 'No binary').replace(/^.*\//, ''), sub: t ? `${fmt(t.functions.length)} functions${t.m?.sdk ? ' · SDK ' + t.m.sdk : ''}` : 'load the game’s dylib', right: v(t ? 'main' : 'load'), onclick: sub('settings') },
       { title: 'Other binaries', sub: imgs.length ? imgs.map((i) => i.name).join(' · ') : 'the launcher, libsteam_api…', right: v(String(imgs.length)), onclick: sub('settings') },
       { title: 'Engine', sub: 'clang, demangler, disassembler, headers', right: engine, onclick: sub('settings') }]),
@@ -484,6 +484,10 @@ export function settingsPage(env) {
       { title: 'Pause after', right: v(`${fmt(st.maxAutoSteps)} steps`), onclick: () => { const n = Number(prompt('Pause after how many automatic steps?', st.maxAutoSteps)); if (n > 0) { st.maxAutoSteps = n; env.saveSettings(); env.redraw(); } } },
       { title: 'Fresh chat when long', sub: `after ~${Math.round((st.freshChatChars || 320000) / 3600 / 1000)}k tokens of history, with a handover · this chat ~${Math.round((S.project.chatChars || 0) / 3600 / 1000)}k, ${S.project.chatRounds || 0} rounds`, right: toggle(st.freshChat, set('freshChat')) },
       { title: 'Results per message', sub: 'longer output is paged, never cut', right: v(`${fmt(st.resultBudget)} chars`), onclick: () => { const n = Number(prompt('Characters per results message?', st.resultBudget)); if (n >= 4000) { st.resultBudget = n; env.saveSettings(); env.redraw(); } } }]),
+    group('Harness', [{ title: 'Context on every command', sub: 'twins, remembered blocks, field types, others’ claims: only what is new', right: toggle(st.harness !== false, () => { st.harness = st.harness === false; env.saveSettings(); env.redraw(); }) },
+      { title: 'Permute close sources', sub: 'in each check, and between rounds while the agent thinks', right: toggle(st.autoPermute !== false, () => { st.autoPermute = st.autoPermute === false; env.saveSettings(); env.redraw(); }) },
+      { title: 'Compiles between rounds', right: v(`${fmt(st.idlePermuteBudget || 120)}`), onclick: () => { const n = Number(prompt('How many rewrites may the harness compile per function between rounds?', st.idlePermuteBudget || 120)); if (n > 0) { st.idlePermuteBudget = n; env.saveSettings(); env.redraw(); } } },
+      { title: 'Side-by-side workbench on wide screens', right: toggle(st.wideWorkbench !== false, () => { st.wideWorkbench = st.wideWorkbench === false; env.saveSettings(); env.redraw(); }) }]),
     group('Keep running', [{ title: 'Keep the screen awake', sub: 'while the loop runs', right: toggle(st.keepAwake, set('keepAwake')) }, { title: 'Lock screen status', right: v(env.hark?.configured?.() ? 'Hark' : 'off'), onclick: sub('lockstatus') }, { title: 'What this phone allows', right: v(''), onclick: sub('checks') }, { title: 'Several agents', sub: 'team, tasks, keep running', right: v(''), onclick: sub('agents') }]),
     group('Game files', [{ title: 'Steam', sub: steam.signedIn ? `${steam.account || ''} · ${steam.branch || 'public'}` : 'sign in to download game files', right: v(''), onclick: sub('assets') },
       { title: 'On this phone', right: v(stor?.usage ? `${mb(stor.usage)} of ${mb(stor.quota)}` : ''), onclick: sub('assets') }, { title: 'Import game files', sub: 'tables, layouts and effect files into the store', right: v(''), onclick: () => env.importGameData() }]),

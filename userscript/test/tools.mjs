@@ -3,7 +3,8 @@ import 'fake-indexeddb/auto';
 import fs from 'node:fs';
 import { Engine } from '../../engine/src/engine.js';
 import { readDirInto } from '../../engine/test/load-sys.mjs';
-import { parseBlock, resultsMessage, brief, foldSummary } from '../src/protocol.js';
+import { parseBlock as parseVerbs, resultsMessage, brief, foldSummary, INTERNAL_TOOLS } from '../src/protocol.js';
+const parseBlock = (s) => parseVerbs(s, { tools: INTERNAL_TOOLS }); // these exercise the tools behind the verbs
 import { makeTools, splitRefs } from '../src/tools.js';
 import { Project } from '../src/store.js';
 
@@ -139,8 +140,6 @@ bool BuyingPlinthScreen::ValidateInteraction() const {
 `;
   const ck = await tools.check({ args: 'BuyingPlinthScreen::ValidateInteraction', sections: { source: vi } });
   ok(/tailcall: The target calls shopplinthhelpers::CanModifyPlinth/.test(ck.output) && /harness tried \d+ rewrites: 78\.4% with callee-returns-uint8/.test(ck.output), 'check: diagnosis names the tail call; the permuter finds the callee return type');
-  const dz = await tools.disasm({ args: 'BuyingPlinthScreen::OnTeardown' }); ok(/harness: BuyingPlinthScreen::OnTeardown\n  looks like: CreativePortalScreen::OnTeardown/.test(dz.output), 'proactive: the first disasm of a function brings what the harness found');
-  const dz2 = await tools.disasm({ args: 'BuyingPlinthScreen::OnTeardown' }); ok(!/harness:/.test(dz2.output), 'proactive: only once per chat');
   const hp = await tools.help({ args: 'dossier' }); ok(/one class in one round/.test(hp.output), 'help: a tool’s description');
   const sd = await tools.senders({ args: 'plinth' });
   ok(/SellItemsInBuyingPlinth\s+7 B\s+10 33\s+code 0x33\s+\+2 Timestamp[\s\S]*sent by BuyingPlinthScreen::ProcessBuyingButton/.test(sd.output), 'senders: command layout and sender');

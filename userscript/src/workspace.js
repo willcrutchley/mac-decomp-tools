@@ -19,6 +19,12 @@ import { fetchLibSource, libSourceGet } from './assets.js';
 import { classesTab, ensureClassDB } from './classview.js';
 import * as WS from './ws.js';
 import * as V2 from './v2.js';
+import * as WBUI from './wb/wbui.js';
+import { codeModel } from './wb/models.js';
+import { buildExport } from './wb/export.js';
+import { familyOf } from './doctools.js';
+import { senders } from './protomap.js';
+import { pendingAsks } from './agents.js';
 import { assetsTab } from './assetstab.js';
 import * as SteamSession from './steam/session.js';
 import { AG } from './agents.js';
@@ -48,7 +54,7 @@ function drawLauncherNow() {
 
 function openSheet(tab) {
   if (tab) S.tab = tab;
-  if (!S.sheet) { S.sheet = makeHost('sheet'); S.sheet.root.prepend(h('style', WS.WS_CSS + V2.V2_CSS)); document.body.append(S.sheet.host); }
+  if (!S.sheet) { S.sheet = makeHost('sheet'); S.sheet.root.prepend(h('style', WS.WS_CSS + V2.V2_CSS + WBUI.WB_CSS)); document.body.append(S.sheet.host); }
   drawSheet();
 }
 function closeSheet() { S.sheet?.host.remove(); S.sheet = null; }
@@ -56,10 +62,11 @@ function drawAll() { drawLauncher(); drawSheet(); redrawCards(); }
 
 // The workspace, built to the design canvas (ws.js has the screens). Five sections in a bottom bar; each keeps
 // a stack of pages opened from it (an entry, a function, a class), with Back.
-const LEGACY = { fns: ['map', 'code'], classes: ['explore', null], headers: ['settings', 'headers'], assets: ['settings', 'assets'], setup: ['settings', 'settings'], kb: ['settings', 'knowledge'], home: ['now', null], agents: ['now', null], code: ['map', 'code'], types: ['explore', null], more: ['explore', null], net: ['map', 'network'] };
-const TABS = ['now', 'explore', 'map', 'review', 'settings'];
-const TAB_NAME = { now: 'Now', explore: 'Explore', map: 'Map', review: 'Review', settings: 'Settings' };
-const V2KINDS = new Set(['obj', 'cmd', 'data', 'ecs', 'fn', 'class']);
+// The five places of the workbench (wb/wbui.js); the earlier sections open as pages from the Library.
+const LEGACY = { fns: ['progress', null], classes: ['explore', null], headers: ['library', 'headers'], assets: ['library', 'assets'], setup: ['library', 'settings'], settings: ['library', 'settings'], kb: ['library', 'knowledge'], home: ['trace', null], now: ['trace', null], agents: ['trace', null], code: ['progress', null], types: ['explore', null], more: ['library', null], net: ['explore', null], map: ['progress', null], review: ['library', null] };
+const TABS = ['trace', 'explore', 'progress', 'library', 'history'];
+const TAB_NAME = { trace: 'Trace', explore: 'Explore', progress: 'Progress', library: 'Library', history: 'History' };
+const V2KINDS = new Set(['obj', 'cmd', 'data', 'ecs', 'fn', 'class', 'ref', 'round', 'blame', 'attach', 'text']);
 S.ui = S.ui || {}; S.stack = S.stack || {};
 const page = () => (S.stack[S.tab] || []).slice(-1)[0] || null;
 const push = (p) => { (S.stack[S.tab] ||= []).push(p); drawSheet(); };
@@ -123,6 +130,34 @@ function wsEnv() {
     tests: { T: KA.T, TESTS: KA.TESTS, run: (id) => KA.runTest(id, { hark: HUB.hark }) },
     hark: HUB.hark, saveSettings: () => saveSettings(S.settings), homeAgents: () => { try { return WA.homeAgents(env); } catch { return []; } },
   };
+  // ---- the workbench's screens (wb/wbui.js)
+  const WB = ctx.WB; const X = () => tools()._internal?._x || tools()._x;
+  const verbs = () => WB.verbs() || (S.engine?.target ? (tools(), WB.verbs()) : null);
+  Object.assign(env, {
+    wb: { claims: WB.claims, slices: () => WB.slices() },
+    open: (ref) => push({ kind: 'ref', id: ref }), canBack: () => (S.stack[S.tab] || []).length > 0,
+    peek: (ref) => showPeek(env, ref),
+    verb: (name, args) => { const v = verbs(); if (!v) throw new Error('Load the binary first.'); return v[name]({ args, sections: {}, quiet: true }); },
+    resolve: (ref) => { const v = verbs(); return v ? v._wb.R.resolve(ref) : { error: 'the binary is not loaded' }; },
+    fnRef: (f) => verbs()._wb.fnRefOf(f),
+    sourceOf: (f) => WB.claims.value(verbs()._wb.fnRefOf(f), 'source', 'source')?.value || S.project.fns[f.name]?.source || '',
+    codeModel: async (f, src) => { const x = X(); const lh = await x.libHeadersFor([src, ...Object.values(S.project.headers || {})]); const prof = x.imageProfile(t()); return codeModel(S.engine, t(), f, src, { headers: { ...lh.headers, ...S.project.headers }, lang: prof.lang, opt: prof.opt }); },
+    classDB: () => X().CDB(), fieldVotes: () => X().TYPES(), fullType: (name) => { const db = t()?.classDB; if (!db) return name; if (db.classes.has(name)) return name; if (db.classes.has('turbulenz::boundless::' + name)) return 'turbulenz::boundless::' + name; try { return db.resolve(name).name; } catch { return name; } },
+    units: () => { try { return X().tuMap().tus.filter((u) => u.kind === 'game'); } catch { return []; } },
+    commands: () => (t().cmdList ||= senders(t())),
+    fpStats: () => t()?.fpIndex?.stats() || null, tmSize: () => WB.tmHolder.get().size,
+    focusRef: () => { const v = WB.claims.visits; for (let i = v.length - 1; i >= 0; i--) { const r = v[i].refs.find((x) => /^(fn|type):/.test(x)); if (r) return r; } return null; },
+    focusUnit: () => { const fr = env.focusRef(); if (!fr || !fr.startsWith('fn:')) return null; try { const f = t().resolveFunction(fr.slice(3)); return env.units().find((u) => u.game.includes(f))?.file || null; } catch { return null; } },
+    agentsNow: () => AG.list.map((a) => { const st = a.id === 'lead' ? (S.paused ? 'paused' : S.running ? 'running' : 'thinking') : a.paused ? 'paused' : a.status?.state || 'idle'; const last = [...WB.claims.visits].reverse().find((v) => (v.by || 'lead') === a.id); return { id: a.id, name: a.name, state: st, waiting: pendingAsks().some((q) => q.agent === a.id), focus: last?.refs.find((r) => /^(fn|type|unit|cmd):/.test(r)) || null, round: WB.claims.rounds.filter((r) => r.agent === a.id).slice(-1)[0]?.n }; }),
+    asks: () => [...pendingAsks().map((a) => ({ kind: 'agent', id: a.id, who: AG.list.find((x) => x.id === a.agent)?.name || a.agent, text: a.q, type: a.type })), ...WB.claims.questions.filter((q) => !q.answer && q.to === 'user').map((q) => ({ kind: 'claim', q: q.q, who: q.by, text: `${q.subj} ${q.text}` }))],
+    answer: async (a) => { if (a.kind === 'agent') { const v = a.type === 'yes_no' ? (confirm(a.text + '\n\nOK = yes, Cancel = no') ? 'yes' : 'no') : prompt(a.text); if (v == null) return; HUB.api.answer(a.id, 'answered', v); return; } const qn = a.q ?? a.q; const v = prompt(`Answer q:${qn}`); if (v) { await WB.claims.say([{ subj: 'q:' + qn, pred: 'answers', value: v, conf: 'confirmed', by: 'user' }]); drawSheet(); } },
+    currentCommands: () => { const out = { lead: [] }; for (const c of S.cards?.values?.() || []) { if (c.state !== 'running' && !(c.results && Date.now() - (c.startedAt || 0) < 120e3)) continue; for (const [i, x] of (c.parsed?.cmds || []).entries()) { const r = c.results?.[i]; out.lead.push({ text: `${x.tool} ${x.args}`.slice(0, 70), state: r ? (r.error ? 'failed' : 'done') : c.current === `${x.tool} ${x.args}`.trim() ? 'running' : 'queued' }); } } return out; },
+    steer: async (v) => { if (/^task\s+/i.test(v)) { HUB.api.addTask(v.replace(/^task\s+/i, '')); toast('Task added.'); return; } const rr = /^[a-z]+:\S+$/.test(v) ? env.resolve(v) : null; if (rr && !rr.error) { await WB.claims.pin(rr.ref); toast('Pinned: the agent sees it at the top of its next results.'); } else { await WB.claims.note('agent:lead', v); toast('The agent gets your note with its next results.'); } drawSheet(); },
+    prompt: async (text) => prompt(text),
+    outputOf: (h2) => WB.outputOf(h2),
+    kbReviewCount: () => (KBASE.ready ? KBASE.toReview().length : 0),
+    exportAll: async () => { try { const bytes = await buildExport({ claims: WB.claims, verbs: verbs(), units: env.units, familyOf, fnRefOf: env.fnRef, project: S.project, onProgress: (l, f) => { S.progress = f >= 1 ? null : { label: l, f }; } }); const name = `boundless-workbench-${new Date().toISOString().slice(0, 10)}.zip`; const file = new File([bytes], name, { type: 'application/zip' }); const url = URL.createObjectURL(file); const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); toast(`Saved ${name} to this device.`); } catch (e) { toast('Export failed: ' + e.message); } },
+  });
   return env;
 }
 let wsEnvCache = null;
@@ -131,25 +166,44 @@ function drawSheet() { if (S.sheet) return time('sheet ' + S.tab + (page() ? ':'
 function drawSheetNow() {
   if (!S.sheet) return;
   if (LEGACY[S.tab]) { const [tb, sub] = LEGACY[S.tab]; S.tab = tb; S.stack[tb] = sub ? [{ kind: 'sub', id: sub }] : []; }
-  if (!TABS.includes(S.tab)) S.tab = 'now';
+  if (!TABS.includes(S.tab)) S.tab = 'trace';
   if (!KBASE.ready) KBASE.load().then(() => drawSheet());
   kbImportOnce();
   const env = (wsEnvCache ||= wsEnv());
   const p = page();
   // where Back goes: the page below this one in the stack, else the tab itself
   const stk = S.stack[S.tab] || []; const below = stk[stk.length - 2];
-  const labelOf = (q) => !q ? TAB_NAME[S.tab] : q.kind === 'sub' ? (WS.MORE_ITEMS.find((m) => m[0] === q.id)?.[1] || { code: 'Code', activity: 'Activity', settings: 'Target' }[q.id] || TAB_NAME[S.tab]) : q.kind === 'obj' || q.kind === 'class' ? String(q.id).split('::').pop() : q.kind === 'entity' ? (KBASE.get(q.id)?.name || 'Back').replace(/^.*::/, '') : q.kind === 'fn' ? ((S.engine?.target?.fnByName.get(q.id)?.pretty || '').replace(/\(.*$/, '').split('::').pop() || 'Function') : q.kind === 'cmd' ? q.id : q.kind === 'data' ? (KBASE.get(q.id)?.name || 'Data') : q.kind === 'ecs' ? 'ECS' : 'Back';
+  const labelOf = (q) => !q ? TAB_NAME[S.tab] : q.kind === 'settings' ? 'Settings' : q.kind === 'sub' ? (WS.MORE_ITEMS.find((m) => m[0] === q.id)?.[1] || { code: 'Code', activity: 'Activity', settings: 'Target' }[q.id] || TAB_NAME[S.tab]) : q.kind === 'obj' || q.kind === 'class' ? String(q.id).split('::').pop() : q.kind === 'entity' ? (KBASE.get(q.id)?.name || 'Back').replace(/^.*::/, '') : q.kind === 'fn' ? ((S.engine?.target?.fnByName.get(q.id)?.pretty || '').replace(/\(.*$/, '').split('::').pop() || 'Function') : q.kind === 'cmd' ? q.id : q.kind === 'data' ? (KBASE.get(q.id)?.name || 'Data') : q.kind === 'ecs' ? 'ECS' : 'Back';
   env.backInfo = () => (p ? { label: labelOf(below), go: () => { S.stack[S.tab].pop(); drawSheet(); } } : null);
   let body;
-  try { body = p ? pageBody(env, p) : S.tab === 'explore' ? V2.explore(env) : S.tab === 'map' ? V2.mapPage(env) : S.tab === 'review' ? V2.reviewPage(env) : S.tab === 'settings' ? V2.settingsPage(env) : V2.now(env); }
-  catch (e) { console.error('[DC] screen', e); body = [h('div', { style: { color: 'var(--red)', padding: '16px' } }, 'This screen hit an error: ' + e.message)]; }
-  const isV2 = !p || V2KINDS.has(p.kind) || (p.kind === 'entity' && body?._v2);
-  const content = isV2 ? body : [h('div.vh', h('div.g', h('button.vback', { onclick: () => { S.stack[S.tab].pop(); drawSheet(); } }, V2.icon('back', 16), labelOf(below)))), h('div.vold', body)];
-  const review = KBASE.ready ? KBASE.toReview().length : 0;
-  const scroller = h('div.vb', content);
-  S.sheet.box.replaceChildren(h('div.ws.v2', scroller, V2.nav(env, S.tab, review, (id) => { if (S.tab === id) S.stack[id] = []; S.tab = id; drawSheet(); })));
+  const wide = (window.innerWidth || 0) >= 1000 && S.settings?.wideWorkbench !== false;
+  const go = (id) => { if (S.tab === id) S.stack[id] = []; S.tab = id; drawSheet(); };
+  if (wide && (!p || p.kind === 'ref') && S.engine?.target && S.tab !== 'library' && S.tab !== 'history' && S.tab !== 'trace') {
+    let wb; try { wb = WBUI.widePage(env, p?.id || env.focusRef()); } catch (e) { console.error('[DC] wide', e); wb = [h('div', { style: { padding: '16px' } }, 'The workbench hit an error: ' + e.message)]; }
+    S.sheet.box.replaceChildren(h('div.wb.wide', { style: { height: '100vh' } }, wb, WBUI.tabs(S.tab, go, badges())));
+    return;
+  }
+  try {
+    if (p) body = p.kind === 'ref' ? WBUI.refPage(env, p.id) : p.kind === 'round' ? WBUI.roundPage(env, p.id) : p.kind === 'blame' ? WBUI.blamePage(env, p.id) : p.kind === 'attach' ? WBUI.attachPage(env, p.id) : p.kind === 'text' ? WBUI.textPage(env, p.id, p.text) : p.kind === 'sub' && p.id === 'review-old' ? V2.reviewPage(env) : p.kind === 'settings' ? V2.settingsPage(env) : pageBody(env, p);
+    else body = S.tab === 'explore' ? WBUI.explorePage(env) : S.tab === 'progress' ? WBUI.progressPage(env) : S.tab === 'library' ? WBUI.libraryPage(env) : S.tab === 'history' ? WBUI.historyPage(env) : WBUI.tracePage(env);
+  } catch (e) { console.error('[DC] screen', e); body = [h('div', { style: { color: '#EE6A6A', padding: '16px' } }, 'This screen hit an error: ' + e.message)]; }
+  const wbPage = !p || ['ref', 'round', 'blame', 'attach', 'text'].includes(p.kind);
+  // earlier pages (settings, agents, assets, …) keep their own look inside the workbench's frame
+  const ownHeader = p && (V2KINDS.has(p.kind) || p.kind === 'settings' || (p.kind === 'entity' && body?._v2));
+  const content = wbPage ? body : ownHeader ? [h('div.ws.v2', { style: { minHeight: 0, flex: '1 0 auto' } }, [].concat(body))] : [WBUI.top(env, labelOf(p)), h('div.ws.v2', { style: { minHeight: 0, flex: '1 0 auto' } }, h('div.vold', [].concat(body)))];
+  const scroller = h('div.body', content);
+  S.sheet.box.replaceChildren(h('div.wb', { style: { height: '100vh' } }, scroller, WBUI.tabs(S.tab, go, badges())));
 }
 
+function badges() { const W = ctx.WB.claims; return { trace: pendingAsks().length || 0, library: (W.conflicts().length + W.claims.filter((c) => c.by === 'harness' && W.stateOf(c) === 'current' && !W.status.get(c.seq)).length) || 0 }; }
+/** A long press on a reference: its card in a sheet over the page. */
+function showPeek(env, ref) {
+  const box = S.sheet?.root; if (!box) return;
+  box.querySelector('.peek')?.remove();
+  const el = h('div.wb', { style: { position: 'fixed', inset: 'auto 0 0 0', background: 'transparent', height: 'auto', zIndex: 5 } }, h('div.peek', h('div', { style: { display: 'flex', alignItems: 'center', padding: '6px 10px', borderBottom: '1px solid var(--line)' } }, h('span.m', { style: { flexGrow: 1, fontSize: '12px' } }, ref), h('button.btn', { onclick: () => { el.remove(); env.open(ref); } }, 'Open'), h('button.btn', { style: { marginLeft: '6px' }, onclick: () => el.remove() }, '✕')), h('pre.m', { style: { margin: 0, padding: '8px 12px', fontSize: '11px', whiteSpace: 'pre-wrap', color: 'var(--tx2)' } }, '…')));
+  box.append(el);
+  env.verb('look', ref).then((r) => { el.querySelector('pre').textContent = r.output; }).catch((e) => { el.querySelector('pre').textContent = e.message; });
+}
 /** A page opened from a section: an entry (specialised by kind), a function, a class, or a More sub-page. */
 function pageBody(env, p) {
   if (p.kind === 'fn') return V2.functionPage(env, p.id);
