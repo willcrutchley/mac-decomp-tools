@@ -180,7 +180,7 @@ function drawSheetNow() {
   const go = (id) => { if (S.tab === id) S.stack[id] = []; S.tab = id; drawSheet(); };
   if (wide && (!p || p.kind === 'ref') && S.engine?.target && S.tab !== 'library' && S.tab !== 'history' && S.tab !== 'trace') {
     let wb; try { wb = WBUI.widePage(env, p?.id || env.focusRef()); } catch (e) { console.error('[DC] wide', e); wb = [h('div', { style: { padding: '16px' } }, 'The workbench hit an error: ' + e.message)]; }
-    S.sheet.box.replaceChildren(h('div.wb.wide', { style: { height: '100vh' } }, wb, WBUI.tabs(S.tab, go, badges())));
+    S.sheet.box.replaceChildren(h('div.wb.wide.front', wb, WBUI.tabs(S.tab, go, badges())));
     return;
   }
   try {
@@ -192,7 +192,7 @@ function drawSheetNow() {
   const ownHeader = p && (V2KINDS.has(p.kind) || p.kind === 'settings' || (p.kind === 'entity' && body?._v2));
   const content = wbPage ? body : ownHeader ? [h('div.ws.v2', { style: { minHeight: 0, flex: '1 0 auto' } }, [].concat(body))] : [WBUI.top(env, labelOf(p)), h('div.ws.v2', { style: { minHeight: 0, flex: '1 0 auto' } }, h('div.vold', [].concat(body)))];
   const scroller = h('div.body', content);
-  S.sheet.box.replaceChildren(h('div.wb', { style: { height: '100vh' } }, scroller, WBUI.tabs(S.tab, go, badges())));
+  S.sheet.box.replaceChildren(h('div.wb.front', scroller, WBUI.tabs(S.tab, go, badges())));
 }
 
 function badges() { const W = ctx.WB.claims; return { trace: pendingAsks().length || 0, library: (W.conflicts().length + W.claims.filter((c) => c.by === 'harness' && W.stateOf(c) === 'current' && !W.status.get(c.seq)).length) || 0 }; }

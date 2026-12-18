@@ -17,7 +17,9 @@ export const WB_CSS = `
  --del:rgba(238,106,106,.17);--delt:#F29494;--ins:rgba(85,197,138,.16);--inst:#86DDAA;--rep:rgba(229,196,107,.15);--rept:#E5C46B;
  --sans:Inter,-apple-system,BlinkMacSystemFont,system-ui,sans-serif;--mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
  background:var(--bg);color:var(--tx);font:13px/1.4 var(--sans);display:flex;flex-direction:column;height:100%;min-height:100%;-webkit-text-size-adjust:100%}
+.wb.front{position:fixed;inset:0;z-index:2147483001;height:100%;height:100dvh;padding-top:env(safe-area-inset-top);overscroll-behavior:contain}
 .wb *{box-sizing:border-box}
+.wb .body{min-height:0}
 .wb button,.wb a{font:inherit;color:inherit;background:none;border:0;padding:0;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent;text-decoration:none}
 .wb .m{font-family:var(--mono)}.wb .dim{color:var(--dim)}.wb .tx2{color:var(--tx2)}
 .wb .body{flex:1 1 auto;overflow:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column}
