@@ -21,7 +21,7 @@ export function makeHarness(H) {
   /** Items for one function: [{key, text}] */
   async function fnItems(f, { related = false } = {}) {
     const t = H.T(), items = []; const ref = H.fnRef(f);
-    let ix = null; try { ix = H.FPX(); } catch {}
+    let ix = null; try { ix = await H.FPX(); } catch {}
     const ins = t.disasm(f); const done = H.isMatched(f);
     if (done && !related) related = 'matched';
     if (ix && !related && ins.length >= 6) {

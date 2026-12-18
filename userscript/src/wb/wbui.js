@@ -6,7 +6,7 @@
 import { h } from '../ui.js';
 import { parseRef, shortName, hexOff, posOffset, refsIn } from './refs.js';
 import { short, CONFIDENCE } from './claims.js';
-import { codeModel, cfgModel, edgePath, bytesModel, unitsModel, tracksModel, BANDS } from './models.js';
+import { codeModel, cfgModel, edgePath, bytesModel, unitsModel, tracksModel, BANDS, niceAsm } from './models.js';
 import { senders, commandCode } from '../protomap.js';
 import { familyOf, FAMILIES } from '../doctools.js';
 import { table } from './sql.js';
@@ -19,10 +19,16 @@ export const WB_CSS = `
  background:var(--bg);color:var(--tx);font:13px/1.4 var(--sans);display:flex;flex-direction:column;height:100%;min-height:100%;-webkit-text-size-adjust:100%}
 .wb.front{position:fixed;inset:0;z-index:2147483001;height:100%;height:100dvh;padding-top:env(safe-area-inset-top);overscroll-behavior:contain}
 .wb *{box-sizing:border-box}
-.wb .body{min-height:0}
+.wb .ws{position:static;inset:auto;z-index:auto;padding-top:0;height:auto;min-height:0}
+.wb :where(button,header,nav,section,pre,input,textarea,main):where(:not(.ws *)){all:unset;box-sizing:border-box}
+.wb :where(header,nav,section,pre,main):where(:not(.ws *)){display:block}
+.wb :where(button):where(:not(.ws *)){cursor:pointer;-webkit-tap-highlight-color:transparent;display:inline-block}
+.wb :where(input,textarea):where(:not(.ws *)){display:block;cursor:text}
+.wb .wbody{min-height:0}
+.wb .wbody>*{flex-shrink:0}
 .wb button,.wb a{font:inherit;color:inherit;background:none;border:0;padding:0;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent;text-decoration:none}
 .wb .m{font-family:var(--mono)}.wb .dim{color:var(--dim)}.wb .tx2{color:var(--tx2)}
-.wb .body{flex:1 1 auto;overflow:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column}
+.wb .wbody{flex:1 1 auto;overflow:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column}
 .wb header.top{height:48px;display:flex;align-items:center;gap:6px;padding:0 10px 0 6px;border-bottom:1px solid var(--line);flex-shrink:0}
 .wb header.top .back{color:var(--dim);display:flex;width:28px;height:44px;align-items:center}
 .wb header.top .crumb{flex-grow:1;min-width:0;font:12px var(--mono);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -36,12 +42,12 @@ export const WB_CSS = `
 .wb .ph{height:26px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--line);font-size:10.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
 .wb .ph span:first-child{flex-grow:1}.wb .ph .meta{font:10.5px var(--mono);letter-spacing:0;text-transform:none;font-weight:400}
 .wb .note{font-size:11.5px;color:var(--dim);line-height:1.45;padding:8px 12px}
-.wb nav.tabs{display:flex;border-top:1px solid var(--line);background:var(--bg);padding:2px 4px calc(6px + env(safe-area-inset-bottom));flex-shrink:0}
-.wb nav.tabs button{flex:1 1 0;min-height:44px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:10px;color:var(--dim);position:relative}
-.wb nav.tabs button.on{color:var(--amb)}.wb nav.tabs .bd{position:absolute;top:4px;right:calc(50% - 18px);min-width:15px;height:15px;border-radius:8px;background:var(--amb);color:#1A1200;font:600 9.5px/15px var(--sans);text-align:center;padding:0 4px}
+.wb nav.wtabs{display:flex;border-top:1px solid var(--line);background:var(--bg);padding:2px 4px calc(6px + env(safe-area-inset-bottom));flex-shrink:0}
+.wb nav.wtabs button{flex:1 1 0;min-height:44px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:10px;color:var(--dim);position:relative}
+.wb nav.wtabs button.on{color:var(--amb)}.wb nav.wtabs .wbd{position:absolute;top:4px;right:calc(50% - 18px);min-width:15px;height:15px;border-radius:8px;background:var(--amb);color:#1A1200;font:600 9.5px/15px var(--sans);text-align:center;padding:0 4px}
 .wb .ref{font-family:var(--mono);color:var(--tx);border-bottom:1px dotted var(--line2)}.wb .ref:active{background:var(--hl)}
-.wb .row{display:grid;align-items:center;padding:0 12px;border-bottom:1px solid var(--line);font-size:11.5px;min-height:24px}
-.wb .row.sel{background:var(--sel)}.wb .row.hl{background:var(--hl)}
+.wb .wrow{display:grid;align-items:center;padding:0 12px;border-bottom:1px solid var(--line);font-size:11.5px;min-height:24px}
+.wb .wrow.sel{background:var(--sel)}.wb .wrow.hl{background:var(--hl)}
 .wb .kv{display:grid;grid-template-columns:96px minmax(0,1fr);gap:0 8px;padding:5px 12px;border-bottom:1px solid var(--line);font-size:11.5px}
 .wb .kv>span:first-child{color:var(--dim)}.wb .kv>span:last-child{font-family:var(--mono);color:var(--tx);overflow-wrap:anywhere}
 .wb .chip{display:inline-flex;gap:4px;align-items:center;font:10px var(--mono);color:var(--dim);border:1px solid var(--line2);border-radius:3px;padding:0 4px;height:16px;white-space:nowrap}
@@ -160,7 +166,7 @@ export function top(env, crumb, { back = true } = {}) {
 export function lensBar(items, active, pick) { return h('div.lens', items.map(([id, label]) => h('button' + (id === active ? '.on' : ''), { onclick: () => pick(id) }, label))); }
 export function tabs(active, go, badges = {}) {
   const T = [['trace', 'Trace'], ['explore', 'Explore'], ['progress', 'Progress'], ['library', 'Library'], ['history', 'History']];
-  return h('nav.tabs', { 'aria-label': 'Places' }, T.map(([id, l]) => h('button' + (id === active ? '.on' : ''), { onclick: () => go(id) }, svgi(id, 18), l, badges[id] ? h('span.bd', String(badges[id])) : null)));
+  return h('nav.wtabs', { 'aria-label': 'Places' }, T.map(([id, l]) => h('button' + (id === active ? '.on' : ''), { onclick: () => go(id) }, svgi(id, 18), l, badges[id] ? h('span.wbd', String(badges[id])) : null)));
 }
 const crumbOf = (ref) => { const p = parseRef(ref); const parts = String(p.name).replace(/\(.*$/, '').split('::'); const last = parts.pop(); return [h('span.dim', `${p.kind} › `), parts.length ? h('span.dim', parts.slice(-1)[0] + ' › ') : null, last + (p.pos || '')]; };
 
@@ -222,7 +228,7 @@ export function explorePage(env) {
   const W = env.wb.claims;
   const recent = []; for (let i = W.visits.length - 1; i >= 0 && recent.length < 12; i--) for (const r of W.visits[i].refs) if (!recent.includes(r) && /^(fn|type|unit|cmd):/.test(r)) recent.push(r);
   const pins = W.userEvents.filter((e) => e.t === 'pin').map((e) => e.subj).filter((x, i, a) => a.indexOf(x) === i).slice(-8).reverse();
-  const list = (refs) => refs.map((r) => h('div.row', { style: { gridTemplateColumns: 'minmax(0,1fr) auto' } }, refEl(env, r, null, { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'left' }), h('span.dim', { style: { fontSize: '10.5px' } }, W.current(r, { deep: true }).length ? `${W.current(r, { deep: true }).length} claims` : '')));
+  const list = (refs) => refs.map((r) => h('div.wrow', { style: { gridTemplateColumns: 'minmax(0,1fr) auto' } }, refEl(env, r, null, { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'left' }), h('span.dim', { style: { fontSize: '10.5px' } }, W.current(r, { deep: true }).length ? `${W.current(r, { deep: true }).length} claims` : '')));
   const t = env.target();
   return [top(env, 'Explore', { back: false }), search, results,
     pins.length ? pane('Pinned', String(pins.length), list(pins)) : null,
@@ -240,6 +246,9 @@ const LENSES = {
 export function refPage(env, ref) {
   const p = parseRef(ref);
   if (p.kind === 'round') return roundPage(env, p.name);
+  // names resolve against the class model, built once per binary (in steps, so the page stays responsive)
+  const cdb = load(env, 'cdb|' + (env.target()?.sha || ''), () => env.classDBAsync());
+  if (!cdb.done) return [top(env, crumbOf(ref)), waitNote('the class model (once per binary)')];
   let r = env.resolve(ref);
   if (r.error) return [top(env, ref), note(r.error + (r.near?.length ? '. Did you mean: ' : '')), h('div', { style: { padding: '0 12px' } }, (r.near || []).map((n) => h('div', refEl(env, n))))];
   const lenses = LENSES[r.kind] || [['card', 'Card'], ['history', 'History']];
@@ -286,7 +295,7 @@ function codeLens(env, r, f, { wide = false } = {}) {
   const src = env.sourceOf(f); const st = env.S.project.fns[f.name];
   if (!src) {
     const d = load(env, 'disasm|' + f.name, () => env.target().disasm(f));
-    return [pane('Source', 'none yet', note('No source for this function yet. Below: the target only. ', h('button.btn', { onclick: () => env.setTabState('lens:fn', 'graph') }, 'Graph'))), pane('Target', `${f.size} B`, d.done ? h('div', { style: { padding: '4px 8px' } }, (d.value || []).slice(0, 400).map((i) => raw(`<span style="color:var(--dim);display:inline-block;width:34px;text-align:right;margin-right:8px">+${i.off.toString(16)}</span>${asmHtml(i.text)}`, 'div', { font: '10.5px/17px var(--mono)', whiteSpace: 'nowrap' }))) : waitNote('the disassembly'))];
+    return [pane('Source', 'none yet', note('No source for this function yet. Below: the target only.')), pane('Target', `${f.size} B`, d.done ? h('div', { style: { padding: '4px 8px' } }, (d.value || []).slice(0, 400).map((i) => raw(`<span style="color:var(--dim);display:inline-block;width:34px;text-align:right;margin-right:8px">+${i.off.toString(16)}</span>${asmHtml(niceAsm(env.target(), i.text))}`, 'div', { font: '10.5px/17px var(--mono)', whiteSpace: 'nowrap' }))) : waitNote('the disassembly'))];
   }
   const m = load(env, 'code|' + f.name + '|' + src.length, () => env.codeModel(f, src));
   if (!m.done) return [pane('Source', 'compiling…', waitNote('the diff'))];
@@ -333,7 +342,7 @@ function typeLens(env, r, lens) {
   if (lens === 'history') return historyOf(env, r.ref);
   if (lens === 'vtable') return [pane('Vtable', '', verbText(env, 'vt|' + r.ref, 'look', r.ref + ' vtable'))];
   if (lens === 'header') return [pane('Header', 'from the facts, or the written struct', verbText(env, 'hdr|' + r.ref + '|' + env.wb.claims.seq, 'look', r.ref + ' header'))];
-  const B = load(env, 'bytes|' + r.ref + '|' + env.wb.claims.seq, async () => { const db = await env.classDB(); const votes = await env.fieldVotes(); return bytesModel(db, votes, env.wb.claims, env.fullType(r.name), r.ref.replace(/[+#@].*$/, '')); });
+  const B = load(env, 'bytes|' + r.ref + '|' + env.wb.claims.seq, async () => { const db = await env.classDBAsync(); const votes = await env.fieldVotes(); return bytesModel(db, votes, env.wb.claims, env.fullType(r.name), r.ref.replace(/[+#@].*$/, '')); });
   if (lens === 'card') return [pane('Card', '', verbText(env, 'card|' + r.ref + '|' + env.wb.claims.seq, 'look', r.ref.replace(/[+#].*$/, ''))), pane('Claims', '', claimRows(env, r.ref.replace(/[+#].*$/, ''))), questionRows(env, r.ref).length ? pane('Questions', '', questionRows(env, r.ref)) : null];
   if (!B.done) return [waitNote('the layout from the code')];
   if (B.error) return [note(B.error)];
@@ -358,7 +367,7 @@ function typeLens(env, r, lens) {
 function patternTable(env, r, M, list, selOff) {
   const base = r.ref.replace(/[+#@].*$/, '');
   return [h('div', { style: { display: 'grid', gridTemplateColumns: '10px minmax(0,1.2fr) minmax(0,1fr) 44px 30px', gap: '0 6px', font: '10px var(--mono)', color: 'var(--dim)', padding: '6px 12px', borderBottom: '1px solid var(--line)' } }, h('span'), h('span', 'name'), h('span', 'type'), h('span', 'offset'), h('span', 'votes')),
-    list.slice(0, 80).map((x) => h('button.row' + (x.off === selOff ? '.hl' : ''), { onclick: () => env.setTabState('fieldSel', x.off), style: { gridTemplateColumns: '10px minmax(0,1.2fr) minmax(0,1fr) 44px 30px', gap: '0 6px', height: '22px', font: '10.5px var(--mono)', width: '100%' } },
+    list.slice(0, 80).map((x) => h('button.wrow' + (x.off === selOff ? '.hl' : ''), { onclick: () => env.setTabState('fieldSel', x.off), style: { gridTemplateColumns: '10px minmax(0,1.2fr) minmax(0,1fr) 44px 30px', gap: '0 6px', height: '22px', font: '10.5px var(--mono)', width: '100%' } },
       h('span', { style: { width: '8px', height: '8px', borderRadius: '1px', background: x.color || 'var(--line2)' } }), h('span', { style: { color: x.name ? 'var(--tx)' : 'var(--dim)', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', borderBottom: x.conf === 'guess' ? '1px dashed var(--amb)' : 0 } }, x.name || 'f_' + x.off.toString(16)),
       h('span', { style: { color: x.color || 'var(--dim)', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' } }, (x.type || `${x.size} B`).replace(NS, '')), h('span', { style: { color: 'var(--off)' } }, hex(x.off)), h('span', { style: { color: 'var(--tx2)', textAlign: 'right' } }, x.votes || ''))),
     list.length > 80 ? note(`${list.length - 80} more: `, refEl(env, base, 'see them in Fields')) : null];
@@ -410,7 +419,7 @@ export function progressPage(env) {
   const fam = env.tabState('progFam') || 'Screens'; const by = env.tabState('progBy') || 'typed';
   const units = env.units(); const t = env.target();
   if (!t) return [top(env, 'Progress', { back: false }), note('Load the binary first.')];
-  const U = load(env, `units|${fam}|${env.wb.claims.seq}|${Object.keys(env.S.project.fns).length}`, async () => { const db = await env.classDB(); const votes = await env.fieldVotes(); return unitsModel(units, { db, votes, isMatched: (f) => env.S.project.fns[f.name]?.status === 'matched', family: fam === 'All' ? null : fam }); });
+  const U = load(env, `units|${fam}|${env.wb.claims.seq}|${Object.keys(env.S.project.fns).length}`, async () => { const db = await env.classDBAsync(); const votes = await env.fieldVotes(); return unitsModel(units, { db, votes, isMatched: (f) => env.S.project.fns[f.name]?.status === 'matched', family: fam === 'All' ? null : fam }); });
   const allFns = units.flatMap((u) => u.game); const matched = allFns.filter((f) => env.S.project.fns[f.name]?.status === 'matched').length;
   const W = env.wb.claims; const named = new Set(W.claims.filter((c) => /^type:.*\+0x/.test(c.subj) && c.pred === 'name').map((c) => c.subj)).size;
   let twins = null; try { twins = env.fpStats(); } catch {}
@@ -424,7 +433,7 @@ export function progressPage(env) {
     grid = h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(10, minmax(0,1fr))', gap: '3px', padding: '10px 12px' } }, rows.slice(0, 200).map((x) => h('button', { title: x.file, 'aria-label': `${x.file}: ${(share(x) * 100).toFixed(0)}%`, onclick: () => env.open('unit:' + x.file), style: { aspectRatio: '1', borderRadius: '2px', background: ramp(share(x)), outline: x.file === focus ? '2px solid var(--amb)' : 'none', outlineOffset: '1px' } })));
     tot = rows.reduce((a, x) => ({ typed: a.typed + x.typed, obs: a.obs + x.obs }), { typed: 0, obs: 0 });
     const topR = rows.slice().sort((a, b) => (by === 'matched' ? b.matched - a.matched : b.typed - a.typed)).slice(0, 10);
-    list = topR.map((x) => h('button.row', { onclick: () => env.open('unit:' + x.file), style: { gridTemplateColumns: 'minmax(0,1fr) 90px 60px', gap: '8px', height: '24px', font: '11px var(--mono)', width: '100%' } }, h('span', { style: { color: x.file === focus ? 'var(--amb)' : 'var(--tx)', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' } }, x.file.replace(/\.(cpp|mm)$/, '')), h('span', { style: { height: '5px', background: 'var(--hl)', borderRadius: '1px', overflow: 'hidden' } }, h('span', { style: { display: 'block', width: (share(x) * 100).toFixed(0) + '%', height: '100%', background: 'var(--teal)' } })), h('span.tx2', { style: { textAlign: 'right' } }, by === 'matched' ? `${x.matched}/${x.fns}` : `${x.typed}/${x.obs}`)));
+    list = topR.map((x) => h('button.wrow', { onclick: () => env.open('unit:' + x.file), style: { gridTemplateColumns: 'minmax(0,1fr) 90px 60px', gap: '8px', height: '24px', font: '11px var(--mono)', width: '100%' } }, h('span', { style: { color: x.file === focus ? 'var(--amb)' : 'var(--tx)', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' } }, x.file.replace(/\.(cpp|mm)$/, '')), h('span', { style: { height: '5px', background: 'var(--hl)', borderRadius: '1px', overflow: 'hidden' } }, h('span', { style: { display: 'block', width: (share(x) * 100).toFixed(0) + '%', height: '100%', background: 'var(--teal)' } })), h('span.tx2', { style: { textAlign: 'right' } }, by === 'matched' ? `${x.matched}/${x.fns}` : `${x.typed}/${x.obs}`)));
   } else if (U.error) grid = note(U.error);
   const meas = [['Matched', matched, allFns.length, 'var(--teal)'], ['Fields typed', tot?.typed || 0, tot?.obs || 0, 'var(--teal)'], ['Fields named', named, tot?.obs || 0, 'var(--amb)'], twins ? ['Twins found', twins.twinFunctions, twins.functions, 'var(--eu)'] : null].filter(Boolean);
   const mbars = meas.map(([l, a, b, c]) => h('div', { style: { display: 'grid', gridTemplateColumns: '84px minmax(0,1fr) 100px', gap: '8px', alignItems: 'center', height: '22px', padding: '0 12px' } }, h('span.tx2', { style: { fontSize: '11.5px' } }, l), h('span', { style: { height: '6px', background: 'var(--hl)', borderRadius: '1px', overflow: 'hidden' } }, h('span', { style: { display: 'block', width: Math.max(0.4, b ? a / b * 100 : 0).toFixed(1) + '%', height: '100%', background: c } })), h('span.m.dim', { style: { fontSize: '10.5px', textAlign: 'right' } }, `${fmt(a)} / ${fmt(b)}`)));
@@ -442,9 +451,9 @@ export function libraryPage(env) {
   const W = env.wb.claims; const sec = env.tabState('libSec') || 'review';
   const conflicts = W.conflicts(); const stale = W.stale(); const proposed = W.claims.filter((c) => c.by === 'harness' && W.stateOf(c) === 'current' && !W.status.get(c.seq));
   const forms = (form) => [...new Map(W.claims.filter((c) => c.form === form && W.stateOf(c) !== 'superseded').map((c) => [c.subj, c])).values()];
-  const items = { review: 'Review', tours: 'Tours', playbook: 'Playbook', reference: 'Reference', explanations: 'Explanations', more: 'More' };
+  const items = { review: 'Review', tours: 'Tours', playbook: 'Playbook', reference: 'Reference', explanations: 'Pages', more: 'More' };
   const head = [top(env, 'Library', { back: false }), lensBar(Object.entries(items), sec, (id) => env.setTabState('libSec', id))];
-  const listOf = (cs, empty) => (cs.length ? cs.map((c) => h('div.row', { style: { gridTemplateColumns: 'minmax(0,1fr) auto', padding: '6px 12px' } }, h('div', refEl(env, c.subj), h('div.dim', { style: { fontSize: '11px' } }, short(String(c.value).split('\n').find((l) => l.trim()) || '', 90))), chip(env, c))) : [note(empty)]);
+  const listOf = (cs, empty) => (cs.length ? cs.map((c) => h('div.wrow', { style: { gridTemplateColumns: 'minmax(0,1fr) auto', padding: '6px 12px' } }, h('div', refEl(env, c.subj), h('div.dim', { style: { fontSize: '11px' } }, short(String(c.value).split('\n').find((l) => l.trim()) || '', 90))), chip(env, c))) : [note(empty)]);
   if (sec === 'tours') return [...head, pane('Tours', 'learning a part of the game in order', listOf(forms('tour'), 'No tours yet: agents write them with `write tour:<name> tour`.'))];
   if (sec === 'playbook') return [...head, pane('Idioms', 'how to match: patterns and the source behind them', listOf(forms('idiom'), 'No idioms yet.')), pane('Translation memory', `${env.tmSize()} blocks remembered`, note('Every matched function’s blocks, with the source lines that produced them. The harness offers them when the same block appears elsewhere.'))];
   if (sec === 'explanations') return [...head, pane('Explanations', 'how the game works', listOf(forms('page'), 'No pages yet: agents write them with `write page:<name> page`.'))];
@@ -452,14 +461,14 @@ export function libraryPage(env) {
     const units = env.units(); const fams = new Map(); for (const u of units) { const f = familyOf(u.file); fams.set(f, (fams.get(f) || 0) + 1); }
     const fam = env.tabState('refFam') || 'Screens';
     return [...head, h('div', { style: { display: 'flex', gap: '6px', padding: '8px 12px', overflowX: 'auto' } }, [...fams].map(([f, n]) => h('button.chip', { style: { height: '24px', padding: '0 8px', color: f === fam ? 'var(--amb)' : 'var(--dim)', borderColor: f === fam ? 'var(--amb)' : 'var(--line2)' }, onclick: () => env.setTabState('refFam', f) }, `${f} ${n}`))),
-      pane('Reference', 'one page per file, generated from facts and claims', units.filter((u) => familyOf(u.file) === fam).slice(0, 120).map((u) => h('div.row', { style: { gridTemplateColumns: 'minmax(0,1fr) auto' } }, refEl(env, 'unit:' + u.file), h('button.chip', { onclick: () => { env.setTabState('lens:unit', 'doc'); env.open('unit:' + u.file); } }, 'doc'))))];
+      pane('Reference', 'one page per file, generated from facts and claims', units.filter((u) => familyOf(u.file) === fam).slice(0, 120).map((u) => h('div.wrow', { style: { gridTemplateColumns: 'minmax(0,1fr) auto' } }, refEl(env, 'unit:' + u.file), h('button.chip', { onclick: () => { env.setTabState('lens:unit', 'doc'); env.open('unit:' + u.file); } }, 'doc'))))];
   }
-  if (sec === 'more') return [...head, pane('Workspace', '', [['Settings', '@settings'], ['Game files', 'assets'], ['Headers', 'headers'], ['Agents', 'agents'], ['Tasks', 'tasks'], ['Tool wishes', 'wishes'], ['Keep running', 'keeprunning'], ['Device checks', 'checks'], ['Profiler', 'profiler'], ['Data tables', 'gamedata'], ['GUI layouts', 'layouts']].map(([l, id]) => h('button.row', { style: { gridTemplateColumns: '1fr auto', height: '36px', width: '100%' }, onclick: () => env.push(id === '@settings' ? { kind: 'settings', id: 'settings' } : { kind: 'sub', id }) }, h('span', l), h('span.dim', '›')))),
+  if (sec === 'more') return [...head, pane('Workspace', '', [['Settings', '@settings'], ['Game files', 'assets'], ['Headers', 'headers'], ['Agents', 'agents'], ['Tasks', 'tasks'], ['Tool wishes', 'wishes'], ['Keep running', 'keeprunning'], ['Device checks', 'checks'], ['Profiler', 'profiler'], ['Data tables', 'gamedata'], ['GUI layouts', 'layouts']].map(([l, id]) => h('button.wrow', { style: { gridTemplateColumns: '1fr auto', height: '36px', width: '100%' }, onclick: () => env.push(id === '@settings' ? { kind: 'settings', id: 'settings' } : { kind: 'sub', id }) }, h('span', l), h('span.dim', '›')))),
     pane('Export', 'markdown, claims and activity, to this device', note('A folder that mirrors the game’s source tree: one markdown file per file, type and command, plus claims.jsonl, activity.jsonl and the matched sources. It stays on this device: save it wherever you keep private files, never in the public tools repo.'), h('div', { style: { padding: '0 12px 12px' } }, h('button.btn.amb', { onclick: () => env.exportAll() }, 'Export to this device')))];
   // review: conflicts, stale claims, harness proposals, guesses expired into questions, questions for the user
   const confl = conflicts.map((cs) => h('div', { style: { padding: '8px 12px', borderBottom: '1px solid var(--line)' } }, h('div', { style: { fontSize: '12px', marginBottom: '4px' } }, refEl(env, cs[0].subj), ' ', h('span.dim', cs[0].pred)), cs.map((c) => h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', padding: '2px 0' } }, h('span', { style: { flexGrow: 1, color: 'var(--ef)' } }, short(c.value, 60)), chip(env, c), h('button.chip', { onclick: () => W.say([{ subj: c.subj, pred: c.pred, value: c.value, conf: 'confirmed', by: 'user' }]).then(() => env.redraw()) }, 'this one')))));
-  const prop = proposed.slice(0, 20).map((c) => h('div.row', { style: { gridTemplateColumns: 'minmax(0,1fr) auto auto', gap: '6px', padding: '5px 12px' } }, h('span', refEl(env, c.subj), ' ', short(c.value, 40)), h('button.chip', { onclick: () => W.setStatus(c.seq, 'confirmed').then(() => env.redraw()) }, '✓'), h('button.chip', { onclick: () => W.setStatus(c.seq, 'rejected').then(() => env.redraw()) }, '✕')));
-  const st = stale.slice(0, 20).map((c) => h('div.row', { style: { gridTemplateColumns: 'minmax(0,1fr) auto', padding: '5px 12px' } }, h('span', refEl(env, c.subj), ' ', h('span.dim', c.pred), ' ', short(c.value, 40)), chip(env, c)));
+  const prop = proposed.slice(0, 20).map((c) => h('div.wrow', { style: { gridTemplateColumns: 'minmax(0,1fr) auto auto', gap: '6px', padding: '5px 12px' } }, h('span', refEl(env, c.subj), ' ', short(c.value, 40)), h('button.chip', { onclick: () => W.setStatus(c.seq, 'confirmed').then(() => env.redraw()) }, '✓'), h('button.chip', { onclick: () => W.setStatus(c.seq, 'rejected').then(() => env.redraw()) }, '✕')));
+  const st = stale.slice(0, 20).map((c) => h('div.wrow', { style: { gridTemplateColumns: 'minmax(0,1fr) auto', padding: '5px 12px' } }, h('span', refEl(env, c.subj), ' ', h('span.dim', c.pred), ' ', short(c.value, 40)), chip(env, c)));
   const qs = W.open().slice(0, 20);
   const legacy = env.kbReviewCount();
   return [...head,
@@ -496,7 +505,7 @@ export function historyPage(env) {
     return [...head, pane('Over time', 'matched functions and named fields, cumulative', pts.length ? raw(`<svg width="${Wd}" height="${Ht}" role="img" aria-label="Progress over time"><path d="${line('m')}" stroke="#43C6AC" stroke-width="2" fill="none"/><path d="${line('n')}" stroke="#F2A541" stroke-width="2" fill="none"/></svg>`, 'div', { padding: '8px 12px' }) : note('Nothing yet.'), h('div', { style: { display: 'flex', gap: '12px', padding: '0 12px 10px', fontSize: '11px', color: 'var(--dim)' } }, h('span', { style: { color: 'var(--teal)' } }, `matched ${cm}`), h('span', { style: { color: 'var(--amb)' } }, `fields named ${cn}`)))];
   }
   const rs = W.rounds.filter((r) => agent === 'all' || r.agent === agent).slice(-60).reverse();
-  return [...head, pane('Rounds', `${W.rounds.length}`, rs.length ? rs.map((r) => { const made = W.claims.filter((c) => c.round === `round:${r.agent}/${r.n}`).length; return h('button.row', { onclick: () => env.push({ kind: 'round', id: `${r.agent}/${r.n}` }), style: { gridTemplateColumns: '78px 70px minmax(0,1fr) auto', gap: '8px', padding: '6px 12px', width: '100%' } }, h('span.m.dim', { style: { fontSize: '10.5px' } }, d(r.at)), h('span.m', `${r.agent}/${r.n}`), h('span.tx2', { style: { overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' } }, r.cmds.map((c) => c.tool).join(' ')), h('span.dim', { style: { fontSize: '10.5px' } }, `${made ? made + ' claims · ' : ''}${((r.chars || 0) / 1000).toFixed(1)}k`)); }) : note('No rounds yet.'))];
+  return [...head, pane('Rounds', `${W.rounds.length}`, rs.length ? rs.map((r) => { const made = W.claims.filter((c) => c.round === `round:${r.agent}/${r.n}`).length; return h('button.wrow', { onclick: () => env.push({ kind: 'round', id: `${r.agent}/${r.n}` }), style: { gridTemplateColumns: '78px 70px minmax(0,1fr) auto', gap: '8px', padding: '6px 12px', width: '100%' } }, h('span.m.dim', { style: { fontSize: '10.5px' } }, d(r.at)), h('span.m', `${r.agent}/${r.n}`), h('span.tx2', { style: { overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' } }, r.cmds.map((c) => c.tool).join(' ')), h('span.dim', { style: { fontSize: '10.5px' } }, `${made ? made + ' claims · ' : ''}${((r.chars || 0) / 1000).toFixed(1)}k`)); }) : note('No rounds yet.'))];
 }
 /** A round as a notebook page: each command, its output (kept once) and the claims it produced. */
 export function roundPage(env, id) {
@@ -520,18 +529,20 @@ export function attachPage(env, seq) { const c = env.wb.claims.byId.get(Number(s
 export function widePage(env, ref) {
   const t = env.target(); const r = ref ? env.resolve(ref) : null; const f = r?.kind === 'fn' ? r.obj || t.resolveFunction(r.name) : null;
   const units = env.units(); const cur = f ? units.find((u) => u.game.includes(f)) : r?.kind === 'unit' ? units.find((u) => u.file === r.name) : null;
-  const U = load(env, `units|Screens|${env.wb.claims.seq}|${Object.keys(env.S.project.fns).length}`, async () => unitsModel(units, { db: await env.classDB(), votes: await env.fieldVotes(), isMatched: (g) => env.S.project.fns[g.name]?.status === 'matched', family: familyOf(cur?.file || 'x.cpp') === 'Core' ? null : familyOf(cur?.file || 'buyingplinthscreen.cpp') }));
-  const list = U.done && !U.error ? U.value.slice(0, 40) : [];
+  const fam = cur ? familyOf(cur.file) : 'Screens';
+  const U = load(env, `units|${fam}|${env.wb.claims.seq}|${Object.keys(env.S.project.fns).length}`, async () => unitsModel(units, { db: await env.classDBAsync(), votes: await env.fieldVotes(), isMatched: (g) => env.S.project.fns[g.name]?.status === 'matched', family: fam }));
+  let list = U.done && !U.error ? U.value.slice(0, 60) : [];
+  if (cur && U.done && !U.error && !list.some((x) => x.file === cur.file)) { const me = U.value.find((x) => x.file === cur.file); if (me) list = [me, ...list]; }
   const side = h('div.scroll', list.map((x) => { const sel = cur && x.file === cur.file; const share = x.typed / Math.max(1, x.obs);
     return [h('button', { onclick: () => env.open('unit:' + x.file), style: { display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 46px 34px', gap: '6px', alignItems: 'center', height: '22px', padding: '0 10px', font: '11px var(--mono)', width: '100%', background: sel ? 'var(--hl)' : 'transparent' } }, h('span', { style: { color: sel ? 'var(--amb)' : 'var(--tx2)', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' } }, x.file.replace(/\.(cpp|mm)$/, '')), h('span', { style: { height: '4px', background: 'var(--line2)', borderRadius: '1px', overflow: 'hidden' } }, h('span', { style: { display: 'block', width: (share * 100).toFixed(0) + '%', height: '100%', background: 'var(--teal)' } })), h('span.dim', { style: { textAlign: 'right' } }, x.fns)),
       sel ? x.unit.game.map((g) => h('button', { onclick: () => env.open(env.fnRef(g)), style: { display: 'grid', gridTemplateColumns: '8px minmax(0,1fr) 40px', gap: '6px', alignItems: 'center', height: '20px', padding: '0 10px 0 22px', font: '10.5px var(--mono)', width: '100%', background: g === f ? 'var(--sel)' : 'transparent' } }, h('span', { style: { width: '6px', height: '6px', borderRadius: '3px', boxSizing: 'border-box', background: env.S.project.fns[g.name]?.status === 'matched' ? 'var(--teal)' : g === f ? 'var(--amb)' : 'transparent', border: g === f || env.S.project.fns[g.name]?.status === 'matched' ? 0 : '1px solid var(--dim)' } }), h('span', { style: { color: g === f ? 'var(--tx)' : 'var(--tx2)', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' } }, (g.pretty || g.name).replace(/\(.*$/, '').split('::').pop()), h('span.dim', { style: { textAlign: 'right' } }, g.size))) : null]; }));
   const ph = (title, meta) => h('div.ph', { style: { height: '28px' } }, h('span', title), meta ? h('span.meta', meta) : null);
-  const mid = f ? graphLens(env, r, f, { wide: true }) : r ? refPage(env, ref).slice(2) : [note('Pick a file or a function on the left.')];
+  const mid = f ? graphLens(env, r, f, { wide: true }) : r && !r.error ? refPage(env, ref).slice(2) : env.tabState('wbq') ? explorePage(env).slice(1) : [note('Pick a file or a function on the left, or search above.')];
   const right = f ? codeLens(env, r, f, { wide: true }) : [];
   // the trace strip along the bottom
   const tm = tracksModel(env.wb.claims.rounds, env.wb.slices(), {}); const Wd = Math.max(600, (window.innerWidth || 1440) - 40); const sc = (Wd - 150) / tm.span; const X = (t2) => 150 + (t2 - tm.t0) * sc;
   const strip = h('div', { style: { position: 'relative', height: '120px', margin: '4px 0' } }, tm.lanes.slice(0, 4).map((ln, i) => [h('div', { style: { position: 'absolute', left: '12px', top: (8 + i * 26) + 'px', height: '22px', display: 'flex', alignItems: 'center', fontSize: '11px', color: 'var(--tx2)' } }, ln.name), ln.slices.map((s) => h('div', { style: { position: 'absolute', left: X(s.a) + 'px', top: (10 + i * 26) + 'px', width: Math.max(2, (s.b - s.a) * sc - 1) + 'px', height: '18px', background: s.kind === 'waiting' ? 'rgba(242,165,65,.22)' : s.kind === 'model' ? '#3C4A5E' : s.kind === 'tools' ? '#2F5578' : '#38615A', borderRadius: '2px', fontSize: '10px', color: 'var(--tx)', padding: '0 5px', overflow: 'hidden', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center' } }, (s.b - s.a) * sc > 40 ? s.label : ''))]));
-  return [h('header.top', { style: { height: '40px' } }, h('span.m', { style: { color: 'var(--amb)', fontSize: '12px', fontWeight: 600, padding: '0 6px' } }, 'mac-decomp'), h('div.crumb', ref ? crumbOf(r?.ref || ref) : 'workbench'), h('input.in', { style: { width: '280px', height: '28px', padding: '4px 8px' }, placeholder: 'find  kind:fn unmatched size:<200', onkeydown: (ev) => { if (ev.key === 'Enter') { env.setTabState('wbq', ev.target.value); env.go('explore'); } } }), pill(env)),
-    h('div.wgrid', h('section', ph('Units', cur ? familyOf(cur.file) : ''), side), h('section', ph(f ? 'Graph' : 'Reference', f ? `${cfgModel(env.target(), f).total} blocks` : ''), h('div.scroll', mid)), h('section', ph('Source', f ? (env.S.project.fns[f.name]?.status || 'draft') : ''), h('div.scroll', right)),
+  return [h('header.top', { style: { height: '40px' } }, env.canBack() ? h('button.back', { 'aria-label': 'Back', onclick: () => env.back() }, svgi('back', 18)) : null, h('span.m', { style: { color: 'var(--amb)', fontSize: '12px', fontWeight: 600, padding: '0 6px' } }, 'mac-decomp'), h('div.crumb', ref ? crumbOf(r?.ref || ref) : 'workbench'), h('input.in', { style: { width: '280px', height: '28px', padding: '4px 8px' }, value: env.tabState('wbq') || '', placeholder: 'find  kind:fn unmatched size:<200, or a ref', onkeydown: (ev) => { if (ev.key !== 'Enter') return; const v = ev.target.value.trim(); if (/^[a-z]+:\S+$/.test(v) && !/^(kind|unit|calls|size|lib):/.test(v)) env.open(v); else { env.setTabState('wbq', v); env.go('explore'); } } }), pill(env)),
+    h('div.wgrid', h('section', ph('Units', fam), side), h('section', h('div.scroll', mid)), h('section', h('div.scroll', right)),
       h('section', { style: { gridColumn: '1 / 4' } }, ph('Trace', 'agents and the harness · last 90 s'), strip))];
 }

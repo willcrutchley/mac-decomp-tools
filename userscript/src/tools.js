@@ -7,7 +7,7 @@ import { threadEntries } from './threadmap.js';
 import { renderTargetOwners } from './rendermap.js';
 import { FingerprintIndex, lastName } from '../../engine/src/fingerprint.js';
 import { permute } from '../../engine/src/permute.js';
-import { inferFieldTypes, fieldTypesOf, sizesFromRuns, prototype } from '../../engine/src/typeflow.js';
+import { inferFieldTypes, inferFieldTypesAsync, fieldTypesOf, sizesFromRuns, prototype } from '../../engine/src/typeflow.js';
 import { atlasText, depsText, callTreeText, flowText, hotText, glossaryText, tourText, familyOf, vtableMatrixText, fieldMapText, cfgText, wireText, mdDoc } from './doctools.js';
 import { kvGet, kvSet } from './store.js';
 import { PAGER } from './protocol.js';
@@ -116,19 +116,23 @@ export function makeTools(ctx) {
   // ---- algorithms that run on the device and feed the agent without being asked
   const gameFns = () => { const tm = tuMap(); return tm.tus.filter((u) => u.kind === 'game').flatMap((u) => u.game); };
   const prettyOf = (n) => T().pretty(n) || n;
-  const FPX = () => {
+  // built once, in chunks so the page stays responsive; concurrent callers share the build
+  const FPX = async () => {
     const t = T(); if (t.fpIndex) return t.fpIndex;
-    ctx.onProgress?.('Fingerprinting game functions…', 0.05);
-    t.fpIndex = new FingerprintIndex().build(gameFns(), (f) => t.disasm(f), prettyOf, (x) => ctx.onProgress?.('Fingerprinting game functions…', x));
-    ctx.onProgress?.('', 1);
-    return t.fpIndex;
+    return (t.fpBuilding ||= (async () => {
+      ctx.onProgress?.('Fingerprinting game functions…', 0.05);
+      t.fpIndex = await new FingerprintIndex().buildAsync(gameFns(), (f) => t.disasm(f), prettyOf, (x) => ctx.onProgress?.('Fingerprinting game functions…', x));
+      ctx.onProgress?.('', 1); return t.fpIndex;
+    })());
   };
   const TYPES = async () => {
     const t = T(); if (t.fieldVotes) return t.fieldVotes;
     const db = await CDB();
     const isClass = (q) => { if (!q || !db.classes.has(q)) return false; const parts = q.split('::'); const last = parts[parts.length - 1] || ''; return /^[A-Z~]/.test(last) || last.includes('<'); };
+    if (t.typesBuilding) return t.typesBuilding;
     ctx.onProgress?.('Reading field types from call prototypes…', 0.3);
-    t.fieldVotes = inferFieldTypes(gameFns(), (f) => t.disasm(f), prettyOf, isClass);
+    t.typesBuilding = inferFieldTypesAsync(gameFns(), (f) => t.disasm(f), prettyOf, isClass);
+    t.fieldVotes = await t.typesBuilding; t.typesBuilding = null;
     ctx.onProgress?.('', 1);
     return t.fieldVotes;
   };
@@ -137,7 +141,7 @@ export function makeTools(ctx) {
   /** What the harness found about one function: identical twins, lookalikes (matched ones with their source), idioms, field types. */
   async function harnessNotes(f, { brief = false } = {}) {
     const t = T(), out = [];
-    let ix; try { ix = FPX(); } catch { return out; }
+    let ix; try { ix = await FPX(); } catch { return out; }
     const tw = ix.twins(f);
     if (tw.length) out.push(`same code as ${tw.length} other function${tw.length === 1 ? '' : 's'}: ${tw.slice(0, 4).map((g) => shortName(g.pretty) + (isMatched(g) ? ' ✓' : '')).join(', ')}${tw.length > 4 ? ', …' : ''}`);
     const nn = ix.near(f, { min: 0.6, limit: 6 }).filter((r) => !tw.includes(r.fn));
@@ -567,7 +571,7 @@ export function makeTools(ctx) {
     },
     async similar({ args }) {
       const t = T(); const q = (args || '').trim(); if (!q) throw new Error('usage: similar <function>');
-      const f = t.resolveFunction(q); const ix = FPX();
+      const f = t.resolveFunction(q); const ix = await FPX();
       const tw = ix.twins(f), nn = ix.near(f, { min: 0.4, limit: 15 }).filter((r) => !tw.includes(r.fn));
       const out = [`${shortName(f.pretty)} ${f.size} B`];
       out.push(tw.length ? `identical code (${tw.length}): ` + tw.slice(0, 12).map((g) => shortName(g.pretty) + (isMatched(g) ? ' ✓' : '')).join(', ') : 'identical code: none');

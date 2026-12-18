@@ -142,7 +142,7 @@ function wsEnv() {
     fnRef: (f) => verbs()._wb.fnRefOf(f),
     sourceOf: (f) => WB.claims.value(verbs()._wb.fnRefOf(f), 'source', 'source')?.value || S.project.fns[f.name]?.source || '',
     codeModel: async (f, src) => { const x = X(); const lh = await x.libHeadersFor([src, ...Object.values(S.project.headers || {})]); const prof = x.imageProfile(t()); return codeModel(S.engine, t(), f, src, { headers: { ...lh.headers, ...S.project.headers }, lang: prof.lang, opt: prof.opt }); },
-    classDB: () => X().CDB(), fieldVotes: () => X().TYPES(), fullType: (name) => { const db = t()?.classDB; if (!db) return name; if (db.classes.has(name)) return name; if (db.classes.has('turbulenz::boundless::' + name)) return 'turbulenz::boundless::' + name; try { return db.resolve(name).name; } catch { return name; } },
+    classDBAsync: () => X().CDB(), fieldVotes: () => X().TYPES(), fullType: (name) => { const db = t()?.classDB; if (!db) return name; if (db.classes.has(name)) return name; if (db.classes.has('turbulenz::boundless::' + name)) return 'turbulenz::boundless::' + name; try { return db.resolve(name).name; } catch { return name; } },
     units: () => { try { return X().tuMap().tus.filter((u) => u.kind === 'game'); } catch { return []; } },
     commands: () => (t().cmdList ||= senders(t())),
     fpStats: () => t()?.fpIndex?.stats() || null, tmSize: () => WB.tmHolder.get().size,
@@ -162,7 +162,13 @@ function wsEnv() {
 }
 let wsEnvCache = null;
 
-function drawSheet() { if (S.sheet) return time('sheet ' + S.tab + (page() ? ':' + page().kind : ''), drawSheetNow); }
+let sheetQueued = false, sheetLast = 0;
+function drawSheet() {
+  if (!S.sheet || sheetQueued) return;
+  sheetQueued = true;
+  const wait = Math.max(0, 120 - (Date.now() - sheetLast));
+  setTimeout(() => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (f) => f())(() => { sheetQueued = false; sheetLast = Date.now(); if (S.sheet) time('sheet ' + S.tab + (page() ? ':' + page().kind : ''), drawSheetNow); }), wait);
+}
 function drawSheetNow() {
   if (!S.sheet) return;
   if (LEGACY[S.tab]) { const [tb, sub] = LEGACY[S.tab]; S.tab = tb; S.stack[tb] = sub ? [{ kind: 'sub', id: sub }] : []; }
@@ -179,7 +185,7 @@ function drawSheetNow() {
   const wide = (window.innerWidth || 0) >= 1000 && S.settings?.wideWorkbench !== false;
   const go = (id) => { if (S.tab === id) S.stack[id] = []; S.tab = id; drawSheet(); };
   if (wide && (!p || p.kind === 'ref') && S.engine?.target && S.tab !== 'library' && S.tab !== 'history' && S.tab !== 'trace') {
-    let wb; try { wb = WBUI.widePage(env, p?.id || env.focusRef()); } catch (e) { console.error('[DC] wide', e); wb = [h('div', { style: { padding: '16px' } }, 'The workbench hit an error: ' + e.message)]; }
+    let wb; try { wb = WBUI.widePage(env, p?.id || (S.ui?.wbq ? null : env.focusRef())); } catch (e) { console.error('[DC] wide', e); wb = [h('div', { style: { padding: '16px' } }, 'The workbench hit an error: ' + e.message)]; }
     S.sheet.box.replaceChildren(h('div.wb.wide.front', wb, WBUI.tabs(S.tab, go, badges())));
     return;
   }
@@ -191,8 +197,12 @@ function drawSheetNow() {
   // earlier pages (settings, agents, assets, …) keep their own look inside the workbench's frame
   const ownHeader = p && (V2KINDS.has(p.kind) || p.kind === 'settings' || (p.kind === 'entity' && body?._v2));
   const content = wbPage ? body : ownHeader ? [h('div.ws.v2', { style: { minHeight: 0, flex: '1 0 auto' } }, [].concat(body))] : [WBUI.top(env, labelOf(p)), h('div.ws.v2', { style: { minHeight: 0, flex: '1 0 auto' } }, h('div.vold', [].concat(body)))];
-  const scroller = h('div.body', content);
+  const scroller = h('div.wbody', content);
+  // the same page drawn again keeps its scroll position (a redraw is not a navigation)
+  const key = S.tab + '|' + JSON.stringify(p || null) + '|' + JSON.stringify(Object.entries(S.ui || {}).filter(([k]) => /^lens:/.test(k)));
+  const old = S.sheet.box.querySelector('.wbody'); const keep = old && S.sheet.lastKey === key ? old.scrollTop : 0; S.sheet.lastKey = key;
   S.sheet.box.replaceChildren(h('div.wb.front', scroller, WBUI.tabs(S.tab, go, badges())));
+  if (keep) scroller.scrollTop = keep;
 }
 
 function badges() { const W = ctx.WB.claims; return { trace: pendingAsks().length || 0, library: (W.conflicts().length + W.claims.filter((c) => c.by === 'harness' && W.stateOf(c) === 'current' && !W.status.get(c.seq)).length) || 0 }; }

@@ -103,9 +103,10 @@ export function bytesModel(db, votes, claims, cls, ref) {
 
 // ---------------------------------------------------------------- units coloured by understanding
 /** units: [{file, game}], measure: 'typed' | 'matched'. → [{file, family, fns, bytes, matched, typed, obs, share}] */
-export function unitsModel(units, { db, votes, isMatched, family = null }) {
-  const out = [];
+export async function unitsModel(units, { db, votes, isMatched, family = null }) {
+  const out = []; let n = 0;
   for (const u of units) {
+    if (++n % 8 === 0) await new Promise((r) => setTimeout(r, 0));
     const fam = familyOf(u.file); if (family && fam !== family) continue;
     const bytes = u.game.reduce((n, f) => n + f.size, 0); const matched = u.game.filter(isMatched).length;
     let typed = 0, obs = 0;

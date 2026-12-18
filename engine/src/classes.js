@@ -132,7 +132,7 @@ export async function buildClasses(target, demangle, onProgress = () => {}) {
   const ti = D.filter((d) => d.name.startsWith('__ZTI'));
   // external typeinfo referenced by binds (e.g. std::exception bases)
   const extTi = [...new Set([...R.binds.values()].filter((n) => n.startsWith('__ZTI')))];
-  onProgress('Demangling class names…', 0.1);
+  await new Promise((r) => setTimeout(r, 0)); onProgress('Demangling class names…', 0.1);
   const names = [...vt.map((d) => d.name), ...ti.map((d) => d.name), ...extTi];
   const dem = await demangle(names);
   const nameOf = new Map(names.map((n, i) => [n, (dem[i] || n).replace(/^(vtable|typeinfo) for /, '')]));
@@ -140,7 +140,7 @@ export async function buildClasses(target, demangle, onProgress = () => {}) {
   const get = (n) => { let c = classes.get(n); if (!c) { c = { name: n, bases: [], derived: [], methods: [], vtable: null, typeinfo: null, polymorphic: false, kind: 'unknown', objc: false }; classes.set(n, c); } return c; };
 
   // typeinfo -> bases
-  onProgress('Reading RTTI…', 0.3);
+  await new Promise((r) => setTimeout(r, 0)); onProgress('Reading RTTI…', 0.3);
   const tiByAddr = new Map(ti.map((d) => [d.addr, nameOf.get(d.name)]));
   const tiName = (p) => !p ? null : p.ext ? (nameOf.get(p.ext) || p.ext) : tiByAddr.get(p.value) || null;
   for (const d of ti) {
@@ -162,7 +162,7 @@ export async function buildClasses(target, demangle, onProgress = () => {}) {
   }
 
   // vtables -> slots
-  onProgress('Reading vtables…', 0.5);
+  await new Promise((r) => setTimeout(r, 0)); onProgress('Reading vtables…', 0.5);
   const fnName = (a) => target.functionAt(a)?.name;
   for (const d of vt) {
     const cname = nameOf.get(d.name);
@@ -189,7 +189,7 @@ export async function buildClasses(target, demangle, onProgress = () => {}) {
   }
 
   // methods from function names
-  onProgress('Grouping methods…', 0.7);
+  await new Promise((r) => setTimeout(r, 0)); onProgress('Grouping methods…', 0.7);
   const scopes = new Map(); // scope string -> class record (created lazily)
   for (const f of target.functions) {
     const p = parseFunctionName(f.pretty);
@@ -212,7 +212,7 @@ export async function buildClasses(target, demangle, onProgress = () => {}) {
   //  1. constructors: base-class constructors run on `this` (or this+offset) BEFORE the class stores its
   //     own vtable pointer; member constructors run after it.
   //  2. otherwise the vtable: inherited (not overridden) slots name the class they come from.
-  onProgress('Inferring inheritance…', 0.8);
+  await new Promise((r) => setTimeout(r, 0)); onProgress('Inferring inheritance…', 0.8);
   const ctorClass = new Map();
   for (const c of classes.values()) for (const m of c.methods) if (m.role === 'ctor') ctorClass.set(m.fn, c.name);
   for (const c of classes.values()) {
@@ -268,7 +268,7 @@ export async function buildClasses(target, demangle, onProgress = () => {}) {
     const fam = stripTemplateArgs(c.name);
     (templates.get(fam) || templates.set(fam, []).get(fam)).push(c.name);
   }
-  onProgress('', 1);
+  await new Promise((r) => setTimeout(r, 0)); onProgress('', 1);
   return new ClassDB(target, classes, templates, vmeth);
 }
 

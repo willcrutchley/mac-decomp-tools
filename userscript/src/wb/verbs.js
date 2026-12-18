@@ -592,7 +592,7 @@ export function makeVerbs(ctx) {
   async function todo({ args } = {}) {
     const a = String(args || '').trim();
     if (a === 'quick') return I.todo({ args: 'quick' });
-    const t = T(); const x = await X.ensureXrefs().catch(() => null); let ix = null; try { ix = X.FPX(); } catch {}
+    const t = T(); const x = await X.ensureXrefs().catch(() => null); let ix = null; try { ix = await X.FPX(); } catch {}
     let scope = null; if (a) { const r = resolve(a); scope = r; }
     let pool = X.gameFns().filter((f) => !isMatched(f) && f.size >= 8 && f.size <= 4000);
     if (scope?.kind === 'unit') { const u = units().find((y) => y.file === scope.name); pool = pool.filter((f) => u.game.includes(f)); }

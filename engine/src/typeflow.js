@@ -64,6 +64,18 @@ function returnsInMemory(ins) {
  * isClass(qualifier) -> whether a qualifier names a class (its functions take `this` in rdi).
  * Returns Map "<class>+<off>" -> Map(type -> {n, where: [ "Class::fn+0xoff" ]}).
  */
+/** inferFieldTypes in chunks, giving the page a turn between them; the votes add up across chunks. */
+export async function inferFieldTypesAsync(fns, disasm, pretty, isClass, chunk = 200) {
+  const all = new Map();
+  for (let i = 0; i < fns.length; i += chunk) {
+    for (const [key, v] of inferFieldTypes(fns.slice(i, i + chunk), disasm, pretty, isClass)) {
+      let m = all.get(key); if (!m) all.set(key, (m = new Map()));
+      for (const [type, e] of v) { const x = m.get(type); if (!x) m.set(type, { n: e.n, where: e.where.slice() }); else { x.n += e.n; for (const w of e.where) if (x.where.length < 4) x.where.push(w); } }
+    }
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  return all;
+}
 export function inferFieldTypes(fns, disasm, pretty, isClass) {
   const votes = new Map();
   const vote = (cls, off, type, where) => {

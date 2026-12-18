@@ -64,13 +64,27 @@ export class FingerprintIndex {
     this.B = Uint32Array.from({ length: hashes }, () => rnd());
   }
 
+  /** The same as build, giving the page a turn every `chunk` functions (a phone stays responsive). */
+  async buildAsync(fns, disasm, callName = (n) => n, onProgress, chunk = 50) {
+    this._begin(fns);
+    for (let k = 0; k < fns.length; k++) { this._add(k, disasm, callName); if (k % chunk === chunk - 1) { onProgress?.(k / fns.length); await new Promise((r) => setTimeout(r, 0)); } }
+    return this._finish();
+  }
   build(fns, disasm, callName = (n) => n, onProgress) {
+    this._begin(fns);
+    for (let k = 0; k < fns.length; k++) { this._add(k, disasm, callName); if (onProgress && k % 1000 === 0) onProgress(k / fns.length); }
+    return this._finish();
+  }
+  _begin(fns) {
     this.fns = fns; this.pos = new Map(fns.map((f, k) => [f, k]));
     this.sig = new Uint32Array(fns.length * this.H);
     this.exactKey = new Array(fns.length);
     this.lsh = new Map();
     this.idioms = new Map(); // block key -> {n, len, fns:Set<index>, sample:{fn, off}}
-    for (let k = 0; k < fns.length; k++) {
+  }
+  _add(k, disasm, callName) {
+    const fns = this.fns;
+    {
       const ins = disasm(fns[k]);
       const shape = ins.map((i) => token(i, 'shape', callName));
       const coarse = shape.map(toCoarse);
@@ -83,8 +97,10 @@ export class FingerprintIndex {
         if (!e) this.idioms.set(key, (e = { n: 0, len: b - a, fns: new Set(), sample: { fn: fns[k], off: ins[a].off } }));
         e.n++; e.fns.add(k);
       }
-      if (onProgress && k % 1000 === 0) onProgress(k / fns.length);
     }
+  }
+  _finish() {
+    const fns = this.fns;
     for (let k = 0; k < fns.length; k++) for (let b = 0; b < this.bands; b++) {
       const key = this._band(k, b); let a = this.lsh.get(key); if (!a) this.lsh.set(key, (a = [])); a.push(k);
     }
