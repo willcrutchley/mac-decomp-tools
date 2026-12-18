@@ -1,7 +1,7 @@
 # Drive the built userscript in real Chromium at iPhone size: fake arena page, GM shims, local engine files, the real binary.
 import sys, os, json, time, mimetypes
 from playwright.sync_api import sync_playwright
-DIST = os.path.join(os.path.dirname(__file__), '../../dist/mac-decomp.user.js')
+DIST = os.environ.get('DIST', os.path.join(os.path.dirname(__file__), '../../dist/mac-decomp.user.js'))
 EF = os.environ.get('ENGINE_DIR', '/tmp/ef'); BIN = os.environ['BIN']
 W, H = int(os.environ.get('VW', 390)), int(os.environ.get('VH', 844))
 SHIM = """

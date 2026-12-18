@@ -7,6 +7,7 @@ import { threadEntries } from './threadmap.js';
 import { renderTargetOwners } from './rendermap.js';
 import { FingerprintIndex, lastName } from '../../engine/src/fingerprint.js';
 import { permute } from '../../engine/src/permute.js';
+import { slicer } from '../../engine/src/yieldnow.js';
 import { inferFieldTypes, inferFieldTypesAsync, fieldTypesOf, sizesFromRuns, prototype } from '../../engine/src/typeflow.js';
 import { atlasText, depsText, callTreeText, flowText, hotText, glossaryText, tourText, familyOf, vtableMatrixText, fieldMapText, cfgText, wireText, mdDoc } from './doctools.js';
 import { kvGet, kvSet } from './store.js';
@@ -125,14 +126,30 @@ export function makeTools(ctx) {
       ctx.onProgress?.('', 1); return t.fpIndex;
     })());
   };
+  /** Field types for one class: the whole binary's votes when they exist, else from that class's own methods (fast). */
+  const TYPES_FOR = async (cls) => {
+    const t = T(); if (t.fieldVotes) return t.fieldVotes;
+    const db = await CDB(); const c = db.classes.get(cls); if (!c) return new Map();
+    const key = 'votesFor:' + cls; (t.votesFor ||= new Map());
+    if (!t.votesFor.has(key)) { const fns = c.methods.map((m) => t.fnByName.get(m.fn)).filter(Boolean); t.votesFor.set(key, inferFieldTypes(fns, (f) => t.disasm(f), prettyOf, isClassOf(db))); if (t.votesFor.size > 60) t.votesFor.delete(t.votesFor.keys().next().value); }
+    return t.votesFor.get(key);
+  };
+  const isClassOf = (db) => (q) => { if (!q || !db.classes.has(q)) return false; const parts = q.split('::'); const last = parts[parts.length - 1] || ''; return /^[A-Z~]/.test(last) || last.includes('<'); };
   const TYPES = async () => {
     const t = T(); if (t.fieldVotes) return t.fieldVotes;
     const db = await CDB();
     const isClass = (q) => { if (!q || !db.classes.has(q)) return false; const parts = q.split('::'); const last = parts[parts.length - 1] || ''; return /^[A-Z~]/.test(last) || last.includes('<'); };
-    if (t.typesBuilding) return t.typesBuilding;
-    ctx.onProgress?.('Reading field types from call prototypes…', 0.3);
-    t.typesBuilding = inferFieldTypesAsync(gameFns(), (f) => t.disasm(f), prettyOf, isClass);
-    t.fieldVotes = await t.typesBuilding; t.typesBuilding = null;
+    if (t.typesBuilding) { await t.typesBuilding; return t.fieldVotes; }
+    // computed once per binary and kept on the device
+    const key = 'fieldVotes1:' + (t.sha || ctx.project.binary?.sha);
+    t.typesBuilding = (async () => {
+      const cached = await kvGet(key).catch(() => null);
+      if (cached) { t.fieldVotes = new Map(cached.map(([k, m]) => [k, new Map(m.map(([ty, n, where]) => [ty, { n, where }]))])); return; }
+      ctx.onProgress?.('Reading field types from call prototypes…', 0.3);
+      t.fieldVotes = await inferFieldTypesAsync(gameFns(), (f) => t.disasm(f), prettyOf, isClass);
+      kvSet(key, [...t.fieldVotes].map(([k, m]) => [k, [...m].map(([ty, e]) => [ty, e.n, e.where])])).catch(() => {});
+    })();
+    await t.typesBuilding; t.typesBuilding = null;
     ctx.onProgress?.('', 1);
     return t.fieldVotes;
   };
@@ -166,7 +183,7 @@ export function makeTools(ctx) {
     if (cached) { t.xrefs = cached; return cached; }
     ctx.onProgress?.('Indexing calls and strings (once)…', 0);
     // Yield between chunks so the page stays responsive.
-    const fns = t.functions, callers = new Map(), strings = new Map(), data = new Map(), taken = new Map();
+    const fns = t.functions, callers = new Map(), strings = new Map(), data = new Map(), taken = new Map(); const xstep = slicer();
     for (let k = 0; k < fns.length; k++) {
       for (const i of t.disasm(fns[k])) {
         if (!i.ref) continue;
@@ -176,7 +193,7 @@ export function makeTools(ctx) {
         else if (t.fnByName.has(n)) { if (!taken.has(n)) taken.set(n, new Set()); taken.get(n).add(k); } // a function's address used, not called: a handler registered, a table, a callback
         else if (!i.ref.import && !n.startsWith('cls:')) { if (!data.has(n)) data.set(n, new Set()); data.get(n).add(k); } // globals: who reads, writes or takes their address
       }
-      if (k % 400 === 0) { ctx.onProgress?.('Indexing calls and strings (once)…', k / fns.length); await new Promise((r) => setTimeout(r, 0)); }
+      { const p = xstep(); if (p) { ctx.onProgress?.('Indexing calls and strings (once)…', k / fns.length); await p; } }
     }
     const x = { callers: {}, strings: {}, data: {}, taken: {} };
     for (const [n, s] of callers) x.callers[n] = [...s];
@@ -982,7 +999,7 @@ export function makeTools(ctx) {
   if (ctx.kb) Object.assign(tools, makeKbTools({ ctx, T, CDB, tuMap, isGame, libOf, line, statusOf, tools, xrefIndex: ensureXrefs, libHeadersFor }).tools);
   // Internal tools: the agent reaches them only through the verbs (wb/verbs.js), which add the harness's context.
   for (const [k, fn] of Object.entries(tools)) if (typeof fn === 'function') tools[k] = async (o = {}) => fn.call(tools, { ...o, args: expandArgs(o.args) });
-  Object.defineProperty(tools, '_x', { enumerable: false, value: { T, tuMap, FPX, TYPES, CDB, libOf, isGame, gameFns, harnessNotes, ensureXrefs, statusOf, gameTotal, libHeadersFor, imageProfile, shortName } });
+  Object.defineProperty(tools, '_x', { enumerable: false, value: { T, tuMap, FPX, TYPES, TYPES_FOR, typesReady: () => !!T().fieldVotes, CDB, libOf, isGame, gameFns, harnessNotes, ensureXrefs, statusOf, gameTotal, libHeadersFor, imageProfile, shortName } });
   return tools;
 }
 

@@ -1,3 +1,4 @@
+import { slicer } from './yieldnow.js';
 // Function and block fingerprints: what the harness uses to recognise code it has seen before.
 //
 // Instructions are normalised so that the things a compiler varies freely (which registers it picked,
@@ -66,8 +67,8 @@ export class FingerprintIndex {
 
   /** The same as build, giving the page a turn every `chunk` functions (a phone stays responsive). */
   async buildAsync(fns, disasm, callName = (n) => n, onProgress, chunk = 50) {
-    this._begin(fns);
-    for (let k = 0; k < fns.length; k++) { this._add(k, disasm, callName); if (k % chunk === chunk - 1) { onProgress?.(k / fns.length); await new Promise((r) => setTimeout(r, 0)); } }
+    this._begin(fns); const step = slicer();
+    for (let k = 0; k < fns.length; k++) { this._add(k, disasm, callName); const p = step(); if (p) { onProgress?.(k / fns.length); await p; } }
     return this._finish();
   }
   build(fns, disasm, callName = (n) => n, onProgress) {

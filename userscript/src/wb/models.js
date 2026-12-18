@@ -5,6 +5,7 @@ import { cfgOf } from '../doctools.js';
 import { lineTable, linesFor } from '../../../engine/src/dwarfline.js';
 import { fieldTypesOf } from '../../../engine/src/typeflow.js';
 import { familyOf } from '../doctools.js';
+import { slicer } from '../../../engine/src/yieldnow.js';
 
 export const BANDS = ['#6AA2EE', '#C19BF0', '#F2A541', '#55C58A', '#E58AB8', '#79C6E6', '#E5C46B', '#EE8A6A'];
 export const PAL = ['#6AA2EE', '#C19BF0', '#55C58A', '#F2A541', '#E58AB8', '#79C6E6', '#E5C46B', '#EE8A6A'];
@@ -104,9 +105,9 @@ export function bytesModel(db, votes, claims, cls, ref) {
 // ---------------------------------------------------------------- units coloured by understanding
 /** units: [{file, game}], measure: 'typed' | 'matched'. → [{file, family, fns, bytes, matched, typed, obs, share}] */
 export async function unitsModel(units, { db, votes, isMatched, family = null }) {
-  const out = []; let n = 0;
+  const out = []; const step = slicer();
   for (const u of units) {
-    if (++n % 8 === 0) await new Promise((r) => setTimeout(r, 0));
+    { const p = step(); if (p) await p; }
     const fam = familyOf(u.file); if (family && fam !== family) continue;
     const bytes = u.game.reduce((n, f) => n + f.size, 0); const matched = u.game.filter(isMatched).length;
     let typed = 0, obs = 0;

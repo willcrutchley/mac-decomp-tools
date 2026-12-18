@@ -1,3 +1,4 @@
+import { slicer } from './yieldnow.js';
 // C++ / Objective-C class model recovered from a Mach-O image:
 //  * polymorphic classes from RTTI (typeinfo: bases, offsets, virtual/public) and vtables (slots);
 //  * every class or namespace scope from the demangled function names (methods, ctors, dtors);
@@ -115,6 +116,7 @@ function makeReader(target) {
  * Returns ClassDB { classes: Map(name -> Cls), templates: Map(family -> [names]), find(), get() }.
  */
 export async function buildClasses(target, demangle, onProgress = () => {}) {
+  const step = slicer();
   const R = makeReader(target);
   const textSect = target.text;
   const isText = (a) => a >= textSect.addr && a < textSect.addr + textSect.size;
@@ -122,7 +124,7 @@ export async function buildClasses(target, demangle, onProgress = () => {}) {
   // all defined symbols sorted; next-symbol lookup for sizes
   const D = target.defined;
   const nextAddr = new Map();
-  for (let i = 0; i < D.length; i++) {
+  for (let i = 0; i < D.length; i++) { { const p = step(); if (p) await p; }
     let j = i + 1; while (j < D.length && D[j].addr === D[i].addr) j++;
     nextAddr.set(D[i].addr, j < D.length && D[j].sect === D[i].sect ? D[j].addr : null);
   }
@@ -143,7 +145,7 @@ export async function buildClasses(target, demangle, onProgress = () => {}) {
   await new Promise((r) => setTimeout(r, 0)); onProgress('Reading RTTI…', 0.3);
   const tiByAddr = new Map(ti.map((d) => [d.addr, nameOf.get(d.name)]));
   const tiName = (p) => !p ? null : p.ext ? (nameOf.get(p.ext) || p.ext) : tiByAddr.get(p.value) || null;
-  for (const d of ti) {
+  for (const d of ti) { { const p = step(); if (p) await p; }
     const cname = nameOf.get(d.name);
     const c = get(cname); c.typeinfo = d.name; c.kind = 'class'; c.polymorphic = true;
     const k = R.ptr(d.addr); const kind = k?.ext || '';
@@ -164,7 +166,7 @@ export async function buildClasses(target, demangle, onProgress = () => {}) {
   // vtables -> slots
   await new Promise((r) => setTimeout(r, 0)); onProgress('Reading vtables…', 0.5);
   const fnName = (a) => target.functionAt(a)?.name;
-  for (const d of vt) {
+  for (const d of vt) { { const p = step(); if (p) await p; }
     const cname = nameOf.get(d.name);
     const c = get(cname); c.polymorphic = true; if (c.kind === 'unknown') c.kind = 'class';
     const end = nextAddr.get(d.addr) ?? d.addr + 8 * 64;
@@ -191,7 +193,7 @@ export async function buildClasses(target, demangle, onProgress = () => {}) {
   // methods from function names
   await new Promise((r) => setTimeout(r, 0)); onProgress('Grouping methods…', 0.7);
   const scopes = new Map(); // scope string -> class record (created lazily)
-  for (const f of target.functions) {
+  for (const f of target.functions) { { const p = step(); if (p) await p; }
     const p = parseFunctionName(f.pretty);
     if (!p || !p.scope) continue;
     const c = scopes.get(p.scope) || get(p.scope); scopes.set(p.scope, c);
@@ -202,7 +204,7 @@ export async function buildClasses(target, demangle, onProgress = () => {}) {
     c.methods.push({ fn: f.name, name: p.name, params: p.params, cv: p.cv, role, size: f.size });
   }
   // decide class vs namespace
-  for (const c of classes.values()) {
+  for (const c of classes.values()) { { const p = step(); if (p) await p; }
     if (c.kind !== 'unknown') continue;
     if (c.methods.some((m) => m.role === 'ctor' || m.role === 'dtor' || m.cv)) c.kind = 'class';
     else if (/<.*>$/.test(c.name)) c.kind = 'class';
@@ -215,7 +217,7 @@ export async function buildClasses(target, demangle, onProgress = () => {}) {
   await new Promise((r) => setTimeout(r, 0)); onProgress('Inferring inheritance…', 0.8);
   const ctorClass = new Map();
   for (const c of classes.values()) for (const m of c.methods) if (m.role === 'ctor') ctorClass.set(m.fn, c.name);
-  for (const c of classes.values()) {
+  for (const c of classes.values()) { { const p = step(); if (p) await p; }
     if (c.bases.length || !c.polymorphic || c.objc) continue;
     const vtSym = c.vtable?.symbol;
     const found = new Map();
@@ -245,7 +247,7 @@ export async function buildClasses(target, demangle, onProgress = () => {}) {
     for (const [b, off] of found) c.bases.push({ name: b, offset: off, virtual: false, public: true, inferred: 'constructor' });
   }
   const vowner = (fn) => parseFunctionName(target.pretty(fn))?.scope;
-  for (const c of classes.values()) {
+  for (const c of classes.values()) { { const p = step(); if (p) await p; }
     if (c.bases.length || !c.vtable?.groups?.length) continue;
     const owners = new Map();
     for (const s of c.vtable.groups[0].slots) if (s.name) { const o = vowner(s.name); if (o && o !== c.name && classes.has(o) && !c.name.startsWith(o + "::")) owners.set(o, (owners.get(o) || 0) + 1); }
@@ -263,7 +265,7 @@ export async function buildClasses(target, demangle, onProgress = () => {}) {
 
   // template families
   const templates = new Map();
-  for (const c of classes.values()) {
+  for (const c of classes.values()) { { const p = step(); if (p) await p; }
     if (!c.name.includes('<') || c.name.includes('(') || c.name.includes('$_')) continue;
     const fam = stripTemplateArgs(c.name);
     (templates.get(fam) || templates.set(fam, []).get(fam)).push(c.name);

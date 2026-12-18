@@ -7,3 +7,5 @@ a fake arena.ai page, GM shims, engine files served from ENGINE_DIR, the game bi
     VW=320 VH=568 python3 run.py s9.py         # no element wider than the screen; tab bar height
 
 Screenshots go to /tmp. Never commit the profile, the binary or screenshots of game data.
+    python3 run.py s12.py                      # tap→paint latency per tab and lens at 4× CPU slowdown
+    DIST=/tmp/dev.user.js python3 run.py s11.py   # CPU profile (build with OUT=/tmp/dev.user.js NOMIN=1 node build.mjs)

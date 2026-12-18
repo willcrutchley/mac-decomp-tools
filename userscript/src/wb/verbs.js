@@ -65,7 +65,7 @@ export function makeVerbs(ctx) {
   const fnRefOf = (f) => R.fnRef(f);
   const TMH = ctx.tm || { tm: new TranslationMemory(), get() { return this.tm; }, save() {} };
   const background = new Map(); // fn name → permuter result found between rounds
-  const H = makeHarness({ T, FPX: X.FPX, TYPES: X.TYPES, CDB: X.CDB, tm: () => TMH.get(), claims, fnRef: fnRefOf, isMatched, scoreOf, sourceOf, actor, seen: () => ctx.seen(), permuted: (n) => background.get(n), isGame: X.isGame, fieldTypesOf });
+  const H = makeHarness({ T, FPX: X.FPX, TYPES: X.TYPES, TYPES_FOR: X.TYPES_FOR, CDB: X.CDB, tm: () => TMH.get(), claims, fnRef: fnRefOf, isMatched, scoreOf, sourceOf, actor, seen: () => ctx.seen(), permuted: (n) => background.get(n), isGame: X.isGame, fieldTypesOf });
   claims.factVersion = (ref) => { try { const p = parseRef(ref); if (p.kind !== 'fn') return null; const f = T().resolveFunction(p.name); return f ? `${f.size}` : null; } catch { return null; } };
 
   const need = (r) => { if (r.error) throw new Error(`${r.error}.${r.near?.length ? ' Did you mean: ' + r.near.join(', ') + '?' : ''}`); return r; };
@@ -98,7 +98,7 @@ export function makeVerbs(ctx) {
     const ins = t.disasm(f); const strs = [...new Set(ins.filter((i) => i.ref?.norm?.startsWith('str:')).map((i) => i.ref.norm.slice(4)))];
     if (strs.length) L.push(`  strings: ${strs.slice(0, 4).map((s) => JSON.stringify(s.slice(0, 40))).join(', ')}`);
     const offs = [...new Set(ins.flatMap((i) => [...i.text.matchAll(/\[rdi\+0x([0-9a-f]+)\]|\[rbx\+0x([0-9a-f]+)\]/g)].map((m) => parseInt(m[1] || m[2], 16))))].sort((a, b) => a - b);
-    if (cls && offs.length) { let ft = []; try { ft = fieldTypesOf(await X.TYPES(), cls); } catch {} L.push(`  fields: ${offs.slice(0, 8).map((o) => { const n = claims.value(`${typeRef(cls)}${hexOff(o)}`, 'name')?.value; const ty = claims.value(`${typeRef(cls)}${hexOff(o)}`, 'type')?.value || ft.find((x) => x.off === o)?.type; return `${hexOff(o)}${n ? ' ' + n : ''}${ty ? ' ' + ty : ''}`; }).join(', ')}${offs.length > 8 ? ` … ${offs.length - 8} more` : ''}`); }
+    if (cls && offs.length) { let ft = []; try { ft = fieldTypesOf(await X.TYPES_FOR(cls), cls); } catch {} L.push(`  fields: ${offs.slice(0, 8).map((o) => { const n = claims.value(`${typeRef(cls)}${hexOff(o)}`, 'name')?.value; const ty = claims.value(`${typeRef(cls)}${hexOff(o)}`, 'type')?.value || ft.find((x) => x.off === o)?.type; return `${hexOff(o)}${n ? ' ' + n : ''}${ty ? ' ' + ty : ''}`; }).join(', ')}${offs.length > 8 ? ` … ${offs.length - 8} more` : ''}`); }
     const cl = claimLines(ref, true, 6); if (cl.length) L.push('claims:', ...cl.map((l) => '  ' + l));
     const q = qLines(ref); if (q.length) L.push('questions:', ...q.map((l) => '  ' + l));
     const last = claims.touching(ref, 3).find((x) => x.kind === 'score' || x.kind === 'claim'); if (last) L.push(`last: ${last.kind === 'score' ? `check ${pct(last.s.ratio)}${last.s.round ? ' in ' + last.s.round : ''}` : `${last.c.by} said ${last.c.pred}${last.c.round ? ' in ' + last.c.round : ''}`}`);
@@ -111,7 +111,7 @@ export function makeVerbs(ctx) {
     if (!c) { const e = ctx.kb?.resolve(name, 'type'); L.push(`${ref}${e ? '  (documented, not seen as a C++ class in the binary)' : ''}`); if (e?.data?.fields) L.push(`  ${e.data.fields.length} fields, size ${e.data.size ?? '?'}`); }
     else {
       const slots = db.slots(c); const own = slots.filter((s) => s.owner === 'own'); const obs = db.fields(c);
-      let ft = []; try { ft = fieldTypesOf(await X.TYPES(), c.name); } catch {}
+      let ft = []; try { ft = fieldTypesOf(await X.TYPES_FOR(c.name), c.name); } catch {}
       const size = obs.length ? Math.max(...obs.map((a) => a.off + Math.max(1, ...a.sizes))) : 0;
       const methods = c.methods.map((m) => T().fnByName.get(m.fn)).filter(Boolean);
       const chain = db.ancestors(c).filter((b) => b.depth === 0 || true).slice(0, 5).map((b) => typeRef(b.name));
@@ -207,7 +207,7 @@ export function makeVerbs(ctx) {
   async function draftOf(f, ref) {
     const t = T(); const ins = t.disasm(f); const cls = clsOfFn(f); const p = (f.pretty || f.name).replace(NS, '');
     const rt = claims.value(ref, 'type')?.value || cxxReturn[returnTypeOf(ins)] || 'void';
-    let ft = []; try { ft = cls ? fieldTypesOf(await X.TYPES(), cls) : []; } catch {}
+    let ft = []; try { ft = cls ? fieldTypesOf(await X.TYPES_FOR(cls), cls) : []; } catch {}
     const offs = [...new Set(ins.flatMap((i) => [...i.text.matchAll(/\[rdi\+0x([0-9a-f]+)\]/g)].map((m) => parseInt(m[1], 16))))];
     const fld = (o) => claims.value(`${typeRef(cls)}${hexOff(o)}`, 'name')?.value || `m_${o.toString(16)}`;
     const L = [`// ${ref}: a scaffold from the facts (return type from register use; fields from call prototypes and claims)`];
@@ -227,7 +227,7 @@ export function makeVerbs(ctx) {
 
   async function typeFields(name, ref, o) {
     const db = await X.CDB(); const c = db.resolve(fullType(name)); const obs = db.fields(c);
-    let ft = []; try { ft = fieldTypesOf(await X.TYPES(), c.name); } catch {}
+    let ft = []; try { ft = fieldTypesOf(await X.TYPES_FOR(c.name), c.name); } catch {}
     const offs = [...new Set([...obs.map((a) => a.off), ...ft.map((x) => x.off), ...claims.current(ref, { deep: true }).map((x) => posOffset(x.subj.slice(ref.length))).filter((x) => x != null)])].sort((a, b) => a - b);
     const L = [`${ref}: ${offs.length} fields (offset, size, uses, type, name, source)`];
     for (const off of offs.slice(0, o.n || 60)) {
@@ -239,7 +239,7 @@ export function makeVerbs(ctx) {
     return out(L.join('\n'), `${offs.length} fields`);
   }
   async function typeBytes(name, ref, o) {
-    const db = await X.CDB(); const c = db.resolve(fullType(name)); const obs = db.fields(c); let ft = []; try { ft = fieldTypesOf(await X.TYPES(), c.name); } catch {}
+    const db = await X.CDB(); const c = db.resolve(fullType(name)); const obs = db.fields(c); let ft = []; try { ft = fieldTypesOf(await X.TYPES_FOR(c.name), c.name); } catch {}
     const end = obs.length ? Math.max(...obs.map((a) => a.off + Math.max(1, ...a.sizes))) : 8;
     const start = o.at != null ? o.at & ~7 : 0; const rows = o.n || 16; const L = [`${ref}: bytes ${hex(start)}…${hex(Math.min(end, start + rows * 8))} of ${hex(end)} (8 per row; letters mark fields, · unused)`];
     const owner = new Map(); let k = 0; const key = []; for (const a of obs) { const sz = Math.max(1, ...a.sizes); const ch = String.fromCharCode(97 + (k++ % 26)); for (let i = 0; i < sz; i++) owner.set(a.off + i, ch); const nm = claims.value(`${ref}${hexOff(a.off)}`, 'name')?.value; key.push(`${ch} ${ref}${hexOff(a.off)} ${sz} B${nm ? ' ' + nm : ''}${ft.find((x) => x.off === a.off) ? ' ' + ft.find((x) => x.off === a.off).type : ''}`); }
@@ -251,7 +251,7 @@ export function makeVerbs(ctx) {
   }
   async function typeHeader(name, ref) {
     const st = claims.value(ref, 'struct', 'struct'); const db = await X.CDB(); const c = db.resolve(fullType(name));
-    const obs = db.fields(c); let ft = []; try { ft = fieldTypesOf(await X.TYPES(), c.name); } catch {}
+    const obs = db.fields(c); let ft = []; try { ft = fieldTypesOf(await X.TYPES_FOR(c.name), c.name); } catch {}
     const claimed = new Map(); for (const cl of claims.current(ref, { deep: true })) { const off = posOffset(cl.subj.slice(ref.length)); if (off == null) continue; const e = claimed.get(off) || {}; if (cl.pred === 'name') e.name = claims.value(cl.subj, 'name')?.value; if (cl.pred === 'type') e.type = claims.value(cl.subj, 'type')?.value; claimed.set(off, e); }
     const names = new Map(); try { for (const fl of (await import('../inlinestrings.js')).fieldsFromInlineNames(T(), c.name)) names.set(fl.off, fl.name); } catch {}
     const methods = c.methods.map((m) => T().fnByName.get(m.fn)).filter(Boolean).map((f) => { const p = (f.pretty || f.name).replace(NS, ''); const k = p.indexOf('('); const head = k < 0 ? p : p.slice(0, k); const tail = k < 0 ? '()' : p.slice(k); const meth = head.split('::').pop(); const ctor = meth.replace(/^~/, '') === shortName(c.name).split('::').pop(); const rt = ctor ? '' : (claims.value(fnRefOf(f), 'type')?.value || cxxReturn[returnTypeOf(T().disasm(f))] || 'void') + ' '; return { name: f.name, decl: rt + meth + tail }; });
@@ -283,7 +283,7 @@ export function makeVerbs(ctx) {
       case 'type': {
         const name = r.name; const pos = r.pos ? posOffset(r.pos) : null;
         if (pos != null && (!o.lens || o.lens === 'card' || o.lens === 'users')) {
-          let ft = []; try { ft = fieldTypesOf(await X.TYPES(), fullType(name)); } catch {} const v = ft.find((x) => x.off === pos);
+          let ft = []; try { ft = fieldTypesOf(await X.TYPES_FOR(fullType(name)), fullType(name)); } catch {} const v = ft.find((x) => x.off === pos);
           const x = await run('xref', `${fullType(name)}.field_0x${pos.toString(16)}`).catch((e) => ({ output: e.message, summary: '' }));
           const cl = claimLines(ref, false); const qs = qLines(ref);
           return out([`${ref}${v ? `  ${v.type} (${v.n} call${v.n === 1 ? '' : 's'}${v.others?.length ? ', also ' + v.others.join(' ') : ''})` : ''}`, ...(cl.length ? ['claims:', ...cl.map((l) => '  ' + l)] : []), ...(qs.length ? ['questions:', ...qs.map((l) => '  ' + l)] : []), x.output].join('\n'), x.summary);
@@ -565,7 +565,7 @@ export function makeVerbs(ctx) {
     lines.push(`${r.ref}: sizeof ${hex(rec.size)}, ${rec.fields.filter((f) => f.depth === 1 && !f.base && !f.vptr).length} members (clang's layout)`);
     let problems = [];
     try {
-      const db = await X.CDB(); const k = db.resolve(cls); let ft = []; try { ft = fieldTypesOf(await X.TYPES(), k.name); } catch {}
+      const db = await X.CDB(); const k = db.resolve(cls); let ft = []; try { ft = fieldTypesOf(await X.TYPES_FOR(k.name), k.name); } catch {}
       const obs = db.fields(k); problems = compareLayout(rec, { observed: obs, types: ft, size: obs.length ? Math.max(...obs.map((a) => a.off + Math.max(1, ...a.sizes))) : 0, vtable: db.slots(k).length > 0 });
     } catch {}
     if (problems.length) lines.push('against the binary:', ...problems.slice(0, 12).map((x) => '  ' + x));

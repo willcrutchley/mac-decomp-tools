@@ -283,7 +283,10 @@ function fnLens(env, r, lens) {
   if (lens === 'code') return codeLens(env, r, f);
   if (lens === 'graph') return graphLens(env, r, f);
   if (lens === 'calls') return [pane('Callers', '', verbText(env, 'callers|' + r.ref, 'look', r.ref + ' callers')), pane('Callees', '', verbText(env, 'calls|' + r.ref, 'look', r.ref + ' calls'))];
-  if (lens === 'similar') return [pane('Similar', 'twins, lookalikes, remembered blocks', verbText(env, 'sim|' + r.ref, 'look', r.ref + ' similar'))];
+  if (lens === 'similar') {
+    if (!env.fpReady() && !env.tabState('wantFP')) return [pane('Similar', 'twins, lookalikes, remembered blocks', note('Finding lookalikes compares this function with all 13,000 game functions, so it first fingerprints them: about a minute on a phone, once per session. The agents’ harness does this by itself when it needs it.'), h('div', { style: { padding: '0 12px 10px' } }, h('button.btn.amb', { onclick: () => env.setTabState('wantFP', true) }, 'Fingerprint now')))];
+    return [pane('Similar', 'twins, lookalikes, remembered blocks', verbText(env, 'sim|' + r.ref + '|' + env.fpReady(), 'look', r.ref + ' similar'))];
+  }
   if (lens === 'history') return historyOf(env, r.ref);
   const st = env.S.project.fns[f.name];
   return [pane('Card', `${f.size} B`, verbText(env, 'card|' + r.ref + '|' + (st?.best || 0) + '|' + env.wb.claims.seq, 'look', r.ref)),
@@ -342,7 +345,7 @@ function typeLens(env, r, lens) {
   if (lens === 'history') return historyOf(env, r.ref);
   if (lens === 'vtable') return [pane('Vtable', '', verbText(env, 'vt|' + r.ref, 'look', r.ref + ' vtable'))];
   if (lens === 'header') return [pane('Header', 'from the facts, or the written struct', verbText(env, 'hdr|' + r.ref + '|' + env.wb.claims.seq, 'look', r.ref + ' header'))];
-  const B = load(env, 'bytes|' + r.ref + '|' + env.wb.claims.seq, async () => { const db = await env.classDBAsync(); const votes = await env.fieldVotes(); return bytesModel(db, votes, env.wb.claims, env.fullType(r.name), r.ref.replace(/[+#@].*$/, '')); });
+  const B = load(env, 'bytes|' + r.ref + '|' + env.wb.claims.seq + '|' + env.typesReady(), async () => { const db = await env.classDBAsync(); const votes = await env.fieldVotesFor(env.fullType(r.name)); return bytesModel(db, votes, env.wb.claims, env.fullType(r.name), r.ref.replace(/[+#@].*$/, '')); });
   if (lens === 'card') return [pane('Card', '', verbText(env, 'card|' + r.ref + '|' + env.wb.claims.seq, 'look', r.ref.replace(/[+#].*$/, ''))), pane('Claims', '', claimRows(env, r.ref.replace(/[+#].*$/, ''))), questionRows(env, r.ref).length ? pane('Questions', '', questionRows(env, r.ref)) : null];
   if (!B.done) return [waitNote('the layout from the code')];
   if (B.error) return [note(B.error)];
@@ -416,10 +419,11 @@ function cmdLens(env, r, lens) {
 
 // ================================================================ PROGRESS (decomp.dev)
 export function progressPage(env) {
-  const fam = env.tabState('progFam') || 'Screens'; const by = env.tabState('progBy') || 'typed';
+  const fam = env.tabState('progFam') || 'Screens'; const by0 = env.tabState('progBy') || 'typed'; const by = env.typesReady() || env.tabState('wantTypes') ? by0 : 'matched';
   const units = env.units(); const t = env.target();
   if (!t) return [top(env, 'Progress', { back: false }), note('Load the binary first.')];
-  const U = load(env, `units|${fam}|${env.wb.claims.seq}|${Object.keys(env.S.project.fns).length}`, async () => { const db = await env.classDBAsync(); const votes = await env.fieldVotes(); return unitsModel(units, { db, votes, isMatched: (f) => env.S.project.fns[f.name]?.status === 'matched', family: fam === 'All' ? null : fam }); });
+  const ready = env.typesReady(); const want = ready || env.tabState('wantTypes');
+  const U = load(env, `units|${fam}|${Object.keys(env.S.project.fns).length}|${!!want}|${ready}`, async () => { const db = await env.classDBAsync(); const votes = want ? await env.fieldVotes() : null; return unitsModel(units, { db, votes, isMatched: (f) => env.S.project.fns[f.name]?.status === 'matched', family: fam === 'All' ? null : fam }); });
   const allFns = units.flatMap((u) => u.game); const matched = allFns.filter((f) => env.S.project.fns[f.name]?.status === 'matched').length;
   const W = env.wb.claims; const named = new Set(W.claims.filter((c) => /^type:.*\+0x/.test(c.subj) && c.pred === 'name').map((c) => c.subj)).size;
   let twins = null; try { twins = env.fpStats(); } catch {}
@@ -441,7 +445,8 @@ export function progressPage(env) {
   return [top(env, `Progress · ${fam}`, { back: false }),
     h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: '12px', padding: '12px' } }, big(fmt(matched), 'functions matched'), big(tot && tot.obs ? `${Math.round(tot.typed / tot.obs * 100)}%` : '…', `${fam === 'All' ? '' : fam.toLowerCase() + ' '}fields typed by the harness`, 'var(--teal)'), big(U.done && !U.error ? fmt(U.value.length) : '…', `${fam === 'All' ? '' : fam.toLowerCase() + ' '}source files`)),
     pane('Measures', fam === 'All' ? 'whole game' : `whole game · ${fam.toLowerCase()}`, h('div', { style: { padding: '6px 0' } }, mbars)), famChips,
-    pane('Files by size', `colour = share of ${by === 'matched' ? 'functions matched' : 'fields typed'}`, grid, h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', padding: '0 12px 10px', fontSize: '10.5px', color: 'var(--dim)' } }, '0%', h('span', { style: { flexGrow: 1, height: '6px', borderRadius: '1px', background: 'linear-gradient(90deg, rgba(67,198,172,.12), rgba(67,198,172,1))' } }), '50%+', h('button.chip', { style: { marginLeft: '8px', height: '20px' }, onclick: () => env.setTabState('progBy', by === 'matched' ? 'typed' : 'matched') }, by === 'matched' ? 'by fields' : 'by matches'))),
+    !want ? pane('Field types', 'whole game', note('Typing every field from call prototypes reads all 13,000 game functions: about a minute on a phone, once (it is kept on this device). Until then, files are coloured by matches.'), h('div', { style: { padding: '0 12px 10px' } }, h('button.btn.amb', { onclick: () => env.setTabState('wantTypes', true) }, 'Work it out now'))) : null,
+    pane('Files by size', `colour = share of ${by === 'matched' || !want ? 'functions matched' : 'fields typed'}`, grid, h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', padding: '0 12px 10px', fontSize: '10.5px', color: 'var(--dim)' } }, '0%', h('span', { style: { flexGrow: 1, height: '6px', borderRadius: '1px', background: 'linear-gradient(90deg, rgba(67,198,172,.12), rgba(67,198,172,1))' } }), '50%+', h('button.chip', { style: { marginLeft: '8px', height: '20px' }, onclick: () => env.setTabState('progBy', by === 'matched' ? 'typed' : 'matched') }, by === 'matched' ? 'by fields' : 'by matches'))),
     list ? pane(by === 'matched' ? 'Most matched' : 'Most fields typed', by === 'matched' ? 'matched / functions' : 'typed / observed field offsets', list) : null,
     saved.length ? pane('Saved queries', 'live tiles', saved.map(([n, q]) => { const v = load(env, `sql|${n}|${env.wb.claims.seq}`, () => env.verb('sql', n)); return h('div', { style: { borderBottom: '1px solid var(--line)' } }, h('div', { style: { padding: '6px 12px 2px', fontSize: '11.5px', fontWeight: 600 } }, n), h('pre.m', { style: { margin: 0, padding: '2px 12px 8px', fontSize: '10px', color: 'var(--tx2)', whiteSpace: 'pre', overflowX: 'auto' } }, v.done ? (v.error || v.value.output.split('\n').slice(0, 8).join('\n')) : '…')); })) : null];
 }
@@ -530,10 +535,10 @@ export function widePage(env, ref) {
   const t = env.target(); const r = ref ? env.resolve(ref) : null; const f = r?.kind === 'fn' ? r.obj || t.resolveFunction(r.name) : null;
   const units = env.units(); const cur = f ? units.find((u) => u.game.includes(f)) : r?.kind === 'unit' ? units.find((u) => u.file === r.name) : null;
   const fam = cur ? familyOf(cur.file) : 'Screens';
-  const U = load(env, `units|${fam}|${env.wb.claims.seq}|${Object.keys(env.S.project.fns).length}`, async () => unitsModel(units, { db: await env.classDBAsync(), votes: await env.fieldVotes(), isMatched: (g) => env.S.project.fns[g.name]?.status === 'matched', family: fam }));
+  const U = load(env, `wunits|${fam}|${Object.keys(env.S.project.fns).length}|${env.typesReady()}`, async () => unitsModel(units, { db: await env.classDBAsync(), votes: env.typesReady() ? await env.fieldVotes() : null, isMatched: (g) => env.S.project.fns[g.name]?.status === 'matched', family: fam }));
   let list = U.done && !U.error ? U.value.slice(0, 60) : [];
   if (cur && U.done && !U.error && !list.some((x) => x.file === cur.file)) { const me = U.value.find((x) => x.file === cur.file); if (me) list = [me, ...list]; }
-  const side = h('div.scroll', list.map((x) => { const sel = cur && x.file === cur.file; const share = x.typed / Math.max(1, x.obs);
+  const side = h('div.scroll', list.map((x) => { const sel = cur && x.file === cur.file; const share = x.obs ? x.typed / x.obs : x.matched / Math.max(1, x.fns);
     return [h('button', { onclick: () => env.open('unit:' + x.file), style: { display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 46px 34px', gap: '6px', alignItems: 'center', height: '22px', padding: '0 10px', font: '11px var(--mono)', width: '100%', background: sel ? 'var(--hl)' : 'transparent' } }, h('span', { style: { color: sel ? 'var(--amb)' : 'var(--tx2)', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' } }, x.file.replace(/\.(cpp|mm)$/, '')), h('span', { style: { height: '4px', background: 'var(--line2)', borderRadius: '1px', overflow: 'hidden' } }, h('span', { style: { display: 'block', width: (share * 100).toFixed(0) + '%', height: '100%', background: 'var(--teal)' } })), h('span.dim', { style: { textAlign: 'right' } }, x.fns)),
       sel ? x.unit.game.map((g) => h('button', { onclick: () => env.open(env.fnRef(g)), style: { display: 'grid', gridTemplateColumns: '8px minmax(0,1fr) 40px', gap: '6px', alignItems: 'center', height: '20px', padding: '0 10px 0 22px', font: '10.5px var(--mono)', width: '100%', background: g === f ? 'var(--sel)' : 'transparent' } }, h('span', { style: { width: '6px', height: '6px', borderRadius: '3px', boxSizing: 'border-box', background: env.S.project.fns[g.name]?.status === 'matched' ? 'var(--teal)' : g === f ? 'var(--amb)' : 'transparent', border: g === f || env.S.project.fns[g.name]?.status === 'matched' ? 0 : '1px solid var(--dim)' } }), h('span', { style: { color: g === f ? 'var(--tx)' : 'var(--tx2)', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' } }, (g.pretty || g.name).replace(/\(.*$/, '').split('::').pop()), h('span.dim', { style: { textAlign: 'right' } }, g.size))) : null]; }));
   const ph = (title, meta) => h('div.ph', { style: { height: '28px' } }, h('span', title), meta ? h('span.meta', meta) : null);

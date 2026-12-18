@@ -42,7 +42,7 @@ export function makeHarness(H) {
     const cls = clsOf(f);
     if (cls && !related) {
       try {
-        const votes = await H.TYPES(); const { fieldTypesOf } = H; const ft = fieldTypesOf(votes, cls); const used = fieldsTouched(ins);
+        const votes = await (H.TYPES_FOR ? H.TYPES_FOR(cls) : H.TYPES()); const { fieldTypesOf } = H; const ft = fieldTypesOf(votes, cls); const used = fieldsTouched(ins);
         const mine = ft.filter((x) => used.has(x.off));
         if (mine.length) items.push({ key: 'ftypes ' + ref, text: `field types ${ref} touches (from call prototypes): ` + mine.slice(0, 10).map((x) => `type:${shortName(cls)}${hexOff(x.off)} ${x.type}${x.others?.length ? ' (?)' : ''}`).join(', ') });
       } catch {}
