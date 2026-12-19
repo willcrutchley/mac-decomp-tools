@@ -525,11 +525,11 @@ function drawCardNow(card) {
 }
 
 // ---------- the workspace panel (workspace.js) ----------
-const W = makeWorkspace({ S, KBASE, WB, KAITAI, VERSION, tools, save, send, runBlocks, pumpOutbox, redrawCards, restartEngine: () => { enginePromise = null; return startEngine(); }, loadBinaryFile, addImageFile, removeImage, hub: () => HUB });
+const W = makeWorkspace({ S, KBASE, WB, KAITAI, VERSION, tools, save, send, runBlocks, pumpOutbox, redrawCards, startEngine: () => startEngine(), restartEngine: () => { enginePromise = null; return startEngine(); }, loadBinaryFile, addImageFile, removeImage, hub: () => HUB });
 const { drawLauncher, drawSheet, drawAll, openSheet, push, resetAgentWork } = W;
 
 // ---------- the agents (hub.js) ----------
-const HUB = makeHub({ S, KBASE, WB, tools, asActor, enqueue, drawSheet, drawAll, push, nudgeMessage, gameTotal, resetAgentWork, lastActivity: () => lastActivity, env: W.env });
+const HUB = makeHub({ S, KBASE, WB, startEngine: () => startEngine(), tools, asActor, enqueue, drawSheet, drawAll, push, nudgeMessage, gameTotal, resetAgentWork, lastActivity: () => lastActivity, env: W.env });
 
 // ---------- boot ----------
 
@@ -549,7 +549,8 @@ async function boot() {
   KA.T.onChange = () => drawSheet();
   AG.onChange = () => HUB.redraw();
   drawLauncher();
-  startEngine();
+  // the engine (binary, disassembler, compiler) loads when first needed: opening the panel, or commands to run.
+  // An Arena page that never uses it stays light.
   // new nodes in the page (a reply, a code block) prompt a scan soon; streamed text is picked up by the heartbeat
   new MutationObserver((recs) => { count('observer calls'); count('observer records', recs.length); lastChange = Date.now(); clearTimeout(boot.t); boot.t = setTimeout(scan, 250); }).observe(document.body, { childList: true, subtree: true });
   // one heartbeat: the chat every beat while anything is happening (every third when quiet), the extra agents

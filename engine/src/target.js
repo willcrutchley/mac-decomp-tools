@@ -157,6 +157,13 @@ export class Target {
   }
 
   disasm(fn) {
+    // a small cache: screens and the harness look at the same few functions again and again
+    const c = (this._dcache ||= new Map()); const hit = c.get(fn);
+    if (hit) { c.delete(fn); c.set(fn, hit); return hit; }
+    const out = this._disasm(fn); c.set(fn, out); if (c.size > 256) c.delete(c.keys().next().value);
+    return out;
+  }
+  _disasm(fn) {
     const ins = disasm(this.bytesOf(fn), fn.addr, {
       fnStart: fn.addr, fnEnd: fn.addr + fn.size,
       resolve: ({ target, relocOnly, memSize }) => (relocOnly ? null : this.resolveAddr(target, memSize)),

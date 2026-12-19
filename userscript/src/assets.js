@@ -136,10 +136,10 @@ export async function loadEngineAssets(progress = () => {}) {
   const cxxfilt = await WebAssembly.compile(toAB(await get('cxxfilt.wasm.gz')));
   progress('headers', 0.3);
   const sysFiles = untar(await get('sysroot.tar.gz'), '/sys');
-  progress('compiler', 0.5);
-  const clang = await WebAssembly.compile(toAB(await get('clang.wasm.gz')));
   progress('ready', 1);
-  return { iced, cxxfilt, clang, sysFiles };
+  // the compiler is compiled when first needed (see Engine.clangLoad)
+  const clangLoad = async () => WebAssembly.compile(toAB(await get('clang.wasm.gz')));
+  return { iced, cxxfilt, clang: null, clangLoad, sysFiles };
 }
 
 // ---------- library sources ----------

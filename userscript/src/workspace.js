@@ -54,6 +54,7 @@ function drawLauncherNow() {
 
 function openSheet(tab) {
   S.lastInput = Date.now();
+  if (!S.engine && S.engineState !== 'loading') ctx.startEngine?.()?.then?.(() => drawSheet());
   // warm the class model and the name index in the background (kept on the device, so this is quick after the first time)
   if (S.engine?.target && !S.engine.target.classDB) setTimeout(() => { try { (tools()._internal?._x || tools()._x)?.CDB().catch(() => {}); } catch {} }, 400);
   if (tab) S.tab = tab;

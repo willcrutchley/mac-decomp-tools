@@ -9,3 +9,4 @@ a fake arena.ai page, GM shims, engine files served from ENGINE_DIR, the game bi
 Screenshots go to /tmp. Never commit the profile, the binary or screenshots of game data.
     python3 run.py s12.py                      # tap→paint latency per tab and lens at 4× CPU slowdown
     DIST=/tmp/dev.user.js python3 run.py s11.py   # CPU profile (build with OUT=/tmp/dev.user.js NOMIN=1 node build.mjs)
+    python3 run.py s18.py                      # renderer memory: page only, panel open, after browsing (s16: a longer session)

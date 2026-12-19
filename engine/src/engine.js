@@ -96,6 +96,9 @@ export class Engine {
   async init(assets) {
     await initX86(assets.iced);
     this.clang = assets.clang || null;
+    // the compiler (50 MB of WebAssembly) is compiled on first use and let go after two idle minutes: on a phone its
+    // machine code alone is hundreds of MB, and Safari closes a tab that holds too much
+    this.clangLoad = assets.clangLoad || null; this._clangP = null; this._clangIdle = null;
     this.cxxfilt = assets.cxxfilt || null;
     this.sysFilesRaw = assets.sysFiles || {};
     this.images = new Map();
@@ -112,7 +115,10 @@ export class Engine {
   }
 
   async _compilerModule(name) {
-    if (!name || name === 'default') return this.clang;
+    if (!name || name === 'default') {
+      if (!this.clang && this.clangLoad) this.clang = await (this._clangP ||= this.clangLoad().finally(() => { this._clangP = null; }));
+      this._touchClang(); return this.clang;
+    }
     if (this._extraMods[name]) return this._extraMods[name];
     const c = this.extraCompilers[name];
     if (!c) throw new Error(`Unknown compiler "${name}" (have: ${this.compilers().join(', ')})`);
@@ -135,6 +141,11 @@ export class Engine {
   compilers() { return ['default', ...Object.keys(this.extraCompilers)]; }
 
   setClang(mod) { this.clang = mod; }
+  get hasCompiler() { return !!(this.clang || this.clangLoad); }
+  _touchClang() {
+    if (!this.clangLoad) return; clearTimeout(this._clangIdle);
+    this._clangIdle = setTimeout(() => { this.clang = null; }, 120000); this._clangIdle.unref?.();
+  }
   setSysFiles(files) { this.sysTree = buildTree(files); }
 
   /** Load the main binary (it becomes the active image). */
@@ -187,7 +198,7 @@ export class Engine {
    * Returns {ok, obj (ObjectFile), errors (stderr), ms}.
    */
   async compile(source, { headers = {}, lang = 'objective-c++', extra = [], compiler = 'default', dropArgs = [], visibility, stackProtector } = {}) {
-    if (!this.clang) throw new Error('The compiler is not loaded yet (Setup → Download engine).');
+    if (!this.hasCompiler) throw new Error('The compiler is not loaded yet (Setup → Download engine).');
     const mod = await this._compilerModule(compiler);
     const sys = await this._compilerSys(compiler);
     const files = { '/work/unit.cpp': source };
