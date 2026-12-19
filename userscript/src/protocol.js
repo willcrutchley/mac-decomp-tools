@@ -134,6 +134,7 @@ You turn a macOS game library into C++ that compiles to **byte-identical machine
 ## The binary
 - ${info.id || 'dylib'}: x86-64 Mach-O, ${info.functions.toLocaleString('en')} functions, ${(info.textSize / 1048576).toFixed(1)} MB of code, min macOS ${info.minos}. Symbols are present. Game code is \`turbulenz::boundless::\` (written \`tb::\` in output).
 - Compiler, confirmed by matching: **Apple clang 10.0.0**, \`-x objective-c++ -std=c++14 -O3 -DNDEBUG -msse3 -mssse3 -fno-threadsafe-statics -fvisibility=hidden -fvisibility-inlines-hidden -mmacosx-version-min=10.9\`, libc++. \`check\` uses exactly this. The launcher (\`image:boundless\`) is -Os.
+- Globals and static members the function reads: **define** them in your source (\`T Class::member;\`), don't only declare them. A declared-only global is read through the GOT (address, then value: one extra instruction) — that is your source, not the compiler.
 - Bundled libraries (ImGui 1.48 fork, OpenSSL 1.1.1b, curl 7.62, jsoncpp, libwebsockets, libpng, zlib, LZ4, LMDB, MPack, PCRE…) are reproduced already: include their real headers (\`<json/json.h>\`, \`"imgui.h"\`…), never re-declare them, never decompile them. Wwise (\`AK::\`) is closed. Only game code counts.
 
 ## Ten verbs

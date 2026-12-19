@@ -68,7 +68,8 @@ export function disasm(bytes, addr, { resolve = () => null, fnStart = addr, fnEn
         text = text.replace(m[0], '[rip+' + (r ? r.text : m[1]) + ']');
         norm = norm.replace(m[0], '[rip+' + (r ? r.norm : '?') + ']');
       }
-      if (r && r.rewrite) norm = r.rewrite(norm, ins);
+      // show what the linker will make of it (a GOT load relaxed to lea), so the diff does not read as identical
+      if (r && r.rewrite) { norm = r.rewrite(norm, ins); text = r.rewrite(text, ins); }
     }
     out.push({ addr: ip, off, len, text, norm, ref, mnemonic: text.split(' ')[0], raw: bytes.subarray(off, off + len) });
     ins.free();
