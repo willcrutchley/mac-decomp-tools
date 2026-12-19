@@ -53,6 +53,11 @@ static inline int sigprocmask(int h, const sigset_t *s, sigset_t *o) { (void)h; 
 static inline int pthread_sigmask(int h, const sigset_t *s, sigset_t *o) { return sigprocmask(h, s, o); }
 static inline int sigaltstack(const stack_t *s, stack_t *o) { (void)s; if (o) { o->ss_sp = 0; o->ss_flags = SS_DISABLE; o->ss_size = 0; } return 0; }
 static inline int kill(pid_t p, int s) { (void)p; (void)s; errno = ENOSYS; return -1; }
+/* host name (LockFileManager names its lock files after it): wasi-libc declares nothing to link against */
+#include <unistd.h>
+#include <string.h>
+static inline int wasi_old_gethostname(char *n, size_t len) { if (len) { strncpy(n, "wasm", len); n[len - 1] = 0; } return 0; }
+#define gethostname wasi_old_gethostname
 /* processes */
 static inline pid_t fork(void) { errno = ENOSYS; return -1; }
 static inline pid_t vfork(void) { errno = ENOSYS; return -1; }
