@@ -9,7 +9,15 @@ export const KINDS = {
   agent: 'agent', task: 'shared task', lib: 'bundled library', image: 'binary of the app',
 };
 const NS = /\bturbulenz::boundless::/g;
-export const shortName = (p) => String(p || '').replace(/\(.*$/, '').replace(NS, '');
+/** A name without its parameter list: the first '(' outside template brackets that is not operator()'s. */
+export function stripParams(p) {
+  p = String(p || ''); let d = 0;
+  for (let i = 0; i < p.length; i++) { const c = p[i]; if (c === '<') d++; else if (c === '>') d = Math.max(0, d - 1); else if (c === '(' && d === 0) { if (/operator$/.test(p.slice(0, i)) && p[i + 1] === ')') { i++; continue; } return p.slice(0, i); } }
+  return p;
+}
+export const shortName = (p) => stripParams(p).replace(NS, '');
+/** The class (or namespace) a function belongs to: its name up to the last '::' outside template brackets. */
+export function scopeOf(p) { const s = stripParams(p); let d = 0, cut = -1; for (let i = 0; i < s.length - 1; i++) { const c = s[i]; if (c === '<') d++; else if (c === '>') d = Math.max(0, d - 1); else if (c === ':' && s[i + 1] === ':' && d === 0) cut = i; } return cut < 0 ? '' : s.slice(0, cut); }
 const lc = (s) => String(s).toLowerCase();
 
 /** Split `kind:name<pos>`. Positions: +0x4f2, #7, :120 (unit line), @2..6 / @0x40, #/json/path, .field */
@@ -62,8 +70,16 @@ export function makeResolver(R) {
     const tail = list.filter((x) => lc(x).endsWith('::' + n) || lc(x).endsWith('/' + n) || lc(x).replace(/\.(cpp|mm)$/, '') === n);
     return tail.length === 1 ? tail[0] : null;
   };
+  const refMap = () => { const t = R.t(); return (t.wbRefMap ||= (() => { const m = new Map(); for (const g of t.functions) { const k = fnRef(g); if (!m.has(k)) m.set(k, g); } return m; })()); };
   const resolveFn = (name) => {
     const t = R.t(); let f = null;
+    const direct = refMap().get('fn:' + name); if (direct) return { f: direct };
+    // an overloaded function's ref carries its parameters, written without the game namespace (as fnRef makes it)
+    if (name.includes('(')) {
+      const m = (t.strippedPretty ||= (() => { const mm = new Map(); for (const g of t.functions) if (g.pretty) { const k = g.pretty.replace(NS, ''); if (!mm.has(k)) mm.set(k, g); } return mm; })());
+      const want = name.replace(NS, '').replace(/\s+/g, ' ').trim(); const hit = m.get(want) || m.get(want.replace(/^tb::/, ''));
+      if (hit) return { f: hit };
+    }
     try { f = t.resolveFunction(name); } catch (e) { try { f = t.resolveFunction('turbulenz::boundless::' + name); } catch { return { err: e.message }; } }
     return { f };
   };
@@ -115,6 +131,6 @@ export function makeResolver(R) {
 /** Every `kind:name…` reference written in a text (to record visits and link views). */
 export function refsIn(text) {
   const out = new Set();
-  for (const m of String(text || '').matchAll(/\b(fn|type|unit|data|str|cmd|msg|sys|comp|asset|tab|rec|fx|pass|term|q|idiom|page|tour|round|agent|task|lib):([\w:~<>,.*&/\-]+(?:\([^)\n]*\))?(?:[+#@][\w.]+)?)/g)) out.add(`${m[1]}:${m[2].replace(/[.,]$/, '')}`);
+  for (const m of String(text || '').matchAll(/\b(fn|type|unit|data|str|cmd|msg|sys|comp|asset|tab|rec|fx|pass|term|q|idiom|page|tour|round|agent|task|lib):([\w:~<>,.*&/\-]+(?:\([^)\n]*\)(?: const)?)?(?:[+#@][\w.]+)?)/g)) out.add(`${m[1]}:${m[2].replace(/[.,]$/, '')}`);
   return [...out];
 }

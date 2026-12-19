@@ -130,7 +130,7 @@ export function refEl(env, ref, label = null, style = {}) {
 /** Text with every reference in it made tappable. */
 export function linkify(env, text) {
   const s = String(text || ''); const out = []; let i = 0;
-  for (const m of s.matchAll(/\b(fn|type|unit|cmd|msg|sys|comp|asset|tab|rec|fx|pass|term|q|idiom|page|tour|round|str):[\w:~<>.,*&/\-()+#@]+/g)) { out.push(s.slice(i, m.index)); const r = m[0].replace(/[.,]$/, ''); out.push(refEl(env, r)); i = m.index + r.length; }
+  for (const m of s.matchAll(/\b(fn|type|unit|cmd|msg|sys|comp|asset|tab|rec|fx|pass|term|q|idiom|page|tour|round|str):[\w:~<>.,*&/\-+#@]+(?:\([^()\n]*\)(?: const)?)?(?:[+#@][\w.]+)?/g)) { out.push(s.slice(i, m.index)); const r = m[0].replace(/[.,]$/, ''); out.push(refEl(env, r)); i = m.index + r.length; }
   out.push(s.slice(i)); return out;
 }
 function stateClass(claims, c) { const st = claims.stateOf(c); if (st === 'conflict' || st === 'stale') return 'st-' + st; return 'st-' + claims.confOf(c); }

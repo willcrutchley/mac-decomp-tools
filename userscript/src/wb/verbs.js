@@ -1,7 +1,7 @@
 // The agent's ten verbs. Four read (look, find, sql, todo), one tests (check), three record (say, write, ask) and two
 // support the rest (team, help). Every earlier tool is a lens of `look`, a filter of `find` or a table for `sql`;
 // the old names are gone. Every line that names something starts with its reference, so it can be pasted back.
-import { makeResolver, parseRef, refsIn, shortName, hexOff, posOffset, KINDS } from './refs.js';
+import { makeResolver, parseRef, refsIn, shortName, hexOff, posOffset, KINDS, scopeOf } from './refs.js';
 import { parseSay, FORMS, PREDICATES, short, CONFIDENCE } from './claims.js';
 import { parseLayoutDump, compareLayout, synthHeader } from './layout.js';
 import { namesFromKeys, namesFromFormats, serialPairs, fieldOrder, returnTypeOf, cxxReturn } from './names.js';
@@ -72,7 +72,7 @@ export function makeVerbs(ctx) {
   const resolve = (s, o) => need(R.resolve(s, o));
   const run = async (tool, args, sections = {}) => { const r = await I[tool]({ args, sections }); if (r && typeof r.output === 'string') r.output = inVerbs(r.output); return r; };
   const out = (output, summary, refs = [], data) => ({ output, summary, refs, data });
-  const clsOfFn = (f) => { const s = String(f.pretty || '').replace(/\(.*$/, '').split('::'); s.pop(); return s.join('::'); };
+  const clsOfFn = (f) => scopeOf(f.pretty);
   const typeRef = (cls) => 'type:' + shortName(cls);
   const fullType = (name) => { const db = T().classDB; if (!db) return name; if (db.classes.has(name)) return name; if (db.classes.has('turbulenz::boundless::' + name)) return 'turbulenz::boundless::' + name; try { return db.resolve(name).name; } catch { return name; } };
   const claimLines = (subj, deep = true, n = 10) => {

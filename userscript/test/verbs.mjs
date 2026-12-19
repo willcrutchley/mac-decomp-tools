@@ -109,3 +109,5 @@ ok(/Focus|Recorded|Scores in progress/.test(handoverNote(claims, { tasks: [] }))
 { const k2 = new KB(memoryBackend()); await k2.load(); await k2.put({ kind: 'type', name: 'turbulenz::boundless::Foo', data: { fields: [{ off: 8, name: 'm_a', type: 'int' }], notes: 'a foo', odd: 1 } }, { by: 'agent' }); const m = migrationClaims(k2, { fns: { _f: { status: 'matched', source: 'x' } } }); ok(m.events.some((e) => e.subj === 'type:Foo+0x8' && e.value === 'm_a') && m.counts.sources === 1 && m.counts.notes >= 1, 'migration: fields become claims, unknown data notes'); }
 
 async function assertThrows(fn, m) { try { await fn(); ok(false, m); } catch { ok(true, m); } }
+{ let bad = 0, n = 0; for (const g of t.functions) { if (!g.pretty || !/^turbulenz::boundless::/.test(g.pretty)) continue; n++; const x = V._wb.R.resolve(V._wb.fnRefOf(g)); if (x.error || x.obj?.pretty !== g.pretty) bad++; }
+  ok(bad === 0, `every game function's reference resolves back to it (${n} checked, ${bad} failed)`); }

@@ -2,7 +2,7 @@
 // being asked. Each item has a key; a chat is sent an item again only when its content changed, so repeated
 // commands stay lean. Context covers the references a command touched and the ones related to them: a function's
 // class, its callees, and the same vtable slot in sibling classes.
-import { shortName, hexOff } from './refs.js';
+import { shortName, hexOff, scopeOf } from './refs.js';
 import { short } from './claims.js';
 import { namesFromKeys, namesFromFormats, returnTypeOf } from './names.js';
 
@@ -15,7 +15,7 @@ const hashOf = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h
 export function makeHarness(H) {
   const callName = (n) => H.T().pretty(n) || n;
   const fieldsTouched = (ins) => new Set(ins.flatMap((i) => [...i.text.matchAll(/\[(?:rdi|rbx|r1[2-5]|r14)\+0x([0-9a-f]+)\]/g)].map((m) => parseInt(m[1], 16))));
-  const clsOf = (f) => { const p = String(f.pretty || ''); const s = p.replace(/\(.*$/, '').split('::'); s.pop(); return s.join('::'); };
+  const clsOf = (f) => scopeOf(f.pretty);
   const byOthers = (c) => c.by !== H.actor() && c.by !== 'harness';
 
   /** Items for one function: [{key, text}] */
