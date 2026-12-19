@@ -47,4 +47,21 @@ for f in glob.glob(os.path.join(SRC, 'include/llvm/**/TargetLibraryInfo.*'), rec
         k = t.find('namespace llvm')
         t = t[:k] + UNDEF + t[k:]
     open(f, 'w', encoding='utf-8', errors='surrogateescape').write(t); n += 1
+
+# Small text edits: (file, old, new), applied where the old text is present.
+def edit(rel, old, new):
+    global n
+    f = os.path.join(SRC, rel)
+    if not os.path.exists(f): return
+    s = open(f, encoding='utf-8', errors='surrogateescape').read()
+    if old not in s: return
+    open(f, 'w', encoding='utf-8', errors='surrogateescape').write(s.replace(old, new)); n += 1
+# LLVM 3.7 (Xcode 7.0): an implicit unique_ptr -> bool conversion newer clangs reject
+edit('include/llvm/IR/ValueMap.h', 'bool hasMD() const { return MDMap; }', 'bool hasMD() const { return bool(MDMap); }')
+# LLVM 3.9 (Xcode 8.2): an ELF linker flag wasm-ld does not know
+for root, _, files in os.walk(SRC):
+    for fn in files:
+        if fn == 'CMakeLists.txt' or fn.endswith('.cmake'):
+            rel = os.path.relpath(os.path.join(root, fn), SRC)
+            edit(rel, '-Wl,-allow-shlib-undefined', ''); edit(rel, '-Wl,--allow-shlib-undefined', '')
 print(f'port-old-llvm: {n} edits')
