@@ -59,6 +59,13 @@ ok(/^ok type:BuyingPlinthScreen\+0x1b0 name m_world \(confirmed\)/m.test(r.outpu
 [r] = await run('sql select ref, size from fns where cls = \'BuyingPlinthScreen\' order by size desc limit 2'); ok(/fn:BuyingPlinthScreen::UpdateSelectedTab\s+8848/.test(r.output), 'sql: facts as tables (only the tables a query names are built)');
 [r] = await run('sql select subj, value from claims where pred = \'name\' save as names'); ok(/m_world/.test(r.output) && project.savedQueries.names, 'sql: claims, and save as');
 await assertThrows(() => run('sql delete from fns'), 'sql: read-only');
+// libraries: a table of them; the harness says a library function is library code, with how to reproduce it
+[r] = await run('sql select ref, fns, reproduced from libs where ref = \'lib:zlib\''); ok(/lib:zlib\s+65\s+62/.test(r.output), 'sql: libs table with functions and reproduced counts');
+[r] = await run('look _inflate'); ok(/library code from lib:zlib/.test(r.output) && /Already reproduced byte-for-byte/.test(r.output), 'harness: a library function is flagged as library code');
+// tours: written on a unit, stored at tour:<name>; the stops parse
+[r] = await run('write unit:buyingplinthscreen.cpp tour\n=== body\nHow a plinth sells.\n1. fn:BuyingPlinthScreen::ValidateInteraction checks the player may use it\n2. type:BuyingPlinthScreen its fields');
+ok(/stored as tour:buyingplinthscreen/.test(r.output) && claims.value('tour:buyingplinthscreen', 'tour', 'tour'), 'write tour: on a unit, stored at tour:<name>');
+{ const { tourStops } = await import('../src/wb/wbui.js'); const st = tourStops(claims.value('tour:buyingplinthscreen', 'tour', 'tour').value); ok(st.length === 2 && st[0].ref === 'fn:BuyingPlinthScreen::ValidateInteraction' && /checks/.test(st[0].note), 'tour stops parse'); }
 // check: a close draft, the in-check permuter, the background permuter, then a match that is remembered block by block
 const vi = `namespace turbulenz { namespace boundless {
 struct GameWorld; struct Entity;

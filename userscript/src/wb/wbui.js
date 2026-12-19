@@ -246,9 +246,33 @@ const LENSES = {
   unit: [['card', 'Card'], ['functions', 'Functions'], ['commands', 'Commands'], ['deps', 'Deps'], ['doc', 'Doc']],
   cmd: [['card', 'Card'], ['bytes', 'Bytes'], ['senders', 'Senders']],
 };
+/** Tours: a tour's stops in order. Older tours were sometimes stored on the ref they are about (a unit, a type): they count too. */
+export const tourName = (subj) => { const m = /^(\w+):(.*)$/.exec(subj); if (!m) return subj; if (m[1] === 'tour') return m[2]; return m[2].split(/::|\//).pop().replace(/\.\w+$/, '').replace(/[+#@].*$/, ''); };
+export function tourClaims(W) { const by = new Map(); for (const c of W.claims) if (c.form === 'tour' && W.stateOf(c) !== 'superseded') by.set(tourName(c.subj), c); return by; }
+export function tourStops(body) { return String(body || '').split('\n').map((l) => /^\s*(?:[-*]|\d+[.)])?\s*([a-z]+:\S+)\s*[-–—:]?\s*(.*)$/.exec(l)).filter(Boolean).map((m) => ({ ref: m[1].replace(/[.,;]$/, ''), note: m[2] })); }
+function tourPage(env, name) {
+  const c = tourClaims(env.wb.claims).get(name);
+  if (!c) return [top(env, 'tour:' + name), note('No tour is called that yet. Agents write one with `write tour:' + name + ' tour` and a `=== body` of stops, one ref per line with a note.')];
+  const stops = tourStops(c.value); const key = 'tourStep:' + name; const step = Math.min(stops.length - 1, +(env.tabState(key) ?? -1));
+  const go = (i) => env.setTabState(key, String(i));
+  const intro = String(c.value).split('\n').filter((l) => l.trim() && !tourStops(l).length).join('\n');
+  const head = [top(env, 'tour:' + name), h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 12px', borderBottom: '1px solid var(--line)', fontSize: '12px' } },
+    h('button.chip', { disabled: step < 0, onclick: () => go(step - 1) }, '←'),
+    h('span', { style: { flexGrow: 1, textAlign: 'center' } }, step < 0 ? `${stops.length} stops` : `stop ${step + 1} of ${stops.length}`),
+    h('button.chip', { disabled: step >= stops.length - 1, onclick: () => go(step + 1) }, step < 0 ? 'Start →' : '→'))];
+  if (step < 0) return [...head,
+    intro ? h('div', { style: { padding: '10px 12px', fontSize: '12.5px', lineHeight: 1.5, whiteSpace: 'pre-wrap' } }, linkify(env, intro)) : null,
+    pane('Stops', `${c.by}, ${env.wb.claims.confOf(c)}${c.ev?.[0] ? ' · about ' + c.ev[0] : ''}`, stops.length ? stops.map((s, i) => h('div.wrow', { style: { gridTemplateColumns: '26px minmax(0,1fr)', padding: '7px 12px', cursor: 'pointer' }, onclick: () => go(i) },
+      h('span.m.dim', String(i + 1)), h('div', refEl(env, s.ref), s.note ? h('div.dim', { style: { fontSize: '11.5px', marginTop: '2px' } }, linkify(env, s.note)) : null))) : [note('This tour has no stops in a form I can read (one `kind:name` ref per line).')])];
+  const s = stops[step];
+  return [...head,
+    h('div', { style: { padding: '10px 12px', borderBottom: '1px solid var(--line)' } }, h('div', { style: { fontSize: '13px' } }, refEl(env, s.ref)), s.note ? h('div', { style: { fontSize: '12.5px', lineHeight: 1.5, marginTop: '6px' } }, linkify(env, s.note)) : null),
+    pane('At this stop', 'tap the ref above to open it fully', verbText(env, 'card|' + s.ref, 'look', s.ref))];
+}
 export function refPage(env, ref) {
   const p = parseRef(ref);
   if (p.kind === 'round') return roundPage(env, p.name);
+  if (p.kind === 'tour') return tourPage(env, p.name);
   // names resolve against the class model, built once per binary (in steps, so the page stays responsive)
   const cdb = load(env, 'cdb|' + (env.target()?.sha || ''), () => env.classDBAsync());
   if (!cdb.done) return [top(env, crumbOf(ref)), waitNote('the class model (once per binary)')];
@@ -263,9 +287,37 @@ export function refPage(env, ref) {
     else if (r.kind === 'type') body = typeLens(env, r, lens);
     else if (r.kind === 'unit') body = unitLens(env, r, lens);
     else if (r.kind === 'cmd') body = cmdLens(env, r, lens);
+    else if (r.kind === 'lib' && lens === 'card') body = libLens(env, r);
     else body = lens === 'history' ? historyOf(env, r.ref) : genericCard(env, r);
   } catch (e) { body = [note('This view hit an error: ' + e.message)]; }
   return [...head, ...[].concat(body)];
+}
+/** A library: its card, then its source files with a check per file, and a check of every file in turn. */
+const libJobs = new Map();
+function libLens(env, r) {
+  const id = r.name; const job = libJobs.get(id);
+  // tests, examples, other platforms' ports and optional back ends are not in the game's build
+  const offBuild = /(^|\/)(tests?|examples?|contrib|fuzz|demo|win32\w*|wince|msvc|vms|amiga|os2|plugins?|lwsws|test-server|plugin-standalone|projects|scripts)(\/|$)|(^|\/)(example|pngtest|ansi2knr|ckconfig|cjpeg|djpeg|jpegtran|rdjpgcom|wrjpgcom|minigzip|pcretest|pcregrep|pcredemo|dftables|pcre16_\w+|pcre32_\w+)\.c$|lws-plat-(win|mbed3|esp8266)|\/(libuv|libev)\.c$/i;
+  const files0 = load(env, 'libfiles|' + id + '|' + (job?.fetched || 0), () => env.libFiles(id));
+  const files = files0.done && files0.value ? { ...files0, value: files0.value.filter((p) => !offBuild.test(p)), skipped: files0.value.filter((p) => offBuild.test(p)).length } : files0;
+  const checked = env.libChecked(); const perFile = new Map();
+  for (const v of Object.values(checked)) if (v.lib === id) { const e = perFile.get(v.file) || { n: 0, exact: 0 }; e.n++; if (v.exact) e.exact++; perFile.set(v.file, e); }
+  const runOne = async (file) => { const res = await env.verb('check', `lib:${id} ${file}`); forget('card|lib:' + id); return res; };
+  const all = async () => {
+    const j = { i: 0, n: files.value.length, stop: false, log: [] }; libJobs.set(id, j); env.redraw();
+    for (const f of files.value) { if (j.stop) break; j.cur = f; env.redraw(); try { const res = await runOne(f); j.log.unshift(`${f}: ${res.summary}`); } catch (e) { j.log.unshift(`${f}: ${String(e.message).split('\n')[0]}`); } j.i++; }
+    j.cur = null; j.done = true; env.redraw();
+  };
+  const fetchSrc = async () => { const j = { fetching: true, log: [] }; libJobs.set(id, j); env.redraw(); try { const res = await env.verb('look', `lib:${id} fetch`); j.log.unshift(res.output.split('\n')[0]); } catch (e) { j.log.unshift(e.message); } j.fetching = false; j.fetched = Date.now(); env.redraw(); };
+  const actions = !files.done ? waitNote('the stored source') : files.error ? note(files.error) : !files.value
+    ? h('div', { style: { padding: '8px 12px' } }, h('button.btn', { disabled: !!job?.fetching, onclick: fetchSrc }, job?.fetching ? 'Downloading…' : 'Download the source'), h('div.dim', { style: { fontSize: '11px', marginTop: '6px' } }, 'The pinned upstream version, every file checked against its expected hash, kept on this device.'))
+    : [h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', padding: '8px 12px' } },
+        job && !job.done && job.n ? [h('span', { style: { flexGrow: 1, fontSize: '12px' } }, `Checking ${job.i + 1}/${job.n}: ${job.cur || ''}`), h('button.chip', { onclick: () => { job.stop = true; } }, 'Stop')]
+          : [h('span', { style: { flexGrow: 1, fontSize: '12px' } }, `${files.value.length} source files${files.skipped ? ` (${files.skipped} tests, examples and other platforms left out)` : ''}`), h('button.btn', { onclick: all }, 'Check every file')]),
+      job?.log?.length ? h('pre.m', { style: { margin: 0, padding: '4px 12px 8px', fontSize: '10.5px', color: 'var(--tx2)', whiteSpace: 'pre-wrap' } }, job.log.slice(0, 8).join('\n')) : null,
+      files.value.slice(0, 300).map((f) => { const e = perFile.get(f); return h('div.wrow', { style: { gridTemplateColumns: 'minmax(0,1fr) auto auto', padding: '5px 12px', gap: '8px' } }, h('span.m', { style: { fontSize: '11px', overflowWrap: 'anywhere' } }, f), h('span.m.dim', { style: { fontSize: '10.5px' } }, e ? `${e.exact}/${e.n}` : ''), h('button.chip', { disabled: !!(job && !job.done && job.n), onclick: async () => { const j = libJobs.get(id) || { log: [] }; j.log = j.log || []; libJobs.set(id, j); j.log.unshift(`${f}: checking…`); env.redraw(); try { const res = await runOne(f); j.log[0] = `${f}: ${res.summary}`; } catch (err) { j.log[0] = `${f}: ${String(err.message).split('\n')[0]}`; } env.redraw(); } }, 'check')); }),
+      files.value.length > 300 ? note(`… ${files.value.length - 300} more files: check them by name with \`check lib:${id} <file>\`.`) : null];
+  return [genericCard(env, r), pane('Source', 'original compiler and flags', actions)];
 }
 function verbText(env, key, verb, args) {
   const v = load(env, key, () => env.verb(verb, args));
@@ -462,10 +514,18 @@ export function libraryPage(env) {
   const W = env.wb.claims; const sec = env.tabState('libSec') || 'review';
   const conflicts = W.conflicts(); const stale = W.stale(); const proposed = W.claims.filter((c) => c.by === 'harness' && W.stateOf(c) === 'current' && !W.status.get(c.seq));
   const forms = (form) => [...new Map(W.claims.filter((c) => c.form === form && W.stateOf(c) !== 'superseded').map((c) => [c.subj, c])).values()];
-  const items = { review: 'Review', tours: 'Tours', playbook: 'Playbook', reference: 'Reference', explanations: 'Pages', more: 'More' };
+  const items = { review: 'Review', tours: 'Tours', libs: 'Libraries', playbook: 'Playbook', reference: 'Reference', explanations: 'Pages', more: 'More' };
   const head = [top(env, 'Library', { back: false }), lensBar(Object.entries(items), sec, (id) => env.setTabState('libSec', id))];
   const listOf = (cs, empty) => (cs.length ? cs.map((c) => h('div.wrow', { style: { gridTemplateColumns: 'minmax(0,1fr) auto', padding: '6px 12px' } }, h('div', refEl(env, c.subj), h('div.dim', { style: { fontSize: '11px' } }, short(String(c.value).split('\n').find((l) => l.trim()) || '', 90))), chip(env, c))) : [note(empty)]);
-  if (sec === 'tours') return [...head, pane('Tours', 'learning a part of the game in order', listOf(forms('tour'), 'No tours yet: agents write them with `write tour:<name> tour`.'))];
+  if (sec === 'libs') {
+    let rows = []; try { rows = env.libRows(); } catch (e) { return [...head, note(e.message)]; }
+    const row = (r) => h('div.wrow', { style: { gridTemplateColumns: 'minmax(0,1fr) auto', padding: '7px 12px' } },
+      h('div', refEl(env, r.ref), h('div.dim', { style: { fontSize: '11px' } }, `${r.name} ${r.version}`), r.compiler ? h('div.dim', { style: { fontSize: '10.5px' } }, r.compiler) : null),
+      h('div.m', { style: { textAlign: 'right', fontSize: '11px' } }, `${r.reproduced}/${r.fns}`, h('div.dim', { style: { fontSize: '10px' } }, r.kind === 'closed' ? 'closed' : r.on_device ? `${r.on_device} here` : 'reproduced')));
+    const by = (k) => rows.filter((r) => r.kind === k).sort((a, b) => b.fns - a.fns);
+    return [...head, pane('Open source', 'reproduced / in the binary', by('source').map(row)), pane('Closed source', 'no source to compile', by('closed').map(row)), pane('Compiler output', 'from the game\'s own code', by('runtime').map(row))];
+  }
+  if (sec === 'tours') { const ts = [...tourClaims(W)]; return [...head, pane('Tours', 'tap one, then Start', ts.length ? ts.map(([n, c]) => h('div.wrow', { style: { gridTemplateColumns: 'minmax(0,1fr) auto', padding: '6px 12px' } }, h('div', refEl(env, 'tour:' + n), h('div.dim', { style: { fontSize: '11px' } }, `${tourStops(c.value).length} stops${c.subj.startsWith('tour:') ? '' : ' · about ' + c.subj}`)), chip(env, c))) : [note('No tours yet: agents write them with `write tour:<name> tour`.')])]; }
   if (sec === 'playbook') return [...head, pane('Idioms', 'how to match: patterns and the source behind them', listOf(forms('idiom'), 'No idioms yet.')), pane('Translation memory', `${env.tmSize()} blocks remembered`, note('Every matched function’s blocks, with the source lines that produced them. The harness offers them when the same block appears elsewhere.'))];
   if (sec === 'explanations') return [...head, pane('Explanations', 'how the game works', listOf(forms('page'), 'No pages yet: agents write them with `write page:<name> page`.'))];
   if (sec === 'reference') {

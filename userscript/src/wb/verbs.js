@@ -13,7 +13,7 @@ import { fieldTypesOf, sizesFromRuns } from '../../../engine/src/typeflow.js';
 import { permute } from '../../../engine/src/permute.js';
 import { senders, commandCode, systemOrder } from '../protomap.js';
 import { familyOf } from '../doctools.js';
-import { LIBS } from '../libs.js';
+import { LIBS, libById, libReproduced, libManifest, COMPILERS } from '../libs.js';
 import { VERBS, LENSES } from './verbdefs.js';
 export { VERBS, LENSES };
 
@@ -33,7 +33,7 @@ const OLD = {
   cfg: (a) => `look ${a} cfg`, calltree: (a) => `look ${a.replace(/\s*up\b/, '')} ${/\bup\b/.test(a) ? 'callers' : 'calls'}`, similar: (a) => `look ${a} similar`, flow: (a) => `look ${/\(|::/.test(a) ? a : 'cmd:' + a} flow`, deps: (a) => `look unit:${a} deps`, mddoc: (a) => `look unit:${a} doc`,
   senders: (a) => (a ? `look cmd:${a} senders` : 'find kind:cmd'), wire: (a) => `look cmd:${a} bytes`, parsers: (a) => `look msg:${a}`, systems: () => 'look sys:<name> order', hierarchy: (a) => `look type:${a} users`, objc: (a) => `look type:${a} objc`,
   source: (a) => `look ${a} code`, note: (a) => `say ${a} note "…"`, header: (a) => `write unit:${a} header`, headers: () => 'find kind:unit', more: () => 'look more', status: () => 'look', info: () => 'look', image: (a) => (a ? `look image:${a} use` : 'look image:main'),
-  lib: (a) => `look lib:${a}`, libs: () => 'help kinds', libfetch: (a) => `look lib:${a} fetch`, libcheck: (a) => `check lib:${a}`, asset: (a) => `look asset:${a.split(' ')[0]}${/\bhex\b/.test(a) ? ' bytes' : /\bjson|msgpack\b/.test(a) ? ' tree' : ''}`, assets: (a) => `find ${a} kind:asset`, assetfetch: (a) => `look asset:${a} fetch`, steam: () => 'look asset:<path>',
+  lib: (a) => `look lib:${a}`, libs: () => 'sql select * from libs', libfetch: (a) => `look lib:${a} fetch`, libcheck: (a) => `check lib:${a}`, asset: (a) => `look asset:${a.split(' ')[0]}${/\bhex\b/.test(a) ? ' bytes' : /\bjson|msgpack\b/.test(a) ? ' tree' : ''}`, assets: (a) => `find ${a} kind:asset`, assetfetch: (a) => `look asset:${a} fetch`, steam: () => 'look asset:<path>',
   kb: (a) => (/^set\s+(\w+)\s+(\S+)/.test(a) ? `say ${a.replace(/^set\s+(\w+)\s+(\S+).*/, '$1:$2')} …` : /^get\s+/.test(a) ? `look ${a.replace(/^get\s+/, '')}` : `find ${a}`), type: (a) => (/^set\s+/.test(a) ? `write type:${a.replace(/^set\s+/, '')} struct` : /^header\s+/.test(a) ? `look type:${a.replace(/^header\s+/, '')} header` : `look type:${a}`),
   ksy: (a) => (/^set\s+/.test(a) ? `write ${a.replace(/^set\s+/, '')} ksy` : /^test\s+(\S+)\s+(\S+)/.test(a) ? a.replace(/^test\s+(\S+)\s+(\S+).*/, 'look asset:$2 bytes ksy=$1') : `look ${a} card`), doc: (a) => (/^set\s+/.test(a) ? `write page:${a.replace(/^set\s+/, '')} page` : `look page:${a}`),
   glossary: (a) => `find ${a} kind:term`, tour: (a) => `look tour:${a}`, catalogue: () => 'find kind:comp', atlas: (a) => `sql select family, count(*), sum(matched) from units group by family`, hot: () => 'sql select ref, callers from fns where lib is null order by callers desc',
@@ -65,7 +65,23 @@ export function makeVerbs(ctx) {
   const fnRefOf = (f) => R.fnRef(f);
   const TMH = ctx.tm || { tm: new TranslationMemory(), get() { return this.tm; }, save() {} };
   const background = new Map(); // fn name → permuter result found between rounds
-  const H = makeHarness({ T, FPX: X.FPX, TYPES: X.TYPES, TYPES_FOR: X.TYPES_FOR, CDB: X.CDB, tm: () => TMH.get(), claims, fnRef: fnRefOf, isMatched, scoreOf, sourceOf, actor, seen: () => ctx.seen(), permuted: (n) => background.get(n), isGame: X.isGame, fieldTypesOf });
+  // libraries: what each is, how it was built, and what has been reproduced (offline manifest + this device's checks)
+  const libDone = (name) => { const d = ctx.project.libChecked?.[name]; return d?.exact ? 'device' : libReproduced(name) ? 'offline' : null; };
+  let libFnsCache = null;
+  const libFns = () => { const t = T(); if (libFnsCache?.sha === t.sha) return libFnsCache.m; const m = new Map(); for (const f of t.functions) { const id = X.libOf(f); if (id) { if (!m.has(id)) m.set(id, []); m.get(id).push(f); } } libFnsCache = { sha: t.sha, m }; return m; };
+  const compilerOf = (l) => (l.compiler ? COMPILERS[l.compiler]?.label || l.compiler : 'the game compiler (Apple clang 10)');
+  const libSummary = (id) => {
+    const l = libById(id); if (!l) return null; const fs = libFns().get(id) || []; const done = fs.filter((f) => libDone(f.name)).length;
+    if (l.kind === 'runtime') return `lib:${id} is ${l.name}: compiler output from the game's own source, never checked on its own.`;
+    return `lib:${id} = ${l.name} ${l.version}; ${fs.length} functions in the binary, ${done} reproduced byte-for-byte${l.kind === 'closed' ? '; closed source, nothing to compile' : `; built with ${compilerOf(l)}${l.visibility === 'default' ? ', default visibility' : ''}${l.stackProtector ? ', -fstack-protector' : ''}; \`look lib:${id} fetch\` downloads its pinned source, \`check lib:${id} <file>\` compiles a file and scores every function in it`}.`;
+  };
+  const libNote = (f) => {
+    const id = X.libOf(f); if (!id) return null; const l = libById(id); if (!l) return null;
+    if (l.kind === 'runtime') return `${fnRefOf(f)} is not game code (${l.name}): the compiler made it from the game's source and headers. Work on the game function that uses it.`;
+    const d = libDone(f.name); const dc = ctx.project.libChecked?.[f.name];
+    return `${fnRefOf(f)} is library code from lib:${id} (${l.name} ${l.version}), not game code: never hand-decompile it. ` + (d === 'device' ? `Reproduced byte-for-byte on this device from ${dc.file}.` : d === 'offline' ? 'Already reproduced byte-for-byte from the upstream source.' : dc ? `Best so far ${Math.round(dc.ratio * 100)}% from ${dc.file}.` : l.kind === 'closed' ? 'Its source is not public.' : `Compile its upstream source instead: \`check lib:${id} <file>\` (${compilerOf(l)}).`);
+  };
+  const H = makeHarness({ libNote, libSummary, libOf: X.libOf, T, FPX: X.FPX, TYPES: X.TYPES, TYPES_FOR: X.TYPES_FOR, CDB: X.CDB, tm: () => TMH.get(), claims, fnRef: fnRefOf, isMatched, scoreOf, sourceOf, actor, seen: () => ctx.seen(), permuted: (n) => background.get(n), isGame: X.isGame, fieldTypesOf });
   claims.factVersion = (ref) => { try { const p = parseRef(ref); if (p.kind !== 'fn') return null; const f = T().resolveFunction(p.name); return f ? `${f.size}` : null; } catch { return null; } };
 
   const need = (r) => { if (r.error) throw new Error(`${r.error}.${r.near?.length ? ' Did you mean: ' + r.near.join(', ') + '?' : ''}`); return r; };
@@ -392,6 +408,7 @@ export function makeVerbs(ctx) {
   });
   function sqlSources() {
     return {
+      libs: () => { const m = libFns(); return LIBS.map((l) => { const fs = m.get(l.id) || []; return { ref: 'lib:' + l.id, name: l.name, version: l.version, kind: l.kind, compiler: l.kind === 'source' ? compilerOf(l) : null, fns: fs.length, reproduced: fs.filter((f) => libDone(f.name)).length, on_device: fs.filter((f) => libDone(f.name) === 'device').length, best_open: fs.filter((f) => !libDone(f.name) && ctx.project.libChecked?.[f.name]).length }; }); },
       fns: () => { const t = T(); const tm = X.tuMap(); const x = t.xrefs; return t.functions.map((f, k) => { const st = ctx.project.fns[f.name]; return { ref: fnRefOf(f), name: f.pretty || f.name, addr: f.addr, size: f.size, unit: tm.byFn.get(k)?.file || null, cls: shortName(clsOfFn(f)) || null, status: st?.status || '', score: st?.best || 0, lib: X.libOf(f), callers: x?.callers ? (x.callers[f.name] || []).length : null, callees: null }; }); },
       calls: () => { const t = T(); const out2 = []; for (const f of X.gameFns()) for (const c of t.callees(f)) { const g = t.fnByName.get(c.name); out2.push({ caller: fnRefOf(f), callee: g ? fnRefOf(g) : c.name, n: c.n }); } return out2; },
       fields: () => { const db = T().classDB; if (!db) return []; const rows = []; for (const c of db.classes.values()) { if (/^std::/.test(c.name) || !c.methods.length) continue; for (const a of db._fields.get(c.name) || []) rows.push({ type: typeRef(c.name), off: a.off, size: Math.max(0, ...a.sizes), reads: a.reads, writes: a.writes, users: a.by.size }); } return rows; },
@@ -428,7 +445,13 @@ export function makeVerbs(ctx) {
     const names = [];
     for (const r of refs) {
       const p = parseRef(r);
-      if (p.kind === 'lib') { const [id, file] = [p.name, refs[refs.indexOf(r) + 1]]; return run('libcheck', `${id} ${file || ''} ${optsW.join(' ')}`.trim()); }
+      if (p.kind === 'lib') {
+        const [id, file] = [p.name, refs[refs.indexOf(r) + 1]]; const lr = await run('libcheck', `${id} ${file || ''} ${optsW.join(' ')}`.trim());
+        const t = T(); const rows = (lr.data?.results || []).map((x) => ({ ...x, f: t.fnByName.get(x.name) })).filter((x) => x.f);
+        for (const x of rows) await claims.score(fnRefOf(x.f), x.ratio, x.exact, roundRef(), actor());
+        if (rows.length) await claims.say([{ subj: `lib:${id}`, pred: 'checked', value: `${file}: ${rows.filter((x) => x.exact).length}/${rows.length} byte-identical with ${lr.data.compiler === 'default' ? 'Apple clang 10' : COMPILERS[lr.data.compiler]?.label || lr.data.compiler} ${lr.data.opt}`, conf: 'confirmed', by: actor(), round: roundRef(), ev: [] }]);
+        return { ...lr, refs: [{ ref: `lib:${id}`, kind: 'lib', name: id }] };
+      }
       if (p.kind === 'unit') continue; // every function of the source that exists in the binary
       const x = resolve(r); if (x.kind !== 'fn') throw new Error(`check takes functions or a unit; ${x.ref} is a ${KINDS[x.kind]}.`);
       names.push(x.obj.name);
@@ -541,6 +564,8 @@ export function makeVerbs(ctx) {
     const kindFor = { struct: 'type', ksy: null, schema: 'tab', page: 'page', tour: 'tour', idiom: 'idiom', header: 'unit' };
     const p = parseRef(refText); const want = p.kind || kindFor[form];
     let r = R.resolve(refText, { kind: want }); if (r.error && ['page', 'tour', 'idiom', 'tab', 'cmd', 'msg', 'unit'].includes(want)) r = { ref: `${want}:${p.name}`, kind: want, name: p.name };
+    let about = null;
+    if (form === 'tour' && r.kind !== 'tour') { about = r.error ? null : r.ref; const nm = shortName(p.name).split(/::|\//).pop().replace(/\.\w+$/, ''); r = { ref: `tour:${nm}`, kind: 'tour', name: nm }; }
     need(r);
     const report = []; let ok = true;
     if (form === 'struct') { const x = await writeStruct(r, body); report.push(...x.lines); ok = x.ok; }
@@ -548,10 +573,10 @@ export function makeVerbs(ctx) {
       if (ok) { const samples = (ctx.assets?.() || []).filter((a) => r.kind === 'asset' ? a === r.name : false).slice(0, 1); for (const s of samples) report.push((await run('ksy', `test ${r.name} ${s}`)).output); } }
     else if (form === 'schema') { const x = await run('kb', `set schema ${r.name}`, { json: JSON.stringify({ schema: JSON.parse(body) }) }); report.push(x.output); ok = !/^Not saved/.test(x.output); }
     else if (form === 'page') { const x = await run('doc', `set ${r.name}`, { text: body }); report.push(x.output); ok = !/^Not saved|does not resolve/.test(x.output); }
-    else if (form === 'tour') { const stops = body.split('\n').map((l) => /^\s*[-*\d.]*\s*(\S+)\s*(.*)$/.exec(l)).filter(Boolean).map((mm) => ({ ref: mm[1], note: mm[2] })); const bad = stops.filter((s) => R.resolve(s.ref).error); report.push(`${r.ref}: ${stops.length} stops${bad.length ? `; not found: ${bad.map((s) => s.ref).join(', ')}` : ''}`); await run('kb', `set tour ${r.name}`, { json: JSON.stringify({ about: '', stops }) }).catch(() => {}); }
+    else if (form === 'tour') { const stops = body.split('\n').map((l) => /^\s*[-*\d.]*\s*(\S+)\s*(.*)$/.exec(l)).filter(Boolean).map((mm) => ({ ref: mm[1], note: mm[2] })); const bad = stops.filter((s) => R.resolve(s.ref).error); report.push(`${r.ref}: ${stops.length} stops${bad.length ? `; not found: ${bad.map((s) => s.ref).join(', ')}` : ''}`); await run('kb', `set tour ${r.name}`, { json: JSON.stringify({ about: about || '', stops }) }).catch(() => {}); if (about) report.push(`stored as ${r.ref} (about ${about})`); }
     else if (form === 'idiom') { if (!sections.pattern) report.push('note: without `=== pattern` (asm lines, as disasm prints them) check cannot quote this idiom.'); report.push(`${r.ref}: idiom stored (${body.split('\n').length} source lines${sections.pattern ? `, ${sections.pattern.split('\n').filter(Boolean).length} pattern lines` : ''}).`); }
     else if (form === 'header') { const path = r.name.replace(/^unit:/, ''); const x = await run('header', path, { content: body }); report.push(x.output); }
-    if (ok) { await claims.say([{ subj: r.ref, pred: form, form, value: body, conf: 'likely', by: actor(), round: roundRef(), ev: [], pattern: form === 'idiom' ? sections.pattern : undefined }]); report.push(`ok ${r.ref} write ${form}`); }
+    if (ok) { await claims.say([{ subj: r.ref, pred: form, form, value: body, conf: 'likely', by: actor(), round: roundRef(), ev: about ? [about] : [], pattern: form === 'idiom' ? sections.pattern : undefined }]); report.push(`ok ${r.ref} write ${form}`); }
     return { output: report.join('\n'), summary: ok ? 'stored' : 'rejected', refs: [r] };
   }
   /** C++ struct: clang dumps the record layout; it is compared with the facts, then stored (header + layout). */
@@ -656,6 +681,6 @@ export function makeVerbs(ctx) {
       return { output: r.output, summary: r.summary, data: r.data };
     };
   }
-  Object.defineProperty(verbs, '_wb', { enumerable: false, value: { R, H, SQL, idleWork, learnTM, queue, background, fnRefOf, typeRef, units, cmds, TMH } });
+  Object.defineProperty(verbs, '_wb', { enumerable: false, value: { libRows: () => sqlSources().libs(), R, H, SQL, idleWork, learnTM, queue, background, fnRefOf, typeRef, units, cmds, TMH } });
   return verbs;
 }

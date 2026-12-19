@@ -872,9 +872,9 @@ export function makeTools(ctx) {
       return { output: [
         `${l.name}  ${l.version}  [${l.kind}]`,
         `source: ${l.source}`,
-        l.archive ? `fetch with: libfetch ${id}   (${state === 'ok' ? 'on this device, verified against the expected hashes' : state === 'stale' ? 'stored copy is an older version; it is downloaded again on next use' : 'not downloaded yet'})` : 'no public source to fetch',
+        l.archive ? `fetch with: look lib:${id} fetch   (${state === 'ok' ? 'on this device, verified against the expected hashes' : state === 'stale' ? 'stored copy is an older version; it is downloaded again on next use' : 'not downloaded yet'})` : 'no public source to fetch',
         `how it was built: ${l.flags}${l.lang ? `  (language ${l.lang}, ${l.opt})` : ''}`,
-        `libcheck compiles it with: ${l.compiler ? COMPILERS[l.compiler].label + ' (downloaded on first use)' : 'the game compiler (Apple clang 10)'}${l.visibility === 'default' ? ', default symbol visibility' : ''}`,
+        `check lib:${id} <file> compiles it with: ${l.compiler ? COMPILERS[l.compiler].label + ' (downloaded on first use)' : 'the game compiler (Apple clang 10)'}${l.visibility === 'default' ? ', default symbol visibility' : ''}`,
         `match against this binary: ${l.match}`,
         (() => { const m = libManifest()[id]; return m ? `reproduced byte-for-byte from upstream source (measured offline): ${m.exact.length} of ${m.members.length} functions; build: ${m.build}; tried: ${(m.tried || []).join('; ')}` : ''; })(),
         l.changes ? `what Turbulenz changed: ${l.changes}` : (l.archive ? 'what Turbulenz changed: nothing found (stock upstream source)' : ''),
@@ -928,9 +928,14 @@ export function makeTools(ctx) {
       ctx.onProgress?.('', 1);
       if (!r.ok) return { output: `Compile failed:\n${r.errors.slice(0, 5000)}`, summary: 'compile error' };
       const done = r.results.filter((x) => !x.missing && x.targetCount >= 3);
+      { // what this device has reproduced, per function (kept: the best result for each)
+        const lc = ctx.project.libChecked || (ctx.project.libChecked = {}); const at = Date.now();
+        for (const x of done) { const prev = lc[x.fn.name]; if (!prev || (x.exact && !prev.exact) || x.ratio > prev.ratio) lc[x.fn.name] = { lib: l.id, exact: !!x.exact, ratio: +x.ratio.toFixed(4), file, compiler: used, opt, at }; }
+        ctx.save?.();
+      }
       const exact = done.filter((x) => x.exact).length;
       const worst = done.filter((x) => !x.exact).sort((a, b) => a.ratio - b.ratio).slice(0, 5);
-      return { output: note + `${file} with ${used === 'default' ? 'the game compiler (Apple clang 10)' : COMPILERS[used]?.label || used} at ${opt} (${lang}): ${exact} of ${done.length} functions byte-identical (${r.results.filter((x) => x.missing).length} named functions not found in your object).\n` + worst.map((x) => `≈ ${x.fn.pretty || x.fn.name}: ${pct(x.ratio)}\n${x.text}`).join('\n\n'), summary: `${exact}/${done.length} exact` };
+      return { output: note + `${file} with ${used === 'default' ? 'the game compiler (Apple clang 10)' : COMPILERS[used]?.label || used} at ${opt} (${lang}): ${exact} of ${done.length} functions byte-identical (${r.results.filter((x) => x.missing).length} named functions not found in your object).\n` + worst.map((x) => `≈ ${x.fn.pretty || x.fn.name}: ${pct(x.ratio)}\n${x.text}`).join('\n\n'), summary: `${exact}/${done.length} exact`, data: { lib: l.id, file, compiler: used, opt, results: done.map((x) => ({ name: x.fn.name, exact: !!x.exact, ratio: x.ratio })) } };
     },
 
     async classes({ args }) {

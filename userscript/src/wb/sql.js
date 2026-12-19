@@ -6,6 +6,7 @@ export const MAX_ROWS = 30;
 
 /** The tables, with their columns, for `help sql` and the brief. */
 export const TABLES = {
+  libs: 'ref, name, version, kind, compiler, fns, reproduced, on_device, best_open  (kind: source, closed or runtime; reproduced = byte-identical, offline or on this device)',
   fns: 'ref, name, addr, size, unit, cls, status, score, lib, callers, callees  (status: matched, attempted or empty)',
   calls: 'caller, callee, n  (refs; game code and library callees)',
   fields: 'type, off, size, reads, writes, users  (offsets the code uses, per class)',

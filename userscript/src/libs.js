@@ -84,7 +84,7 @@ export const LIBS = [
     patches: LMDB_CXX_PATCH },
   { id: 'libjpeg', name: 'IJG libjpeg', version: '8d (15-Jan-2012)', compiler: 'xcode63', visibility: 'default', stackProtector: true, kind: 'source',
     source: 'https://github.com/winlibs/libjpeg tag libjpeg-8d (IJG release 8d)', archive: 'https://codeload.github.com/winlibs/libjpeg/tar.gz/refs/tags/libjpeg-8d', lang: 'c', opt: '-O2', flags: '-O2, Apple clang 6.1 (Xcode 6.3, clang-602.0.53, built from Apple\'s source); jconfig.h as configure writes it on macOS', match: '307 of 308 reproduced byte-for-byte', notes: 'Has the arithmetic coder, so it is IJG 8, not libjpeg-turbo. jpeg_compress_struct is 0x248 bytes.' },
-  { id: 'lws', name: 'libwebsockets', version: '2.1.0 (Turbulenz build)', compiler: 'xcode82', visibility: 'default', stackProtector: true, kind: 'source',
+  { id: 'lws', name: 'libwebsockets', version: '2.1.0 (Turbulenz build)', compiler: 'xcode82', deps: ['openssl', 'zlib'], visibility: 'default', stackProtector: true, kind: 'source',
     source: 'https://github.com/turbulenz/libwebsockets tag v2.1-tblz-2 (v2.1-tblz-3 is identical on macOS: it only changes the Windows file)', archive: 'https://codeload.github.com/turbulenz/libwebsockets/tar.gz/refs/tags/v2.1-tblz-2', lang: 'c', opt: '-O3', flags: '-O3 (CMake Release), Apple clang 8.0 (Xcode 8.2, clang-800.0.42.1)', match: '218 of 223 reproduced byte-for-byte', changes: 'Turbulenz fork of the v2.1-stable branch (Jan 2017, includes ~15 upstream fixes after v2.1.0): OpenSSL 1.1 initialisation in lib/ssl.c; CIPHERS_LIST_STRING changed, but v2.1 never uses that macro, so it has no effect.', notes: 'lws_get_library_version returns "2.1.0 turbulenz@imac-dev.local-".' },
   { id: 'jsoncpp', name: 'jsoncpp (amalgamated)', version: '1.8.4-tz1 (Turbulenz fork)', compiler: 'xcode92', visibility: 'default', stackProtector: true, cxx: { lang: 'c++', cflags: ['-std=c++11'] }, kind: 'source',
     source: 'https://github.com/turbulenz/jsoncpp branch/tag 1.8.4-tz1 (run amalgamate.py for dist/jsoncpp.cpp)', archive: 'https://codeload.github.com/turbulenz/jsoncpp/tar.gz/refs/heads/1.8.4-tz1', lang: 'c++', opt: '-O0', flags: '-O0 (unoptimised), Apple clang 9.0 (Xcode 9.2), libc++ headers of LLVM 4.0, compiled as dist/jsoncpp.cpp', match: '390 of 467 jsoncpp functions reproduced (std:: instantiations excluded); all Turbulenz branches were compared: 1.8.4/1.8.4-tz1 fit best', changes: 'Turbulenz branch removes the JSONCPP_DEPRECATED attributes from include/json/config.h (the game still uses Json::Reader/FastWriter); no code change.', notes: 'Built into the game as jsoncpp.cpp.' },
@@ -223,10 +223,10 @@ export function classifyAll(functions) {
  * headers: the release also has clang-<tag>-headers.tar.gz with that compiler's builtin and libc++ headers.
  */
 export const COMPILERS = {
-  xcode63: { label: 'Apple clang 6.1 (Xcode 6.3, clang-602.0.53)', tag: 'aclang-602.0.53', headers: true },
-  xcode7: { label: 'Apple clang 7.0 (Xcode 7.0-7.2, clang-700.1.81)', tag: 'aclang-700.1.81', headers: true },
-  xcode73: { label: 'Apple clang 7.3 (Xcode 7.3, clang-703.0.31)', tag: 'aclang-703.0.31', headers: true },
-  xcode82: { label: 'Apple clang 8.0 (Xcode 8.2, clang-800.0.42.1)', tag: 'aclang-800.0.42.1', headers: true },
+  xcode63: { label: 'Apple clang 6.1 (Xcode 6.3, clang-602.0.53)', tag: 'aclang-602.0.53', headers: true, sha256: '3cdf2e56ff8d4068ce10767d0943080716a7bd545428cddb5e529514421be505', headersSha256: '7c832496948b2ec47453a6ce603a7cf3a39c9d5270faa6f1448ecac5dca0829a' },
+  xcode7: { label: 'Apple clang 7.0 (Xcode 7.0-7.2, clang-700.1.81)', tag: 'aclang-700.1.81', headers: true, sha256: 'f45f9f51c08a729331fb389f56847b7a94f01fba5c86ee470c2d3eab8aff01b9', headersSha256: 'e5870961e2bf62dd7d64872cb0e1c829fec7bf15f1881db55d54709a9b50ad25' },
+  xcode73: { label: 'Apple clang 7.3 (Xcode 7.3, clang-703.0.31)', tag: 'aclang-703.0.31', headers: true, sha256: '0669c93d48c27089d0450ec412be0c59cb0cb0f37b6eadeb90fcfcbc59e3a046', headersSha256: '7a06952a7a3625b80feff8f8848e27068be307163c3d01f316f1706a96fd461c' },
+  xcode82: { label: 'Apple clang 8.0 (Xcode 8.2, clang-800.0.42.1)', tag: 'aclang-800.0.42.1', headers: true, sha256: '883face0ef890804554063e5822c6a82aabab2e7783b8ef1ec3ffdcc1d13aa02', headersSha256: '9d2056b61998ee7a3671457c932185533a4a1d84093d4bdf09974177e656ea9c' },
   xcode92: { label: 'Apple clang 9.0 (Xcode 9.2, swift-4.0.3)', tag: 'swift-4.0.3-RELEASE', headers: false, sha256: 'ba8dd4562e5103ddfd1aeb7b75e922c5323e2fbc04c5733dcc7d0a27e2ddc7b4' },
 };
 export const COMPILER_BASE = 'https://github.com/willcrutchley/mac-decomp-tools/releases/download/wasm-clang/';

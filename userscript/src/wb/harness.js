@@ -21,6 +21,7 @@ export function makeHarness(H) {
   /** Items for one function: [{key, text}] */
   async function fnItems(f, { related = false } = {}) {
     const t = H.T(), items = []; const ref = H.fnRef(f);
+    const ln = H.libNote?.(f); if (ln) return [{ key: 'lib ' + ref, text: ln }];
     let ix = null; try { ix = await H.FPX(); } catch {}
     const ins = t.disasm(f); const done = H.isMatched(f);
     if (done && !related) related = 'matched';
@@ -63,6 +64,7 @@ export function makeHarness(H) {
   async function relatedItems(f) {
     const t = H.T(), items = []; const ref = H.fnRef(f);
     const calls = t.callees(f).map((c) => t.fnByName.get(c.name)).filter((g) => g && H.isGame(g) && g !== f);
+    { const libs = [...new Set(t.callees(f).map((c) => t.fnByName.get(c.name)).filter((g) => g && !H.isGame(g)).map((g) => H.libOf?.(g)).filter((id) => id && !['std', 'runtime'].includes(id)))]; if (libs.length) items.push({ key: 'libcalls ' + ref, text: `${ref} calls into ${libs.map((id) => 'lib:' + id).join(', ')}: include their real headers, never re-declare them.` }); }
     const done = calls.filter((g) => H.isMatched(g)); const part = calls.filter((g) => !H.isMatched(g) && H.scoreOf(g));
     if (done.length || part.length) items.push({ key: 'callees ' + ref, text: `callees of ${ref}: ` + [...done.slice(0, 4).map((g) => H.fnRef(g) + ' ✓'), ...part.slice(0, 3).map((g) => `${H.fnRef(g)} ${(H.scoreOf(g) * 100).toFixed(0)}%`)].join(', ') + (calls.length > done.length + part.length ? `; ${calls.length - done.length - part.length} not started` : '') });
     try {
@@ -88,6 +90,7 @@ export function makeHarness(H) {
       let items = [];
       try {
         if (r.kind === 'fn' && r.obj) { items = await fnItems(r.obj); if (['look', 'check'].includes(verb)) items.push(...(await relatedItems(r.obj))); }
+        else if (r.kind === 'lib') { const s = H.libSummary?.(r.name); if (s) items.push({ key: 'lib ' + r.ref, text: s }); }
         else if (r.kind === 'type') {
           const cl = H.claims.current(r.ref, { deep: true }).filter(byOthers);
           if (cl.length) items.push({ key: 'claims ' + r.ref, text: `known about ${r.ref}: ${cl.length} claim${cl.length === 1 ? '' : 's'} by others, e.g. ` + cl.slice(-5).map((c) => `${c.subj} ${c.form ? '(' + c.form + ')' : short(c.value, 40)}`).join('; ') });

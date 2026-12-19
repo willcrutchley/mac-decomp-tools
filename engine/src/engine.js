@@ -205,12 +205,16 @@ export class Engine {
     for (const [n, t] of Object.entries(COMPAT_HEADERS)) files['/sys/sdk/usr/include/' + n] = t; // headers the sysroot lacks
     for (const [n, t] of Object.entries(headers)) files['/proj/include/' + n.replace(/^\/+/, '')] = t;
     const root = overlay(sys.tree, files);
-    const args = editArgs(cc1Args({ lang, extra }), { visibility, stackProtector, sysPrefix: sys.prefix });
+    // Xcode 6 compilers predate nullability annotations, which the SDK headers use: they change no code, so they go
+    const oldExtra = compiler && compiler !== 'default' && /xcode6/.test(compiler) ? ['-D', '_Nonnull=', '-D', '_Nullable=', '-D', '_Null_unspecified=', '-D', '__nullable=', '-D', '__nonnull='] : [];
+    const args = editArgs(cc1Args({ lang, extra: [...oldExtra, ...extra] }), { visibility, stackProtector, sysPrefix: sys.prefix });
     // Older compilers reject cc1 flags that newer ones know: drop each one they name and retry.
     const drop = (this._dropArgs[compiler] ||= new Set());
     let r;
     for (let tries = 0; ; tries++) {
-      r = await runWasi(mod, args.filter((a) => !drop.has(a) && !dropArgs.includes(a)), { root });
+      // a dropped flag takes its value with it (`-mthread-model posix`), else the value is read as an input file
+      const use = []; for (let i = 0; i < args.length; i++) { const a = args[i]; if (drop.has(a) || dropArgs.includes(a)) { if (i + 1 < args.length && !args[i + 1].startsWith('-') && args[i - 1] !== '-o' && args[i + 1] !== '-o') i++; continue; } use.push(a); }
+      r = await runWasi(mod, use, { root });
       const m = /unknown argument: '([^']+)'/.exec(r.stderr || '');
       if (r.code === 0 || !m || drop.has(m[1]) || tries > 8) break;
       drop.add(m[1]);
