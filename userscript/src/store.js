@@ -31,6 +31,7 @@ async function tx(store, mode, fn) {
   });
 }
 export const kvGet = (k) => tx('kv', 'readonly', (s) => s.get(k));
+export const kvHas = (k) => tx('kv', 'readonly', (s) => s.count(k)).then((n) => n > 0);
 export const kvSet = (k, v) => tx('kv', 'readwrite', (s) => s.put(v, k));
 export const kvDel = (k) => tx('kv', 'readwrite', (s) => s.delete(k));
 export const blobGet = (k) => tx('blobs', 'readonly', (s) => s.get(k));

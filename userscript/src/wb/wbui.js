@@ -72,7 +72,8 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const raw = (html, tag = 'div', style = {}) => { const e = h(tag, { style }); e.innerHTML = html; return e; };
 const hex = (n) => '0x' + Number(n).toString(16);
 const pct = (r) => (r * 100).toFixed(1) + '%';
-const fmt = (n) => Number(n || 0).toLocaleString('en-GB');
+// toLocaleString is slow on every call; group thousands by hand
+const fmt = (n) => String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 const NS = /\bturbulenz::boundless::/g;
 
 export function pane(title, meta, ...body) { return h('section.pane', h('div.ph', h('span', title), meta != null && meta !== '' ? h('span.meta', meta) : null), ...body); }
@@ -109,12 +110,14 @@ const memo = new Map();
 function load(env, key, fn) {
   const m = memo.get(key);
   if (m && m.done) return m;
-  if (!m) { const e = { done: false }; memo.set(key, e); Promise.resolve().then(fn).then((v) => { e.value = v; e.done = true; }, (err) => { e.error = String(err?.message || err); e.done = true; }).finally(() => env.redraw()); }
+  if (!m) { const e = { done: false }; memo.set(key, e); Promise.resolve().then(fn).then((v) => { e.value = v; e.done = true; }, (err) => { e.error = String(err?.message || err); e.done = true; }).finally(() => (env.redrawNow || env.redraw)()); } // what the screen waits for is shown at once
   if (memo.size > 200) memo.delete(memo.keys().next().value);
   return memo.get(key);
 }
 export const forget = (prefix) => { for (const k of [...memo.keys()]) if (k.startsWith(prefix)) memo.delete(k); };
 const waitNote = (what) => note(`Working out ${what}…`);
+const syncMemo = new Map();
+function memoSync(key, fn) { if (syncMemo.has(key)) return syncMemo.get(key); const v = fn(); syncMemo.set(key, v); if (syncMemo.size > 100) syncMemo.delete(syncMemo.keys().next().value); return v; }
 
 // ---------------------------------------------------------------- references, chips, claims
 /** A reference: tap opens it, a long press peeks at its card. */
@@ -284,7 +287,8 @@ function fnLens(env, r, lens) {
   if (lens === 'graph') return graphLens(env, r, f);
   if (lens === 'calls') return [pane('Callers', '', verbText(env, 'callers|' + r.ref, 'look', r.ref + ' callers')), pane('Callees', '', verbText(env, 'calls|' + r.ref, 'look', r.ref + ' calls'))];
   if (lens === 'similar') {
-    if (!env.fpReady() && !env.tabState('wantFP')) return [pane('Similar', 'twins, lookalikes, remembered blocks', note('Finding lookalikes compares this function with all 13,000 game functions, so it first fingerprints them: about a minute on a phone, once per session. The agents’ harness does this by itself when it needs it.'), h('div', { style: { padding: '0 12px 10px' } }, h('button.btn.amb', { onclick: () => env.setTabState('wantFP', true) }, 'Fingerprint now')))];
+    const stored = load(env, 'fpstored', () => env.fpStored());
+    if (!env.fpReady() && !env.tabState('wantFP') && !(stored.done && stored.value)) return [pane('Similar', 'twins, lookalikes, remembered blocks', note('Finding lookalikes compares this function with all 13,000 game functions, so it first fingerprints them: about a minute on a phone, once per session. The agents’ harness does this by itself when it needs it.'), h('div', { style: { padding: '0 12px 10px' } }, h('button.btn.amb', { onclick: () => env.setTabState('wantFP', true) }, 'Fingerprint now')))];
     return [pane('Similar', 'twins, lookalikes, remembered blocks', verbText(env, 'sim|' + r.ref + '|' + env.fpReady(), 'look', r.ref + ' similar'))];
   }
   if (lens === 'history') return historyOf(env, r.ref);
@@ -424,8 +428,10 @@ export function progressPage(env) {
   if (!t) return [top(env, 'Progress', { back: false }), note('Load the binary first.')];
   const ready = env.typesReady(); const want = ready || env.tabState('wantTypes');
   const U = load(env, `units|${fam}|${Object.keys(env.S.project.fns).length}|${!!want}|${ready}`, async () => { const db = await env.classDBAsync(); const votes = want ? await env.fieldVotes() : null; return unitsModel(units, { db, votes, isMatched: (f) => env.S.project.fns[f.name]?.status === 'matched', family: fam === 'All' ? null : fam }); });
-  const allFns = units.flatMap((u) => u.game); const matched = allFns.filter((f) => env.S.project.fns[f.name]?.status === 'matched').length;
-  const W = env.wb.claims; const named = new Set(W.claims.filter((c) => /^type:.*\+0x/.test(c.subj) && c.pred === 'name').map((c) => c.subj)).size;
+  const W = env.wb.claims;
+  // totals depend only on the project's matches and the claims: computed once per change, not per frame
+  const agg = memoSync(`agg|${Object.keys(env.S.project.fns).length}|${W.seq}|${units.length}`, () => { const all = units.flatMap((u) => u.game); return { total: all.length, matched: all.filter((f) => env.S.project.fns[f.name]?.status === 'matched').length, named: new Set(W.claims.filter((c) => c.pred === 'name' && /^type:.*\+0x/.test(c.subj)).map((c) => c.subj)).size }; });
+  const allFns = { length: agg.total }; const matched = agg.matched; const named = agg.named;
   let twins = null; try { twins = env.fpStats(); } catch {}
   const big = (n, l, c = 'var(--tx)') => h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px' } }, h('span.m', { style: { fontSize: '20px', fontWeight: 600, color: c } }, n), h('span', { style: { fontSize: '10.5px', color: 'var(--dim)', lineHeight: 1.3 } }, l));
   const famChips = h('div', { style: { display: 'flex', gap: '6px', padding: '8px 12px', overflowX: 'auto' } }, ['Screens', ...FAMILIES.map((x) => x[0]).filter((x) => x !== 'Screens'), 'Core', 'All'].filter((x, i, a) => a.indexOf(x) === i).map((x) => h('button.chip', { style: { height: '24px', padding: '0 8px', color: x === fam ? 'var(--amb)' : 'var(--dim)', borderColor: x === fam ? 'var(--amb)' : 'var(--line2)' }, onclick: () => env.setTabState('progFam', x) }, x)));

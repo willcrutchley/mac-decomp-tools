@@ -185,8 +185,8 @@ export function makeVerbs(ctx) {
         return out(`${ref}  ${f.size} B\n${d.output}${src ? `\n\nour source (${st?.status === 'matched' ? 'matched ✓' : 'best ' + pct(st?.best || 0)}):\n${src}` : '\n\nno source yet: look ' + ref + ' draft'}`, d.summary);
       }
       case 'cfg': return run('cfg', name);
-      case 'calls': return run('calltree', `${name} depth=${o.depth || 3}`);
-      case 'callers': return run('calltree', `${name} depth=${o.depth || 3} up`);
+      case 'calls': return run('calltree', `${name} ${o.depth || 3}`);
+      case 'callers': return run('calltree', `${name} ${o.depth || 3} up`);
       case 'flow': return run('flow', name);
       case 'similar': {
         const r = await run('similar', name); const tm = TMH.get().suggest(T().disasm(f), callName);

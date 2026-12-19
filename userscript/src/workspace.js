@@ -6,7 +6,7 @@ import { profilerScreen } from './profview.js';
 import * as A from './arena.js';
 import { h, makeHost, toast } from './ui.js';
 import { brief } from './protocol.js';
-import { saveProject, saveSettings, Project } from './store.js';
+import { saveProject, saveSettings, Project, kvHas } from './store.js';
 import { kbShow, sequenceSvg } from './kbtab.js';
 import { getAsset } from './steam/assettools.js';
 import { screenIndex } from './inlinestrings.js';
@@ -53,8 +53,11 @@ function drawLauncherNow() {
 }
 
 function openSheet(tab) {
+  S.lastInput = Date.now();
+  // warm the class model and the name index in the background (kept on the device, so this is quick after the first time)
+  if (S.engine?.target && !S.engine.target.classDB) setTimeout(() => { try { (tools()._internal?._x || tools()._x)?.CDB().catch(() => {}); } catch {} }, 400);
   if (tab) S.tab = tab;
-  if (!S.sheet) { S.sheet = makeHost('sheet'); S.sheet.root.prepend(h('style', WS.WS_CSS + V2.V2_CSS + WBUI.WB_CSS)); document.body.append(S.sheet.host); }
+  if (!S.sheet) { S.sheet = makeHost('sheet'); S.sheet.root.prepend(h('style', WS.WS_CSS + V2.V2_CSS + WBUI.WB_CSS)); document.body.append(S.sheet.host); for (const ev of ['pointerdown', 'keydown', 'touchstart', 'click', 'input']) S.sheet.root.addEventListener(ev, () => { S.lastInput = Date.now(); }, { capture: true, passive: true }); }
   drawSheet();
 }
 function closeSheet() { S.sheet?.host.remove(); S.sheet = null; }
@@ -131,10 +134,12 @@ function wsEnv() {
     hark: HUB.hark, saveSettings: () => saveSettings(S.settings), homeAgents: () => { try { return WA.homeAgents(env); } catch { return []; } },
   };
   // ---- the workbench's screens (wb/wbui.js)
-  const WB = ctx.WB; const X = () => tools()._internal?._x || tools()._x;
+  const WB = ctx.WB; let Xc = null, Xk = null;
+  // the internal tools' helpers, built once per binary and project (tools() makes a fresh set each call)
+  const X = () => { const k = S.engine?.target; if (Xc && Xk === k && Xc.project === S.project) return Xc.x; const tt = tools(); Xc = { x: tt._internal?._x || tt._x, project: S.project }; Xk = k; return Xc.x; };
   const verbs = () => WB.verbs() || (S.engine?.target ? (tools(), WB.verbs()) : null);
   Object.assign(env, {
-    wb: { claims: WB.claims, slices: () => WB.slices() },
+    wb: { claims: WB.claims, slices: () => WB.slices() }, redrawNow: () => { S.lastInput = Date.now(); drawSheet(); },
     open: (ref) => push({ kind: 'ref', id: ref }), canBack: () => (S.stack[S.tab] || []).length > 0,
     peek: (ref) => showPeek(env, ref),
     verb: (name, args) => { const v = verbs(); if (!v) throw new Error('Load the binary first.'); return v[name]({ args, sections: {}, quiet: true }); },
@@ -145,7 +150,7 @@ function wsEnv() {
     classDBAsync: () => X().CDB(), fieldVotes: () => X().TYPES(), fieldVotesFor: (cls) => X().TYPES_FOR(cls), typesReady: () => { try { return !!X().typesReady(); } catch { return false; } }, fullType: (name) => { const db = t()?.classDB; if (!db) return name; if (db.classes.has(name)) return name; if (db.classes.has('turbulenz::boundless::' + name)) return 'turbulenz::boundless::' + name; try { return db.resolve(name).name; } catch { return name; } },
     units: () => { try { return X().tuMap().tus.filter((u) => u.kind === 'game'); } catch { return []; } },
     commands: () => (t().cmdList ||= senders(t())),
-    fpStats: () => t()?.fpIndex?.stats() || null, fpReady: () => !!t()?.fpIndex, tmSize: () => WB.tmHolder.get().size,
+    fpStats: () => t()?.fpIndex?.stats() || null, fpReady: () => !!t()?.fpIndex, fpStored: async () => { const tt = t(); if (!tt) return false; return kvHas('fpx1:' + (tt.sha || S.project.binary?.sha)).catch(() => false); }, tmSize: () => WB.tmHolder.get().size,
     focusRef: () => { const v = WB.claims.visits; for (let i = v.length - 1; i >= 0; i--) { const r = v[i].refs.find((x) => /^(fn|type):/.test(x)); if (r) return r; } return null; },
     focusUnit: () => { const fr = env.focusRef(); if (!fr || !fr.startsWith('fn:')) return null; try { const f = t().resolveFunction(fr.slice(3)); return env.units().find((u) => u.game.includes(f))?.file || null; } catch { return null; } },
     agentsNow: () => AG.list.map((a) => { const st = a.id === 'lead' ? (S.paused ? 'paused' : S.running ? 'running' : 'thinking') : a.paused ? 'paused' : a.status?.state || 'idle'; const last = [...WB.claims.visits].reverse().find((v) => (v.by || 'lead') === a.id); return { id: a.id, name: a.name, state: st, waiting: pendingAsks().some((q) => q.agent === a.id), focus: last?.refs.find((r) => /^(fn|type|unit|cmd):/.test(r)) || null, round: WB.claims.rounds.filter((r) => r.agent === a.id).slice(-1)[0]?.n }; }),
@@ -162,12 +167,19 @@ function wsEnv() {
 }
 let wsEnvCache = null;
 
-let sheetQueued = false, sheetLast = 0;
+let sheetQueued = false, sheetLast = 0, sheetTimer = null, sheetUrgent = false; S.lastInput = 0;
+/** Redraws right after a tap are drawn on the next frame; redraws nobody asked for (progress, agents' activity)
+ *  at most once a second, so background work never makes the screen jump or a tap wait. */
 function drawSheet() {
-  if (!S.sheet || sheetQueued) return;
-  sheetQueued = true;
-  const wait = Math.max(0, 120 - (Date.now() - sheetLast));
-  setTimeout(() => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (f) => f())(() => { sheetQueued = false; sheetLast = Date.now(); if (S.sheet) time('sheet ' + S.tab + (page() ? ':' + page().kind : ''), drawSheetNow); }), wait);
+  if (!S.sheet) return;
+  const urgent = Date.now() - S.lastInput < 1500;
+  if (sheetQueued && (sheetUrgent || !urgent)) return;
+  if (sheetQueued) clearTimeout(sheetTimer); // a tap overtakes a slow redraw already waiting
+  sheetQueued = true; sheetUrgent = urgent;
+  const wait = urgent ? 0 : Math.max(0, 1000 - (Date.now() - sheetLast));
+  const run = () => { sheetQueued = false; sheetLast = Date.now(); if (S.sheet) time('sheet ' + S.tab + (page() ? ':' + page().kind : ''), drawSheetNow); };
+  const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (f) => setTimeout(f, 0);
+  if (wait) sheetTimer = setTimeout(() => raf(run), wait); else raf(run);
 }
 function drawSheetNow() {
   if (!S.sheet) return;

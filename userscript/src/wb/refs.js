@@ -67,8 +67,17 @@ export function makeResolver(R) {
     try { f = t.resolveFunction(name); } catch (e) { try { f = t.resolveFunction('turbulenz::boundless::' + name); } catch { return { err: e.message }; } }
     return { f };
   };
+  // resolutions are cached: names in the binary never change; names that only claims give are not cached
+  const cache = new Map(); let cacheFor = null;
+  function resolve(text, opts = {}) {
+    const t = R.t(); if (cacheFor !== t) { cache.clear(); cacheFor = t; }
+    const key = (opts.kind || '') + '|' + text; const hit = cache.get(key); if (hit) return hit;
+    const r = resolve0(text, opts);
+    if (!r.error && !r.fresh && !['term', 'page', 'tour', 'idiom', 'q', 'round', 'task'].includes(r.kind) && (r.kind !== 'type' || R.classes())) { cache.set(key, r); if (cache.size > 2000) cache.delete(cache.keys().next().value); }
+    return r;
+  }
   /** → {ref, kind, name, pos, obj} or {error, near:[refs]} */
-  function resolve(text, { kind: want = null } = {}) {
+  function resolve0(text, { kind: want = null } = {}) {
     const p = parseRef(text); const kind = p.kind || want;
     if (kind === 'q') return { ref: 'q:' + p.name, kind, name: p.name, pos: null };
     if (kind === 'round' || kind === 'task') return { ref: `${kind}:${p.name}`, kind, name: p.name, pos: p.pos };

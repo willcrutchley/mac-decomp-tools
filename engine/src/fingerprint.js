@@ -76,6 +76,14 @@ export class FingerprintIndex {
     for (let k = 0; k < fns.length; k++) { this._add(k, disasm, callName); if (onProgress && k % 1000 === 0) onProgress(k / fns.length); }
     return this._finish();
   }
+  /** What to keep on the device: signatures, exact keys and the recurring blocks (the rest is rebuilt from them). */
+  toStore() { return { v: 1, n: this.fns.length, H: this.H, sig: this.sig, exact: this.exactKey, idioms: [...this.idioms].filter(([, e]) => e.fns.size >= 4).map(([k, e]) => [k, e.n, e.len, [...e.fns], e.sample]) }; }
+  static fromStore(fns, d) {
+    const ix = new FingerprintIndex(); if (!d || d.v !== 1 || d.n !== fns.length || d.H !== ix.H) return null;
+    ix._begin(fns); ix.sig = d.sig instanceof Uint32Array ? d.sig : new Uint32Array(d.sig); ix.exactKey = d.exact;
+    for (const [k, n, len, list, sample] of d.idioms) ix.idioms.set(k, { n, len, fns: new Set(list), sample });
+    return ix._finish();
+  }
   _begin(fns) {
     this.fns = fns; this.pos = new Map(fns.map((f, k) => [f, k]));
     this.sig = new Uint32Array(fns.length * this.H);

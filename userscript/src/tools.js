@@ -14,7 +14,7 @@ import { kvGet, kvSet } from './store.js';
 import { PAGER } from './protocol.js';
 import { LIBS, libById, classifyAll, classify, CATEGORY, libManifest, libReproduced, LIB_INCLUDE, libHeaderIndex, COMPILERS } from './libs.js';
 import { interfaceFor, protocolFor } from '../../engine/src/objc.js';
-import { buildClasses, parseFunctionName, stripTemplateArgs } from '../../engine/src/classes.js';
+import { ClassDB, buildClasses, parseFunctionName, stripTemplateArgs } from '../../engine/src/classes.js';
 import { fetchLibSource, libSourceGet, libSourceState } from './assets.js';
 import { makeAssetTools } from './steam/assettools.js';
 import { makeKbTools } from './kb/tools.js';
@@ -54,13 +54,29 @@ export function makeTools(ctx) {
     return (t.libTags ||= classifyAll(t.functions));
   };
   const libOf = (f) => libTags().get(f.name) || null;
+  /** The name index find() uses, built in steps after the class model so the first lookup is instant. */
+  const prewarmNames = async (t) => {
+    if (t.shortMap) return; const step = slicer(); const m = new Map(); const add = (k, f) => { let a = m.get(k); if (!a) m.set(k, (a = [])); if (a[a.length - 1] !== f) a.push(f); };
+    for (const f of t.functions) { if (f.pretty) { const s = f.pretty.replace(/\(.*$/, ''); add(s, f); const n = s.replace(/^turbulenz::boundless::/, ''); if (n !== s) add(n, f); const parts = n.split('::'); if (parts.length > 2) add(parts.slice(-2).join('::'), f); } const p = step(); if (p) await p; }
+    if (!t.shortMap) t.shortMap = m;
+  };
   const CDB = async () => {
     const t = T();
     if (t.classDB) return t.classDB;
-    ctx.onProgress?.('Building the class model…', 0.1);
-    t.classDB = await buildClasses(t, (names) => ctx.engine.demangle(names), (l, f) => ctx.onProgress?.(l, f));
-    ctx.onProgress?.('', 1);
-    return t.classDB;
+    return (t.classBuilding ||= (async () => {
+      // kept on the device once built (Maps and plain objects clone into IndexedDB as they are)
+      const key = 'cdb1:' + (t.sha || ctx.project.binary?.sha);
+      const stored = await kvGet(key).catch(() => null);
+      if (stored?.classes instanceof Map) t.classDB = new ClassDB(t, stored.classes, stored.templates, stored.vmeth);
+      else {
+        ctx.onProgress?.('Building the class model…', 0.1);
+        t.classDB = await buildClasses(t, (names) => ctx.engine.demangle(names), (l, f) => ctx.onProgress?.(l, f));
+        ctx.onProgress?.('', 1);
+        kvSet(key, { classes: t.classDB.classes, templates: t.classDB.templates, vmeth: t.classDB.vmeth }).catch((e) => console.warn('[DC] class model not kept', e));
+      }
+      await prewarmNames(t);
+      return t.classDB;
+    })());
   };
   /** How an image was built. The game dylib: -O3 Objective-C++. The launcher executable: Xcode's Release default -Os
    * (found by matching SolidView: 10 of 10 methods identical at -Os, none at -O3). The project can override it (`image <name> opt=…`). */
@@ -121,8 +137,13 @@ export function makeTools(ctx) {
   const FPX = async () => {
     const t = T(); if (t.fpIndex) return t.fpIndex;
     return (t.fpBuilding ||= (async () => {
+      // kept on the device once built: a later session loads it in a moment
+      const key = 'fpx1:' + (t.sha || ctx.project.binary?.sha); const fns = gameFns();
+      const stored = await kvGet(key).catch(() => null); const ix = stored && FingerprintIndex.fromStore(fns, stored);
+      if (ix) { t.fpIndex = ix; return ix; }
       ctx.onProgress?.('Fingerprinting game functions…', 0.05);
-      t.fpIndex = await new FingerprintIndex().buildAsync(gameFns(), (f) => t.disasm(f), prettyOf, (x) => ctx.onProgress?.('Fingerprinting game functions…', x));
+      t.fpIndex = await new FingerprintIndex().buildAsync(fns, (f) => t.disasm(f), prettyOf, (x) => ctx.onProgress?.('Fingerprinting game functions…', x));
+      kvSet(key, t.fpIndex.toStore()).catch(() => {});
       ctx.onProgress?.('', 1); return t.fpIndex;
     })());
   };
@@ -175,7 +196,8 @@ export function makeTools(ctx) {
     return out;
   }
 
-  async function ensureXrefs() {
+  function ensureXrefs() { const t = T(); if (t.xrefs?.data && t.xrefs.taken) return Promise.resolve(t.xrefs); return (t.xrefsBuilding ||= ensureXrefs0().finally(() => { t.xrefsBuilding = null; })); }
+  async function ensureXrefs0() {
     const t = T();
     if (t.xrefs?.data && t.xrefs.taken) return t.xrefs; // (an index without globals is from an older build: redo it)
     const key = "xrefs4:" + (t.sha || ctx.project.binary?.sha);

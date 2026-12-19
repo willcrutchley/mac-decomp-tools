@@ -180,6 +180,12 @@ export class Target {
       for (const f of this.functions) if (f.pretty && !this.prettyMap.has(f.pretty)) this.prettyMap.set(f.pretty, f);
     }
     if (this.prettyMap.has(q)) return [this.prettyMap.get(q)];
+    // names without parameters, without the game namespace, and their last two parts: one map, built once
+    if (!this.shortMap) {
+      this.shortMap = new Map(); const add = (k, f) => { let a = this.shortMap.get(k); if (!a) this.shortMap.set(k, (a = [])); if (a[a.length - 1] !== f) a.push(f); };
+      for (const f of this.functions) { if (!f.pretty) continue; const s = f.pretty.replace(/\(.*$/, ''); add(s, f); const n = s.replace(/^turbulenz::boundless::/, ''); if (n !== s) add(n, f); const parts = n.split('::'); if (parts.length > 2) add(parts.slice(-2).join('::'), f); }
+    }
+    if (!/[*?[\]()|^$\\]/.test(q) && this.shortMap.has(q)) return this.shortMap.get(q).slice(0, limit);
     // Signatures contain regex metacharacters; treat anything with ( or :: as literal text.
     const literal = /[()]|::|[<>]/.test(q);
     let re;
