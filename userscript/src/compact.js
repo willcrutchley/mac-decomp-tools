@@ -31,7 +31,9 @@ export function shortCall(t, pretty) {
   const n = overloads(t).get(base)?.size || 1; const name = abbrev(base).replace(/^tb::/, '');
   return n > 1 ? abbrev(pretty).replace(/^tb::/, '') : name + (/\(\)( const)?$/.test(pretty) ? '()' : '(…)');
 }
-export function disasmLine(t, text) {
+export function disasmLine(t, text, pm) {
+  // a global's mangled name in an operand: its demangled name, and the comment that repeats it goes
+  if (pm) text = text.replace(/\[rip\+(_{1,3}Z\w+)\](\s*;\s*.*)?$/, (m, sym, c) => { const p = pm.get(sym); return p && p !== sym ? `[rip+${abbrev(p)}]` : m; });
   return text.replace(/^(call|jmp)\s+(_{1,3}Z\w+)(\s*;\s*(.*))?$/, (m, op, sym, _c, comment) => {
     if (OPS[sym]) return `${op} ${OPS[sym].replace(/\(.*$/, '')}`;
     const p = comment || (t.pretty && t.pretty(sym)) || null;

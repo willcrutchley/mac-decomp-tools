@@ -309,12 +309,11 @@ export function mdDoc({ t, x, tm, db, u, matched = () => false, purpose = '', na
   }
   // dependencies
   const dl = (m) => [...m].sort((a, b) => b[1] - a[1]);
-  L.push('## Dependencies', '', '| Calls into | Calls |', '|---|---|', ...dl(out).slice(0, 15).map(([f, n]) => `| ${f} | ${n} |`), '', `Called from: ${dl(inn).map(([f, n]) => `${f} (${n})`).join(', ') || 'no direct calls (vtables or function pointers)'}.`, '');
+  L.push('## Dependencies', '', '| Calls into | Calls |', '|---|---|', ...dl(out).slice(0, 15).map(([f, n]) => `| ${f} | ${n} |`), '', `Called from: ${dl(inn).slice(0, 15).map(([f, n]) => `${f} (${n})`).join(', ') || 'no direct calls (vtables or function pointers)'}${dl(inn).length > 15 ? `, and ${dl(inn).length - 15} more files` : ''}.`, '');
   // open questions
   const q = [];
   for (const c of classes) { const nm = named(c); for (const f of db.fields(c)) if (!f.vptr && !nm.get(f.off) && f.reads + f.writes >= 14) q.push(`What is \`${short(c.name)}\` +0x${f.off.toString(16)}? ${f.reads} reads, ${f.writes} writes in ${f.by.size} methods.`); }
   for (const r of sl) { const w = wireText(r); if (/\?/.test(w.split('\n')[1])) q.push(`${r.name}: some bytes are not written by Pack<T> (${w.split('\n')[1].trim().match(/\[[^\]]+\] \? \d+ B/)?.[0]}).`); }
   if (q.length) L.push('## Open questions', '', ...q.slice(0, 12).map((s) => '- ' + s), '');
-  L.push('---', '', '_Generated from boundless.dylib by mac-decomp. Facts come from the binary; the purpose and names come from the knowledge store._');
   return L.join('\n');
 }

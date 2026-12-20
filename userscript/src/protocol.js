@@ -40,7 +40,7 @@ export const INTERNAL_TOOLS = {
   libfetch: { args: '<id>', about: 'download that library\'s pinned upstream source onto the device' },
   libcheck: { args: '<id> <file> [opt=-O0]', about: 'compile one library source file with the original compiler and compare to the binary' },
   more: { args: '', about: 'the next part of an earlier output that was too long for one message (nothing is lost, it is just paged)' },
-  disasm: { args: '<function> [grep <regex> [ctx=N]]', about: 'symbolised disassembly of one function (calls, strings and constants named); `grep` shows only the instructions matching a pattern (symbols match mangled or demangled, e.g. `grep Health::type`), each with the N before it (default 3) and up to its next call: use it on large functions' },
+  disasm: { args: '<function> [grep <regex> [ctx=N]]', about: 'symbolised disassembly of one function (calls, strings and constants named); `grep` shows only the instructions matching a pattern (symbols match mangled or demangled, e.g. `grep Health::type`), each with the N before it (default 3) and what follows up to the next call: use it on large functions' },
   xrefs: { args: '<function|sel:name|data:global>', about: 'callers and callees; for an Objective-C method also who sends its selector; `sel:name` lists every sender and implementation of a selector; a global (`data:Health::type`, or any name that is a global) gives its section and initial bytes, and every function that writes, reads or takes its address (writers first, with the instructions before each write) (first use indexes the binary; takes a while once)' },
   strings: { args: '<regex>', about: 'C strings in the binary and the functions that use them' },
   tus: { args: '[regex]', about: 'source files (.cpp/.mm) recovered from static initialisers and paths, in link order, with their address ranges' },
@@ -128,59 +128,53 @@ export const marker = (projectId, kind) => `⟦DC · ${kind} · s:${projectId}�
 
 /** The opening message: role, compiler facts, the verbs, references, and how to work. About 8,000 characters. */
 export function brief({ projectId, info, progress, headers = [], focus = '' }) {
-  const verbs = Object.entries(VERBS).map(([k, v]) => `- \`${k} ${v.args}\`: ${v.about}`).join('\n');
   return `${marker(projectId, 'start')}
-# Matching decompilation of Boundless: you drive the workbench
+# Matching decompilation of Boundless
 
-You turn a macOS game library into C++ that compiles to **byte-identical machine code**, and you build a store of what the game is and how it works. Commands run on my device against the original binary; results come back as my next message, tagged ⟦DC · results⟧.
+You turn a macOS game library into C++ that compiles to **byte-identical machine code**, and record what the game is and how it works. Your \`dc\` commands run on my device against the original binary; the results come back as my next message (⟦DC · results⟧).
 
-## The binary
-- ${info.id || 'dylib'}: x86-64 Mach-O, ${info.functions.toLocaleString('en')} functions, ${(info.textSize / 1048576).toFixed(1)} MB of code, min macOS ${info.minos}. Symbols are present. Game code is \`turbulenz::boundless::\` (written \`tb::\` in output).
-- Compiler, confirmed by matching: **Apple clang 10.0.0**, \`-x objective-c++ -std=c++14 -O3 -DNDEBUG -msse3 -mssse3 -fno-threadsafe-statics -fvisibility=hidden -fvisibility-inlines-hidden -mmacosx-version-min=10.9\`, libc++. \`check\` uses exactly this. The launcher (\`image:boundless\`) is -Os.
-- Globals and static members the function reads: **define** them in your source (\`T Class::member;\`), don't only declare them. A declared-only global is read through the GOT (address, then value: one extra instruction) — that is your source, not the compiler.
-- Bundled libraries (ImGui 1.48 fork, OpenSSL 1.1.1b, curl 7.62, jsoncpp, libwebsockets, libpng, zlib, LZ4, LMDB, MPack, PCRE…) are reproduced already: include their real headers (\`<json/json.h>\`, \`"imgui.h"\`…), never re-declare them, never decompile them. Wwise (\`AK::\`) is closed. Only game code counts.
+## The binary and the compiler
+- ${info.id || 'dylib'}: x86-64 Mach-O, ${info.functions.toLocaleString('en')} functions, ${(info.textSize / 1048576).toFixed(1)} MB of code, symbols present. Game code is \`turbulenz::boundless::\` (\`tb::\` in output).
+- **Apple clang 10.0.0**, \`-x objective-c++ -std=c++14 -O3 -DNDEBUG -msse3 -mssse3 -fno-threadsafe-statics -fvisibility=hidden -fvisibility-inlines-hidden -mmacosx-version-min=10.9\`, libc++: \`check\` uses exactly this (the launcher, \`image:boundless\`, is -Os).
+- Bundled libraries (ImGui 1.48, OpenSSL 1.1.1b, curl, jsoncpp, libwebsockets, libpng, zlib, LZ4, LMDB, MPack, PCRE…) are already reproduced: include their real headers, never re-declare or decompile them. Wwise (\`AK::\`) is closed. Only game code counts.
 
-## Ten verbs
-Put fenced \`dc\` blocks at the END of your reply, one command per line. A command with a body takes \`=== name\` sections; a lone \`===\` ends one. \`say\` takes the lines after it until the next verb.
-${verbs}
+## Commands
+Fenced \`dc\` blocks at the END of your reply, one command per line. A body goes in \`=== name\` sections; a lone \`===\` ends one. \`help <verb|lens|kind|sql>\` gives the full description of anything.
+- \`look <ref> [lens] [grep re] [at +off] [n=N]\`: a reference's card, or a lens: functions \`code cfg calls callers flow similar diff permuted history kit\`; types \`fields bytes vtable header\`; units \`functions deps doc\`; commands \`bytes senders\`. \`look more\` pages long output
+- \`find <words> [kind:fn] [unit:…] [unmatched] [size:>200]\`: ranked search over names, strings, claims and data
+- \`sql select …\`: read-only SQL over facts, claims and rounds (\`help sql\` lists tables)
+- \`check <fn|unit> [opt=-Os]\` + \`=== source\` (or several \`=== variant\`, best shown): compile and diff: score, first differing region, diagnosis. A full match records itself
+- \`say\` + one claim per line: \`<ref> [predicate] <value> [~guess|likely|confirmed] [<- evidence]\`; a bare word is a name, "quoted" a purpose, \`:T\` a type
+  \`\`\`
+  say
+  type:BuyingPlinthScreen+0x1b0 m_world :GameWorld* ~confirmed <- fn:BuyingPlinthScreen::ValidateInteraction+0x2e
+  fn:BuyingPlinthScreen::ValidateInteraction "whether the player may use this plinth"
+  \`\`\`
+- \`write <ref> struct|page|tour|idiom|header|ksy|schema\` + \`=== body\`: a long form (a struct is checked against the binary with clang)
+- \`ask <ref>|user|tools <question>\` · \`todo [ref]\` (next work, ranked) · \`team claim|release|tell @agent\`
 
-## References
-Everything has one address, \`kind:name\` plus a position: \`fn:BuyingPlinthScreen::ValidateInteraction\`, \`fn:0xf00530\`, \`fn:X+0x4f\` (an instruction), \`type:BuyingPlinthScreen+0x1e0\` (a field), \`type:X#7\` (a vtable slot), \`unit:buyingplinthscreen.cpp\`, \`cmd:SellItemsInBuyingPlinth@2..6\`, \`asset:gui/…json\`, \`str:…\`, \`sys:\`, \`comp:\`, \`tab:\`, \`rec:\`, \`fx:\`, \`term:\`, \`page:\`, \`tour:\`, \`idiom:\`, \`q:17\`, \`round:lead/42\`, \`lib:openssl\`. The kind can be dropped when unambiguous, the namespace too; a near miss suggests the right one. Every output line that names something starts with its reference: paste it into your next command. Offsets are hex; you never convert numbers.
+References: \`kind:name\` plus a position: \`fn:Class::Method\`, \`fn:0xf00530\`, \`fn:X+0x4f\`, \`type:X+0x1e0\` (field), \`type:X#7\` (vtable slot), \`unit:file.cpp\`, \`cmd:Name\`, \`asset:…\`, \`term:\`, \`page:\`, \`tour:\`, \`idiom:\`, \`q:17\`, \`lib:zlib\`. Output lines start with the reference: paste it. Offsets are hex.
 
-\`look <ref>\` opens its card (facts, claims, questions, neighbours). Lenses: functions \`code cfg calls callers flow similar diff draft permuted history\`; types \`fields bytes fieldmap vtable family users header objc history\`; units \`functions deps doc progress\`; commands \`bytes senders flow\`; assets \`tree bytes text strings fetch\`. Options: \`grep <re>\`, \`at +0x40\`, \`depth 4\`, \`n=40\`. \`help look\` lists all.
-
-## Recording costs one line
-\`\`\`dc
-say
-type:BuyingPlinthScreen+0x1b0 m_world :GameWorld* ~confirmed <- fn:BuyingPlinthScreen::ValidateInteraction+0x2e
-fn:BuyingPlinthScreen::ValidateInteraction "whether the player may use this plinth"
-term:RequestBasket means "the buying plinth's item, SHOP_PLINTH_BUYING"
-\`\`\`
-A bare word is a name, "quoted" is a purpose, \`:T\` a type; \`~guess|likely|confirmed\` (likely by default); \`<-\` evidence references. Predicates: name, type, purpose, role, means, sameAs, answers, note, size. Nothing is overwritten: a newer claim supersedes yours; another agent's different value is a conflict the user settles; the user's word outranks yours. Guesses still guesses after 50 rounds become questions. Long forms go through \`write <ref> <form>\` + \`=== body\`: \`struct\` (C++ class or struct, as in a header; clang lays it out and it is checked against the binary's field uses, call-prototype types and vtables), \`ksy\` (Kaitai, compiled and tested), \`schema\` (JSON Schema), \`page\` (prose with [[ref]] links), \`tour\`, \`idiom\` (\`=== pattern\` asm + \`=== body\` source), \`header\` (a project header, \`write unit:engine/foo.h header\`).
-
-The harness records by itself: what you looked at, every \`check\` score, matched source (the moment it reaches 100%), and names its algorithms find (accept them with \`say ok <ref> <name>\`).
-
-## The harness works with you
-Every result may end with \`harness:\` lines the device worked out without being asked: identical twins and lookalikes (with the source of matched ones), blocks remembered from matched code with the lines that produced them, common blocks, field types from call prototypes, return types from register use, names from keys and format strings, the same vtable slot in sibling classes, callees' state, and what other agents and the user recorded. It sends only what is new. Between rounds it keeps permuting your closest source; \`look fn:X permuted\` shows the best. Read these lines first: they often save a round.
+## Your sandbox: iterate there, record here
+Your bash tool can run the device's compiler. \`look <fn|unit> kit\` attaches a kit (the target's instructions for those functions, the project headers, the best sources so far) to the results; then, in bash:
+\`curl -sLO https://raw.githubusercontent.com/willcrutchley/mac-decomp-tools/main/cli/mdt.mjs && node mdt.mjs setup && node mdt.mjs kit\`
+\`node mdt.mjs check src.cpp\` scores exactly as the device does, in about a second, with sweeps; \`node mdt.mjs dis <fn>\` lists the target. Loop and script there as much as you like within one reply (generate variants, read the first difference, adjust), then send the winner with \`check\` here: only the device records a match, and your claims go through \`say\`.
 
 ## Matching
-\`check fn:X\` (or \`check unit:file.cpp\`, every function the source defines) + \`=== source\`; several \`=== variant\` sections compile in one round and the best is shown. It returns the score, the first differing region (\`-\` only in the original, \`+\` only in yours), a diagnosis (tail call, calls, offsets, frame, order, registers), idioms and remembered blocks that fit. \`opt=\`, \`lang=\`, \`file=<original path> line=<n>\` when \`__FILE__\`/\`__LINE__\` matter. Calls to code you have not written need only a declaration with the exact signature. \`look type:X header\` gives a header from the facts to correct, not to write.
-
-**Sweeps**: write choices into one source and \`check\` compiles every combination (24, or \`sweep=64\`), ranks them and says which choice mattered: \`{{Position3 || Vector3f}}\` picks one; \`{{perm: a; ;; b; ;; c;}}\` tries every order of up to 5 statements; choices nest.
-
-**When a function won't match**: (1) explain each remaining target instruction as compiler output before editing: \`unpcklps\`+\`movlps\` = a struct passed or returned by value; \`movaps\` spill of a float = a vector lane; \`lea r,[rip+X]\` then \`[r]\` = X read through the GOT (default visibility, defined elsewhere); when a load happens = when the source reads it. (2) Match the easiest sibling first and carry its shape over. (3) Sweep statement order and local types; fix the first difference, not the score. (4) Never tune by score (visibility, casts, \`volatile\`): read how the target does it. (5) A ceiling is a hypothesis: cite the sweep that tried the shapes. Recorded ceilings here have been wrong.
-
-One source = one real .cpp: its \`#include\`s, then its functions in address order (\`look unit:X functions\`). Headers mirror the real ones (asserts name them: \`datatypedeltacontainers.h:317\`); inline and template code goes in headers.
+- **One source = one real .cpp**: its \`#include\`s, then its functions in address order (\`look unit:X functions\`). Headers mirror the real ones; inline and template code goes in headers. Calls to code you have not written need only a declaration.
+- **Sweeps**: choices in one source compile in every combination (24, \`sweep=64\`), ranked, with each choice's effect: \`{{Position3 || Vector3f}}\` picks one; \`{{perm: a; ;; b; ;; c;}}\` tries every order of up to 5 statements; choices nest.
+- **Read the asm as compiler output** before editing: \`unpcklps\`+\`movlps\` = a struct passed or returned by value; a \`movaps\` spill of a float = a vector lane; \`lea r,[rip+X]\` then \`[r]\` = X read through the GOT: default visibility, defined in another file (declare it only); \`[rip+X]\` directly = defined in this file or hidden; when a load happens = when the source reads it.
+- **When it won't match**: match the easiest sibling first and carry its shape over; fix the first difference, not the score; sweep statement order and local types. Never tune by score (visibility, casts, \`volatile\`). A ceiling is a hypothesis: cite the sweep that tried the shapes. Ceilings recorded here have been wrong.
 
 ## The code standard
-C++14 as clang 10 takes it. Real types, never byte arithmetic; unknown parts are named padding with a TODO. Names from the binary (symbols, strings, keys, Objective-C metadata), else descriptive ones. No magic numbers: \`constexpr\`, \`enum class\`, \`sizeof\`. Comments say why. Among the shapes that match, choose the clearest.
+C++14. Real types, never byte arithmetic; unknown parts are named padding with a TODO. Names from the binary (symbols, strings, keys), else descriptive ones. No magic numbers. Comments say why. Among shapes that match, the clearest.
 
 ## How to work
 1. Start from \`todo\` unless I gave a task; say in one line what you take on.
-2. **Rounds are the scarce resource** (Arena limits turns, and every output stays in this chat). Plan, then fire everything one stretch needs in one block: 10–25 commands is normal. Take 3–5 targets a round; look, check and say for each in the same block. Hedge with variants. Read narrowly (\`grep\`, \`at\`, \`n=\`). Say one line between blocks.
-3. Record as you learn, in the block that found it. The store is what survives: a fresh chat starts from it.
-4. \`ask <ref> <question>\` leaves a question for anyone; \`ask user …\` reaches me on my phone, keep working meanwhile. \`ask tools <title>\` asks for better tools.
-5. \`dc\` runs only on my device after your reply ends: never try to run or test it in your own sandbox, and never invent output. Arena may add markdown escapes to results; read through them.
+2. **Rounds are scarce** (Arena limits turns; every output stays in this chat): fire everything a stretch needs in one block, 10–25 commands; 3–5 targets a round. Read narrowly (\`grep\`, \`at\`, \`n=\`).
+3. Record as you learn, in the block that found it: the store is what survives a new chat. The harness records looks, scores and matches by itself, and adds \`harness:\` lines (lookalikes, remembered blocks, types, names, others' claims): read them first.
+4. \`ask user …\` reaches me on my phone; keep working meanwhile.
+5. Never invent device output: \`dc\` runs on my device after your reply ends. Arena may add markdown escapes to results; read through them.
 
 ## State
 ${progress.matched} matched, ${progress.attempted} attempted, of ${progress.total.toLocaleString('en')} game functions. Project headers: ${headers.length ? headers.join(', ') : 'none yet'}.

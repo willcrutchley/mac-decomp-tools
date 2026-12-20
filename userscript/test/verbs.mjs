@@ -111,7 +111,7 @@ ok(/sizeof 0x1d8/.test(r.output) && /inside padding m_pad8/.test(r.output) && /l
 [r] = await run('todo unit:buyingplinthscreen.cpp'); ok(/^ 1\. fn:/m.test(r.output) && /q:1/.test(r.output), 'todo: ranked work with open questions');
 [r] = await run('help sql'); ok(/fns\(ref, name/.test(r.output), 'help: the tables');
 const b = brief({ projectId: project.id, info: t.info(), progress: project.progress(12981), headers: [] });
-ok(b.length < 10500 && !/\bdossier\b|\bkb set\b|\bdisasm\b/.test(b), `brief: ${b.length} characters, verbs only`);
+ok(b.length < 7000 && !/\bdossier\b|\bkb set\b|\bdisasm\b/.test(b), `brief: ${b.length} characters, verbs only`);
 ok(/Focus|Recorded|Scores in progress/.test(handoverNote(claims, { tasks: [] })) || claims.rounds.length === 0, 'handover from the log');
 { const k2 = new KB(memoryBackend()); await k2.load(); await k2.put({ kind: 'type', name: 'turbulenz::boundless::Foo', data: { fields: [{ off: 8, name: 'm_a', type: 'int' }], notes: 'a foo', odd: 1 } }, { by: 'agent' }); const m = migrationClaims(k2, { fns: { _f: { status: 'matched', source: 'x' } } }); ok(m.events.some((e) => e.subj === 'type:Foo+0x8' && e.value === 'm_a') && m.counts.sources === 1 && m.counts.notes >= 1, 'migration: fields become claims, unknown data notes'); }
 
@@ -137,3 +137,10 @@ ok(V._wb.R.resolve('unit:buyingplinthscreen.h').ref === 'unit:buyingplinthscreen
   const sw = gw.replace(/return/, '{{return42 || return}}');
   [r] = await run('check BuyingPlinthScreen::GetWantedItem\n=== source\n' + sw + '\n===');
   ok(/sweep: \d+ of 2 combinations/.test(r.output) && /MATCH\s+A2/.test(r.output) && /error\s+A1/.test(r.output), 'sweep: check ranks the combinations; the matching one wins'); }
+// a kit for an agent's sandbox: the same scores from the kit as from the binary
+{ const { SliceTarget } = await import('../../engine/src/slice.js');
+  const [k] = await run('look fn:BuyingPlinthScreen::GetWantedItem kit fn:BuyingPlinthScreen::ValidateInteraction');
+  const kit = JSON.parse(k.files[0].text); ok(/attached/.test(k.output) && kit.fns.length === 2 && /^mdt-kit-\d+\.json$/.test(k.files[0].name), `kit: ${kit.fns.length} functions, ${Math.round(k.files[0].text.length / 1024)} KB`);
+  const real = eng.target; const a = await eng.check(gw, ['BuyingPlinthScreen::GetWantedItem'], { headers: project.headers || {} }); const b2 = await eng.check(vi, ['BuyingPlinthScreen::ValidateInteraction'], { headers: project.headers || {} });
+  eng.target = new SliceTarget(kit); let c, d; try { c = await eng.check(gw, ['BuyingPlinthScreen::GetWantedItem'], { headers: project.headers || {} }); d = await eng.check(vi, ['BuyingPlinthScreen::ValidateInteraction'], { headers: project.headers || {} }); } finally { eng.target = real; }
+  ok(a.results[0].ratio === c.results[0].ratio && b2.results[0].ratio === d.results[0].ratio && c.results[0].exact, `kit: scores match the binary's (${a.results[0].ratio}, ${b2.results[0].ratio.toFixed(3)})`); }

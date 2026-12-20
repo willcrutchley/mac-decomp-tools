@@ -19,7 +19,7 @@ export function makeHarness(H) {
   const byOthers = (c) => c.by !== H.actor() && c.by !== 'harness';
 
   /** Items for one function: [{key, text}] */
-  async function fnItems(f, { related = false } = {}) {
+  async function fnItems(f, { related = false, light = false } = {}) {
     const t = H.T(), items = []; const ref = H.fnRef(f);
     const ln = H.libNote?.(f); if (ln) return [{ key: 'lib ' + ref, text: ln }];
     let ix = null; try { ix = await H.FPX(); } catch {}
@@ -50,7 +50,7 @@ export function makeHarness(H) {
       const props = [...namesFromKeys(ins, callName), ...namesFromFormats(ins)].filter((p) => !H.claims.value(`type:${shortName(cls)}${hexOff(p.off)}`, 'name'));
       if (props.length) items.push({ key: 'names ' + ref, text: `names found in ${ref} (accept with \`say ok …\`): ` + props.slice(0, 6).map((p) => `type:${shortName(cls)}${hexOff(p.off)} ${p.name} <- ${ref}${hexOff(p.at)}`).join('; ') });
     }
-    if (!related && !done && !H.claims.value(ref, 'type')) { const rt = returnTypeOf(ins); if (rt && rt !== 'void') items.push({ key: 'ret ' + ref, text: `${ref} returns ${rt === 'pointer' ? 'a pointer or 64-bit value' : rt} (from what it leaves in ${rt === 'float' || rt === 'double' ? 'xmm0' : rt === 'bool' ? 'al' : rt === 'int' ? 'eax' : 'rax'} before ret)` }); }
+    if (!related && !light && !done && !H.claims.value(ref, 'type')) { const rt = returnTypeOf(ins); if (rt && rt !== 'void') items.push({ key: 'ret ' + ref, text: `${ref} returns ${rt === 'pointer' ? 'a pointer or 64-bit value' : rt} (in ${rt === 'float' || rt === 'double' ? 'xmm0' : rt === 'bool' ? 'al' : rt === 'int' ? 'eax' : 'rax'} at ret)` }); }
     // claims and questions other agents left on it, and on the fields it touches
     // a note that declares a ceiling is a hypothesis, and it steers everyone away: challenge it with the method
     if (!done) { const ceil = H.claims.current(ref, { deep: true }).find((c) => /\b(ceiling|irreducible|cannot match|can't match|do not (keep )?(rewrit|adopt|attack)|stop attacking)/i.test(String(c.value || ''))); if (ceil) items.push({ key: 'ceiling ' + ref, text: `${ref} has a note calling it a ceiling (${ceil.by}). Treat that as unproven: ceilings in this project have been matched later. Explain the remaining diff instruction by instruction, then sweep the shapes it could take ({{a || b}}, {{perm: …}}) in one check.` }); }
@@ -91,7 +91,7 @@ export function makeHarness(H) {
       if (done.has(r.ref)) continue; done.add(r.ref);
       let items = [];
       try {
-        if (r.kind === 'fn' && r.obj) { items = await fnItems(r.obj); if (['look', 'check'].includes(verb)) items.push(...(await relatedItems(r.obj))); }
+        if (r.kind === 'fn' && r.obj) { items = await fnItems(r.obj, { light: verb === 'todo' }); if (['look', 'check'].includes(verb)) items.push(...(await relatedItems(r.obj))); }
         else if (r.kind === 'lib') { const s = H.libSummary?.(r.name); if (s) items.push({ key: 'lib ' + r.ref, text: s }); }
         else if (r.kind === 'type') {
           const cl = H.claims.current(r.ref, { deep: true }).filter(byOthers);

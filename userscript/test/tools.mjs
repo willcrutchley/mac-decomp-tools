@@ -80,7 +80,8 @@ int GetBackerTierRank(BackerTier t) { return (int)t + 1; }
   const c = await eng.compile('#line 40 "/Users/autobuild/x/macosxentry.mm"\nconst char* WhereFile() { return __FILE__; }\nint WhereLine() { return __LINE__; }', {});
   ok(c.ok && Buffer.from(c.objBytes).includes('/Users/autobuild/x/macosxentry.mm') && /mov\s+eax, 0x29/.test(c.obj.disasm(c.obj.functionByName('__Z9WhereLinev'), t).map((i) => i.text).join('\n')), '__FILE__ and __LINE__ follow file=/line=');
   const g = await tools.disasm({ args: 'EntityComponents::StaticInitialize grep Health::type' });
-  ok(/1 instruction match[\s\S]*Health::type <address>[\s\S]*call/.test(g.output) && g.output.split('\n').length < 20, 'disasm grep: only the match, its lead-up and its call');
+  if (process.env.SHOWG) console.log(g.output);
+  ok(/1 instruction match[\s\S]*Health::type\]? <address>[\s\S]*call/.test(g.output) && g.output.split('\n').length < 20, 'disasm grep: only the match, its lead-up and its call');
   const gq = await tools.disasm({ args: 'turbulenz::boundless::components::Attributes::Deserialize grep "mpack"' });
   ok(/3 instructions match \/mpack\//.test(gq.output), 'a quoted grep pattern means the text inside');
   const g0 = await tools.disasm({ args: 'turbulenz::boundless::components::Attributes::Deserialize grep mpack::Value::find' });

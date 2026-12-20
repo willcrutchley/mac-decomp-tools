@@ -1,3 +1,4 @@
+import { makeKit } from '../../../engine/src/slice.js';
 // The agent's ten verbs. Four read (look, find, sql, todo), one tests (check), three record (say, write, ask) and two
 // support the rest (team, help). Every earlier tool is a lens of `look`, a filter of `find` or a table for `sql`;
 // the old names are gone. Every line that names something starts with its reference, so it can be pasted back.
@@ -280,6 +281,26 @@ export function makeVerbs(ctx) {
     return out(st ? `${ref}: the struct written by ${st.by} (${claims.confOf(st)}):\n${st.value}\n\nfrom the facts (for comparison):\n${synth}` : `${ref}: a header synthesised from the facts. Correct it and store it with \`write ${ref} struct\`; clang checks it against the binary.\n${synth}`, 'header');
   }
 
+  /** A kit for the agent's sandbox: these functions' target instructions and every lookup a check of them takes,
+   *  the project headers, and the best source so far for each unit. Sent as an attachment with the results. */
+  async function kitFor(rs) {
+    const t = T(); const fns = [];
+    for (const r of rs) {
+      if (r.kind === 'fn') fns.push(r.obj);
+      else if (r.kind === 'unit') { const u = units().find((x) => x.file === r.name); if (u) fns.push(...u.game); }
+      else throw new Error(`a kit takes functions and units (${r.ref} is a ${r.kind})`);
+    }
+    const uniq = [...new Set(fns)].slice(0, 120);
+    if (!uniq.length) throw new Error('nothing to put in the kit');
+    // the newest source that was checked for each of them: the sandbox starts where the device is
+    const sources = {}; for (const f of uniq) { const s = ctx.project.fns[f.name]?.source; if (s) { const u = units().find((x) => x.game.includes(f)); const k = `${(u?.file || 'unit').replace(/\.\w+$/, '')}.cpp`; if (!sources[k] || s.length > sources[k].length) sources[k] = s; } }
+    let lh = { headers: {} }; try { lh = await X.libHeadersFor(Object.values(sources)); } catch {}
+    const headers = { ...lh.headers, ...(ctx.project.headers || {}) };
+    const kit = await makeKit(ctx.engine, uniq, { headers, probes: Object.values(sources), extra: { sources, project: ctx.project.binary?.sha || '' } });
+    const name = `mdt-kit-${new Date().toISOString().slice(5, 16).replace(/[-:T]/g, '')}.json`; const text = JSON.stringify(kit);
+    const list = uniq.slice(0, 8).map((f) => fnRefOf(f)).join(', ') + (uniq.length > 8 ? ` and ${uniq.length - 8} more` : '');
+    return { output: `kit ${name} (${Math.round(text.length / 1024)} KB) is attached to this message: ${list}; ${Object.keys(headers).length} headers; ${Object.keys(sources).length} sources so far.\nIn your sandbox (bash): curl -sLO https://raw.githubusercontent.com/willcrutchley/mac-decomp-tools/main/cli/mdt.mjs && node mdt.mjs setup && node mdt.mjs kit`, summary: `kit, ${uniq.length} functions`, files: [{ name, type: 'application/json', text }], refs: uniq.map((f) => ({ ref: fnRefOf(f), kind: 'fn', obj: f })) };
+  }
   async function look({ args }) {
     const a = String(args || '').trim();
     if (!a) { const r = await run('info', ''); const st = await run('status', ''); return out(`${r.output}\n\n${st.output}\nstore: ${claims.claims.length} claims, ${claims.questions.filter((q) => !q.answer).length} open questions, round ${claims.roundNo}`, r.summary); }
@@ -296,6 +317,7 @@ export function makeVerbs(ctx) {
     if (p.kind === 'data') return run('xrefs', 'data:' + p.name);
     if (p.kind === 'asset') return lookAsset(p, o);
     const r = resolve(refText); const ref = r.ref;
+    if (o.lens === 'kit') return kitFor([r, ...o.rest.map((w) => resolve(w))]);
     switch (r.kind) {
       case 'fn': return lookFn(r.obj, ref, o);
       case 'type': {
@@ -645,6 +667,8 @@ export function makeVerbs(ctx) {
     let pool = X.gameFns().filter((f) => !isMatched(f) && f.size >= 8 && f.size <= 4000);
     if (scope?.kind === 'unit') { const u = units().find((y) => y.file === scope.name); pool = pool.filter((f) => u.game.includes(f)); }
     if (scope?.kind === 'type') { const pre = fullType(scope.name) + '::'; pool = pool.filter((f) => (f.pretty || '').startsWith(pre)); }
+    // a function: what it calls that is still open, and its own unit's functions (siblings carry its shapes)
+    if (scope?.kind === 'fn' && scope.obj) { const near = new Set(t.callees(scope.obj).map((c) => c.name)); const u = units().find((y) => y.game.includes(scope.obj)); for (const g of u?.game || []) near.add(g.name); near.delete(scope.obj.name); pool = pool.filter((f) => near.has(f.name)); }
     const callers = (f) => (x?.callers?.[f.name] || []).length;
     // cheap score for all, refined for the best 300
     const quick = pool.map((f) => ({ f, s: Math.log2(2 + callers(f)) / Math.sqrt(1 + f.size / 64) }));
@@ -664,7 +688,7 @@ export function makeVerbs(ctx) {
     rows.slice(0, 12).forEach((r, i) => L.push(`${String(i + 1).padStart(2)}. ${fnRefOf(r.f)}  ${r.f.size} B  ${[r.callers ? `${r.callers} callers` : null, r.siblings ? `${r.siblings} sibling overrides` : null, r.src ? `${Math.round(r.lookalike * 100)}% like ${fnRefOf(r.src)} ✓` : null, r.cov ? `${Math.round(r.cov * 100)}% remembered` : null, scoreOf(r.f) ? `best ${pct(scoreOf(r.f))}` : null].filter(Boolean).join(', ')}`));
     const qs = claims.open().slice(0, 5); if (qs.length) L.push('open questions:', ...qs.map((q) => `  q:${q.q} ${q.subj} ${short(q.text, 70)}`));
     const cf = claims.conflicts().slice(0, 3); if (cf.length) L.push('conflicts to settle:', ...cf.map((cs) => `  ${cs[0].subj} ${cs[0].pred}: ${cs.map((c) => `${short(c.value, 30)} (${c.by})`).join(' vs ')}`));
-    try { const tk = await ctx.agentTools.task({ args: 'list', sections: {} }); if (tk?.output && !/no tasks/i.test(tk.output)) L.push('tasks:', ...tk.output.split('\n').slice(0, 6).map((l) => '  ' + l)); } catch {}
+    try { const tk = await ctx.agentTools.task({ args: 'list', sections: {} }); if (tk?.output && !/no (open )?tasks/i.test(tk.output)) L.push('tasks:', ...tk.output.split('\n').slice(0, 6).map((l) => '  ' + l)); } catch {}
     return out(L.join('\n'), `${rows.length} ranked`, rows.slice(0, 3).map((r) => ({ kind: 'fn', ref: fnRefOf(r.f), obj: r.f })));
   }
 
@@ -697,11 +721,11 @@ export function makeVerbs(ctx) {
       const r = await fn(o);
       const refs = [...(r.refs || [])];
       if (!refs.length && (k === 'look')) { try { const [rt] = splitRef(o.args || ''); const x = rt && R.resolve(rt); if (x && !x.error) refs.push(x); } catch {} }
-      if (o.quiet) return { output: r.output, summary: r.summary, data: r.data }; // the user's screens: no visits, no harness
+      if (o.quiet) return { output: r.output, summary: r.summary, data: r.data, files: r.files }; // the user's screens: no visits, no harness
       const visited = [...new Set([...refs.map((x) => x.ref), ...refsIn(r.output).slice(0, 20)])];
       claims.visit(visited, roundRef(), actor())?.catch?.(() => {});
-      if (ctx.harnessOn?.() !== false && refs.length && ['look', 'check', 'todo', 'say'].includes(k)) { const h = await H.context(refs.map((x) => x.obj || x.kind !== 'fn' ? x : { ...x, obj: (() => { try { return T().resolveFunction(x.name); } catch { return null; } })() }).filter((x) => x.kind !== 'fn' || x.obj), { verb: k }).catch(() => ''); if (h) r.output = (r.output || '') + '\n\n' + h; }
-      return { output: r.output, summary: r.summary, data: r.data };
+      if (ctx.harnessOn?.() !== false && refs.length && !r.files && ['look', 'check', 'todo', 'say'].includes(k)) { const h = await H.context(refs.map((x) => x.obj || x.kind !== 'fn' ? x : { ...x, obj: (() => { try { return T().resolveFunction(x.name); } catch { return null; } })() }).filter((x) => x.kind !== 'fn' || x.obj), { verb: k }).catch(() => ''); if (h) r.output = (r.output || '') + '\n\n' + h; }
+      return { output: r.output, summary: r.summary, data: r.data, files: r.files };
     };
   }
   Object.defineProperty(verbs, '_wb', { enumerable: false, value: { learnPending, libRows: () => sqlSources().libs(), R, H, SQL, idleWork, learnTM, queue, background, fnRefOf, typeRef, units, cmds, TMH } });

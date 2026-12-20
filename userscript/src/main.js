@@ -213,6 +213,7 @@ async function runBlocks(cards, { auto }) {
             new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`${c.tool} did not finish within ${TOOL_TIMEOUT / 60000} minutes; it was abandoned`)), TOOL_TIMEOUT); })])
             .finally(() => clearTimeout(timer));
           out.push({ tool: c.tool, args: c.args, output: r.output, summary: r.summary, data: r.data });
+          if (r.files?.length) (S.pendingFiles ||= []).push(...r.files); // attachments for the results message (a kit)
         } catch (e) {
           out.push({ tool: c.tool, args: c.args, error: String(e.message || e) });
         }
@@ -286,7 +287,8 @@ function delivered(ob) {
 function enqueue(text) {
   S.lastEnqueue = Date.now();
   S.project.chatChars = (S.project.chatChars || 0) + text.length; S.project.chatRounds = (S.project.chatRounds || 0) + 1;
-  S.project.outbox = { text, path: A.chatPath(), baseline: A.resultBubbleCount(S.project.id), lastId: lastMsgId(), tries: 0, next: 0, at: Date.now() };
+  S.project.outbox = { text, path: A.chatPath(), baseline: A.resultBubbleCount(S.project.id), lastId: lastMsgId(), tries: 0, next: 0, at: Date.now(), files: S.pendingFiles || null };
+  S.pendingFiles = null;
   save();
   sendLog('queued ' + text.length + ' chars');
   pumpOutbox();
@@ -308,6 +310,8 @@ async function pumpOutbox() {
     for (let i = 0; i < 50 && !(ed = A.findEditor()); i++) { await A.clearBlocker(); await A.sleep(200); }
     if (!ed) { sendLog(`try ${ob.tries}: no message box` + (A.composerBlocked() ? ' (task prompt showing)' : '')); }
     else {
+      // attachments first (a kit): Arena uploads them before Send is allowed; once per message
+      if (ob.files?.length && !ob.attached) { const at = await A.attachFiles(ob.files); sendLog(`attach ${ob.files.map((f) => f.name).join(', ')}: ${at.ok ? 'ok' : at.reason}`); ob.attached = at.ok; if (!at.ok) ob.text += `\n\n(The kit could not be attached: ${at.reason}.)`; save(); }
       const r = await A.sendToArena(ob.text, { autoSend: S.settings.autoSend });
       sendLog(`try ${ob.tries}: ` + (r.ok ? (r.sent ? 'sent' : 'written, ' + r.reason) : r.reason) + (A.lastWriteMethod ? ' via ' + A.lastWriteMethod : ''));
       if (r.ok && !S.settings.autoSend) { S.project.outbox = null; save(); toast('Results are ready in Arena’s message box. Review and tap Send.'); return; }

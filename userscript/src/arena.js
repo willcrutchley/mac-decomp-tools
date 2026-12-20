@@ -262,6 +262,21 @@ export function isBusy() {
 const disabled = (b) => b.disabled || b.getAttribute('aria-disabled') === 'true';
 export const markdownComposer = () => /^\/agent(\/|$)/.test(chatPath()) || /agent/i.test(arenaMode() || '');
 
+/** Attach files to Arena's composer through its own file input (they reach an agent's sandbox in /home/user/uploads).
+ *  files: [{name, type, text}]. Waits until each file's name shows in the composer (the upload has started). */
+export async function attachFiles(files) {
+  const box = composerBox(); const scope = box || document;
+  const input = [...scope.querySelectorAll('input[type="file"]'), ...document.querySelectorAll('input[type="file"]')].find((i) => !isOurs(i) && (!i.accept || /json|text\/plain/.test(i.accept)));
+  if (!input) return { ok: false, reason: 'no file input in the message box' };
+  try {
+    const dt = new DataTransfer(); for (const f of files) dt.items.add(new File([f.text], f.name, { type: f.type || 'application/json' }));
+    input.files = dt.files; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true }));
+  } catch (e) { return { ok: false, reason: 'the browser refused: ' + e.message }; }
+  const shown = () => files.every((f) => (box || document.body).innerText.includes(f.name.replace(/\.json$/, '')));
+  for (let i = 0; i < 80; i++) { if (shown()) { await sleep(800); return { ok: true }; } await sleep(250); }
+  return { ok: true, reason: 'attached (not seen in the composer yet)' };
+}
+
 /** Put text in Arena's composer and (optionally) press Send. */
 export async function sendToArena(text, { autoSend = true, method = 'auto' } = {}) {
   await dismissTaskPrompt(); // the task-feedback prompt can block the composer

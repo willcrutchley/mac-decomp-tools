@@ -264,16 +264,23 @@ export function makeTools(ctx) {
     pattern = pattern.trim().replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1').replace(/^\/(.*)\/i?$/, '$1');
     let re; try { re = new RegExp(pattern, 'i'); } catch { re = new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'); }
     const hits = []; ins.forEach((i, k) => { if (re.test(i.text) || re.test(pretty(i))) hits.push(k); });
+    const hit = new Set(hits);
     const show = new Set();
     for (const k of hits.slice(0, 80)) {
       for (let j = Math.max(0, k - around); j <= k; j++) show.add(j);
-      for (let j = k + 1; j < ins.length && j <= k + 6; j++) { show.add(j); if (/^call\b/.test(ins[j].text)) break; }
+      // after a call, two lines (where its result goes); after anything else, up to the call it feeds (5 at most)
+      const after = /^(call|jmp)\b/.test(ins[k].text) ? 2 : 5;
+      for (let j = k + 1; j < ins.length && j <= k + after; j++) { show.add(j); if (/^(call|jmp|ret)\b/.test(ins[j].text)) break; }
     }
     const out = []; let last = -2;
     for (const k of [...show].sort((a, b) => a - b)) {
-      if (k !== last + 1) out.push('   …');
-      const i = ins[k]; const tag = hits.includes(i === ins[k] ? k : -1) ? (i.ref ? ' <' + useOf(i.text, i.ref.norm) + '>' : ' <match>') : '';
-      out.push(`${('+' + i.off.toString(16)).padStart(6)}  ${i.text}${pretty(i)}${tag}`); last = k;
+      if (k !== last + 1 && last !== -2) out.push('   …');
+      const i = ins[k];
+      // names demangled in place (calls as Class::method, globals by name); a data reference says how it is used
+      const line = disasmLine(t, i.text, pm);
+      const tag = hit.has(k) && i.ref && !/^(call|jmp)\b/.test(i.text) && !i.ref.norm.startsWith('str:') ? ' <' + useOf(i.text, i.ref.norm) + '>' : '';
+      const note = line === i.text ? pretty(i) : '';
+      out.push(`${('+' + i.off.toString(16)).padStart(6)}${hit.has(k) ? '*' : ' '} ${line}${note}${tag}`); last = k;
     }
     if (!hits.length) {
       // say what it does call, so the next pattern can be one that is there
@@ -281,7 +288,7 @@ export function makeTools(ctx) {
       const list = [...calls].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([n, k]) => `  ${k}× ${short(n, 160)}`);
       return { output: `${f.pretty || f.name}  (${ins.length} instructions)\nNo instruction matches /${pattern}/ (tested against each instruction and the demangled name of what it calls or references; case-insensitive regex, written without quotes).${list.length ? `\nWhat it calls (${calls.size} distinct):\n${list.join('\n')}` : ''}`, summary: '0 matches', data: { fn: f.name } };
     }
-    return { output: `${f.pretty || f.name}  (${ins.length} instructions)\n${hits.length} instruction${hits.length === 1 ? '' : 's'} match /${pattern}/ (names are matched mangled and demangled); each is shown with the ${around} before it and up to its next call${hits.length > 80 ? '; first 80' : ''}:\n` + (out.join('\n') || '   (none)'), summary: `${hits.length} matches`, data: { fn: f.name } };
+    return { output: `${f.pretty || f.name}  (${ins.length} instructions)\n${hits.length} instruction${hits.length === 1 ? '' : 's'} match /${pattern}/ (* marks them; ${around} before each, and after it up to the call it feeds or 2 after a call${hits.length > 80 ? '; first 80' : ''}):\n` + (out.join('\n') || '   (none)'), summary: `${hits.length} matches`, data: { fn: f.name } };
   }
   /** Where a global lives and, if the binary holds its initial bytes, what they are. */
   function dataValue(t, key) {
@@ -384,7 +391,8 @@ export function makeTools(ctx) {
       // calls by name, and the short strings the compiler builds in registers spelled out where they are used
       let strs = []; try { strs = inlineStrings(ins); } catch {}
       const sAt = new Map(strs.map((x) => [x.off, x.text]));
-      const body = ins.map((i) => `+${i.off.toString(16)} ${disasmLine(t, i.text)}${sAt.has(i.off) ? `   ; "${sAt.get(i.off)}"` : ''}`);
+      let pm = null; try { pm = await demangleSyms(ins.filter((i) => i.ref && /^_{1,3}Z/.test(i.ref.norm)).map((i) => i.ref.norm)); } catch {}
+      const body = ins.map((i) => `+${i.off.toString(16)} ${disasmLine(t, i.text, pm)}${sAt.has(i.off) ? `   ; "${sAt.get(i.off)}"` : ''}`);
       return { output: head.join('\n') + '\n\n' + body.join('\n'), summary: `${ins.length} instructions`, data: { fn: f.name } };
     },
 
