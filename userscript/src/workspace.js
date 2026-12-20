@@ -165,7 +165,26 @@ function wsEnv() {
     prompt: async (text) => prompt(text),
     outputOf: (h2) => WB.outputOf(h2),
     kbReviewCount: () => (KBASE.ready ? KBASE.toReview().length : 0),
-    exportAll: async () => { if (S.exporting) return; S.exporting = true; let last = 0; try { const bytes = await buildExport({ claims: WB.claims, verbs: verbs(), units: env.units, familyOf, fnRefOf: env.fnRef, project: S.project, onProgress: (l, f) => { S.progress = f >= 1 ? null : { label: l, f }; if (Date.now() - last > 400) { last = Date.now(); drawSheet(); } } }); const name = `boundless-workbench-${new Date().toISOString().slice(0, 10)}.zip`; const file = new File([bytes], name, { type: 'application/zip' }); const url = URL.createObjectURL(file); const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); toast(`Saved ${name} to this device.`); } catch (e) { toast('Export failed: ' + e.message); } finally { S.exporting = false; S.progress = null; drawSheet(); } },
+    // Export: build in steps with visible progress, then a Save button. Safari only downloads or shares from a tap,
+    // and the build takes longer than a tap lasts, so the file is offered on a second tap.
+    exportState: () => S.exportJob || null,
+    exportAll: async () => {
+      if (S.exportJob?.state === 'building') return;
+      const job = S.exportJob = { state: 'building', label: 'Starting…', f: 0 }; toast('Preparing the export…'); drawSheet();
+      let last = 0;
+      try {
+        const bytes = await buildExport({ claims: WB.claims, verbs: verbs(), units: env.units, familyOf, fnRefOf: env.fnRef, project: S.project, onProgress: (l, f) => { job.label = l || job.label; job.f = f; if (Date.now() - last > 300) { last = Date.now(); drawSheet(); } } });
+        job.name = `boundless-workbench-${new Date().toISOString().slice(0, 10)}.zip`; job.file = new File([bytes], job.name, { type: 'application/zip' }); job.size = bytes.length; job.state = 'ready';
+        toast(`Export ready (${(bytes.length / 1024).toFixed(0)} KB): tap Save.`);
+      } catch (e) { job.state = 'failed'; job.error = e.message; toast('Export failed: ' + e.message); }
+      drawSheet();
+    },
+    exportSave: async () => {
+      const job = S.exportJob; if (!job?.file) return;
+      try { if (navigator.canShare?.({ files: [job.file] })) { await navigator.share({ files: [job.file], title: job.name }); return; } } catch (e) { if (e?.name === 'AbortError') return; }
+      const url = URL.createObjectURL(job.file); const a = document.createElement('a'); a.href = url; a.download = job.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 120000);
+      toast(`Saved ${job.name} (check Downloads).`);
+    },
   });
   return env;
 }
