@@ -1,3 +1,4 @@
+import { expandSweep, sweepEffects } from './wb/sweep.js';
 // Execute dc commands against the engine and the project. Each returns {output, summary, data}.
 import { inlineNamesOf, inlineStrings, fieldsFromInlineNames } from './inlinestrings.js';
 import { disasmLine, expandArgs } from './compact.js';
@@ -725,11 +726,33 @@ export function makeTools(ctx) {
     },
 
     async check({ args, sections }) {
+      // a sweep: choices written into the source ({{a || b}}, {{perm: s1 ;; s2}}) compile in every combination
+      const sw = sections.source && !sections.noPermute && sections.source.includes('{{') ? expandSweep(sections.source, Math.min(64, +(/\bsweep=(\d+)/.exec(args || '')?.[1] || 24))) : null;
+      if (sw) {
+        const a2 = String(args || '').replace(/\bsweep=\d+/, '').trim(); const runs = []; const t0 = Date.now();
+        for (const [i, v] of sw.variants.entries()) {
+          ctx.onProgress?.(`Sweep ${i + 1} of ${sw.variants.length}: ${v.label}`, i / sw.variants.length);
+          let r; try { r = await tools.check({ args: a2, sections: { source: v.source, noPermute: true } }); } catch (e) { r = { output: e.message, data: { ok: false } }; }
+          const res = r.data?.results?.filter((x) => !x.missing) || [];
+          const score = r.data?.ok === false ? -1 : res.length ? res.reduce((n, x) => n + (x.exact ? 1 : x.ratio || 0), 0) / res.length : 0;
+          runs.push({ ...v, r, score, exact: res.length > 0 && res.every((x) => x.exact) });
+          if (runs[runs.length - 1].exact) break; // a match ends the sweep
+        }
+        const ranked = [...runs].sort((a, b) => b.score - a.score); const best = ranked[0]; const fx = sweepEffects(sw.axes, runs);
+                const lines = [`sweep: ${runs.length} of ${sw.total} combinations compiled in ${((Date.now() - t0) / 1000).toFixed(0)} s${best.exact ? ' — a combination MATCHES' : ''}`, '', 'best first:'];
+        for (const x of ranked.slice(0, 8)) lines.push(`  ${x.score < 0 ? 'error ' : x.exact ? 'MATCH ' : pct(x.score).padStart(6)}  ${x.label}${x.score < 0 ? '  ' + (String(x.r.output).split('\n').find((l) => /error/.test(l)) || '').trim().slice(0, 120) : ''}`);
+        lines.push('', 'what each choice does (mean score over the combinations that used it):');
+        for (const a of [...fx].sort((p, q) => q.spread - p.spread)) lines.push(`  ${a.name} (${a.perm ? 'order' : 'choice'}, spread ${pct(a.spread)}): ` + a.per.filter((p) => p.mean != null).map((p) => `${a.perm ? '=' : ''}${p.label} ${pct(p.mean)}`).join(', '));
+        lines.push('', `the best combination is ${best.label}; its source and diff follow.`);
+        if (!best.exact && runs.length < sw.total) lines.push(`  (${sw.total - runs.length} combinations not tried: raise sweep=N up to 64, or fix the axes that don't matter)`);
+        lines.push('', '=== the best combination ===', best.source.trim(), '', best.r.output);
+        return { output: lines.join('\n'), summary: `sweep ${runs.length}, best ${best.exact ? '✓' : pct(Math.max(0, best.score))}`, data: { ...best.r.data, sweep: { label: best.label, source: best.source } } };
+      }
       // several shapes of the same code: compile each, report the best in full and a line for each
       const vs = [sections.source, ...(sections.variants || [])].filter((x) => x?.trim());
       if (vs.length > 1) {
         const runs = [];
-        for (let i = 0; i < vs.length && i < 6; i++) {
+        for (let i = 0; i < vs.length && i < 8; i++) {
           ctx.onProgress?.(`Compiling variant ${i + 1} of ${vs.length}…`, i / vs.length);
           const r = await tools.check({ args, sections: { source: vs[i], noPermute: true } });
           const res = r.data?.results?.filter((x) => !x.missing) || [];

@@ -52,6 +52,8 @@ export function makeHarness(H) {
     }
     if (!related && !done && !H.claims.value(ref, 'type')) { const rt = returnTypeOf(ins); if (rt && rt !== 'void') items.push({ key: 'ret ' + ref, text: `${ref} returns ${rt === 'pointer' ? 'a pointer or 64-bit value' : rt} (from what it leaves in ${rt === 'float' || rt === 'double' ? 'xmm0' : rt === 'bool' ? 'al' : rt === 'int' ? 'eax' : 'rax'} before ret)` }); }
     // claims and questions other agents left on it, and on the fields it touches
+    // a note that declares a ceiling is a hypothesis, and it steers everyone away: challenge it with the method
+    if (!done) { const ceil = H.claims.current(ref, { deep: true }).find((c) => /\b(ceiling|irreducible|cannot match|can't match|do not (keep )?(rewrit|adopt|attack)|stop attacking)/i.test(String(c.value || ''))); if (ceil) items.push({ key: 'ceiling ' + ref, text: `${ref} has a note calling it a ceiling (${ceil.by}). Treat that as unproven: ceilings in this project have been matched later. Explain the remaining diff instruction by instruction, then sweep the shapes it could take ({{a || b}}, {{perm: …}}) in one check.` }); }
     const cl = H.claims.current(ref, { deep: true }).filter(byOthers);
     if (cls) { const used = fieldsTouched(ins); for (const off of used) cl.push(...H.claims.current(`type:${shortName(cls)}${hexOff(off)}`).filter(byOthers)); }
     if (cl.length) items.push({ key: 'claims ' + ref, text: `known about ${ref}: ` + cl.slice(0, 8).map((c) => `${c.subj} ${c.pred === 'name' ? '' : c.pred + ' '}${c.form ? '(' + c.form + ')' : short(c.value, 50)} (${H.claims.confOf(c)}, ${c.by})`).join('; ') });

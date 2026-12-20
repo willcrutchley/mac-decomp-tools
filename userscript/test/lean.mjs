@@ -15,5 +15,5 @@ ok(m1.includes(big) && /unchanged: same output as round 1/.test(m2) && m3.includ
 const m4 = resultsMessage('p', [{ tool: 'check', args: 'f', output: big }], 24000, 't'); const m5 = resultsMessage('p', [{ tool: 'check', args: 'f', output: big }], 24000, 't');
 ok(m5.includes(big), 'check results are always sent');
 const b = brief({ projectId: 'p', info: { id: 'boundless.dylib', functions: 62687, textSize: 13e6, minos: '10.13', sdk: '10.14' }, progress: { matched: 0, attempted: 0, total: 20918 }, headers: [], focus: '' });
-ok(b.length < 9000, `brief is ${b.length} chars (was 22k with seventy tools)`);
+ok(b.length < 10500, `brief is ${b.length} chars (was 22k with seventy tools)`);
 ok(/`look <ref>/.test(b) && /`say/.test(b) && /harness:/.test(b) && /`tb::`/.test(b) && !/dossier|study <function>/.test(b), 'brief: the ten verbs, references, the harness and the tb:: legend; no old names');

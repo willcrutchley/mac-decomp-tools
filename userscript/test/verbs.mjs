@@ -111,7 +111,7 @@ ok(/sizeof 0x1d8/.test(r.output) && /inside padding m_pad8/.test(r.output) && /l
 [r] = await run('todo unit:buyingplinthscreen.cpp'); ok(/^ 1\. fn:/m.test(r.output) && /q:1/.test(r.output), 'todo: ranked work with open questions');
 [r] = await run('help sql'); ok(/fns\(ref, name/.test(r.output), 'help: the tables');
 const b = brief({ projectId: project.id, info: t.info(), progress: project.progress(12981), headers: [] });
-ok(b.length < 9000 && !/\bdossier\b|\bkb set\b|\bdisasm\b/.test(b), `brief: ${b.length} characters, verbs only`);
+ok(b.length < 10500 && !/\bdossier\b|\bkb set\b|\bdisasm\b/.test(b), `brief: ${b.length} characters, verbs only`);
 ok(/Focus|Recorded|Scores in progress/.test(handoverNote(claims, { tasks: [] })) || claims.rounds.length === 0, 'handover from the log');
 { const k2 = new KB(memoryBackend()); await k2.load(); await k2.put({ kind: 'type', name: 'turbulenz::boundless::Foo', data: { fields: [{ off: 8, name: 'm_a', type: 'int' }], notes: 'a foo', odd: 1 } }, { by: 'agent' }); const m = migrationClaims(k2, { fns: { _f: { status: 'matched', source: 'x' } } }); ok(m.events.some((e) => e.subj === 'type:Foo+0x8' && e.value === 'm_a') && m.counts.sources === 1 && m.counts.notes >= 1, 'migration: fields become claims, unknown data notes'); }
 
@@ -130,3 +130,10 @@ async function assertThrows(fn, m) { try { await fn(); ok(false, m); } catch { o
 ok(V._wb.R.resolve('unit:buyingplinthscreen.h').ref === 'unit:buyingplinthscreen.cpp', 'resolve: a header names its source file');
 [r] = await run("sql select ref, body from claims where ref like 'type:%' limit 1"); ok(!/no such column/.test(r.output), 'sql: claims.ref and claims.body');
 { const b = parseBlock('write type:N struct\n=== class N {\npublic:\n  List a;\n};\n===\nwrite page:x page\n=== # Title\ntext\n===\nlook fn:X'); ok(b.errors.length === 0 && b.cmds.length === 3 && /^class N \{/.test(b.cmds[0].sections.body) && /^# Title/.test(b.cmds[1].sections.body), 'parser: a body may start on the === line'); }
+// sweeps: choices and orders in one source compile in every combination, ranked, and a match ends the sweep
+{ const { expandSweep } = await import('../src/wb/sweep.js');
+  const x = expandSweep('a {{1 || 2}} b {{perm: p; ;; q; ;; r;}} c {{x || {{y || z}}}}', 64);
+  ok(x.variants.length === 2 * 6 * 3 && new Set(x.variants.map((v) => v.source)).size === 36 && x.variants[0].label === 'A1 B=123 C1', `sweep: expands choices, orders and nested choices (${x.variants.length})`);
+  const sw = gw.replace(/return/, '{{return42 || return}}');
+  [r] = await run('check BuyingPlinthScreen::GetWantedItem\n=== source\n' + sw + '\n===');
+  ok(/sweep: \d+ of 2 combinations/.test(r.output) && /MATCH\s+A2/.test(r.output) && /error\s+A1/.test(r.output), 'sweep: check ranks the combinations; the matching one wins'); }

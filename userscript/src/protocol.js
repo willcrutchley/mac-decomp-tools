@@ -166,6 +166,10 @@ Every result may end with \`harness:\` lines the device worked out without being
 ## Matching
 \`check fn:X\` (or \`check unit:file.cpp\`, every function the source defines) + \`=== source\`; several \`=== variant\` sections compile in one round and the best is shown. It returns the score, the first differing region (\`-\` only in the original, \`+\` only in yours), a diagnosis (tail call, calls, offsets, frame, order, registers), idioms and remembered blocks that fit. \`opt=\`, \`lang=\`, \`file=<original path> line=<n>\` when \`__FILE__\`/\`__LINE__\` matter. Calls to code you have not written need only a declaration with the exact signature. \`look type:X header\` gives a header from the facts to correct, not to write.
 
+**Sweeps**: write choices into one source and \`check\` compiles every combination (24, or \`sweep=64\`), ranks them and says which choice mattered: \`{{Position3 || Vector3f}}\` picks one; \`{{perm: a; ;; b; ;; c;}}\` tries every order of up to 5 statements; choices nest.
+
+**When a function won't match**: (1) explain each remaining target instruction as compiler output before editing: \`unpcklps\`+\`movlps\` = a struct passed or returned by value; \`movaps\` spill of a float = a vector lane; \`lea r,[rip+X]\` then \`[r]\` = X read through the GOT (default visibility, defined elsewhere); when a load happens = when the source reads it. (2) Match the easiest sibling first and carry its shape over. (3) Sweep statement order and local types; fix the first difference, not the score. (4) Never tune by score (visibility, casts, \`volatile\`): read how the target does it. (5) A ceiling is a hypothesis: cite the sweep that tried the shapes. Recorded ceilings here have been wrong.
+
 One source = one real .cpp: its \`#include\`s, then its functions in address order (\`look unit:X functions\`). Headers mirror the real ones (asserts name them: \`datatypedeltacontainers.h:317\`); inline and template code goes in headers.
 
 ## The code standard
