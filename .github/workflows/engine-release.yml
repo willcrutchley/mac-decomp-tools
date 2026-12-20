@@ -1,0 +1,32 @@
+# Publishes the engine files (pushed to the engine-files branch) as the `engine` release,
+# which the userscript and cli/mdt.mjs download from; then deletes that branch.
+# Start it from the Actions tab: "Publish engine release" › Run workflow.
+name: Publish engine release
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: engine-files }
+      - name: Check the files against the manifest
+        run: |
+          cd engine
+          for f in clang.wasm.gz cxxfilt.wasm.gz iced.wasm.gz sysroot.tar.gz; do
+            want=$(jq -r --arg f "$f" '.files[$f].sha256' manifest.json)
+            have=$(sha256sum "$f" | cut -d' ' -f1)
+            [ "$want" = "$have" ] || { echo "$f: sha256 mismatch"; exit 1; }
+          done
+      - name: Create or update the release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          cd engine
+          gh release view engine -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create engine -R "$GITHUB_REPOSITORY" --target main --title "Engine files" \
+              --notes "WebAssembly Apple clang 10, cxxfilt, iced-x86 and the header sysroot, for the userscript and cli/mdt.mjs. No game data."
+          gh release upload engine -R "$GITHUB_REPOSITORY" --clobber clang.wasm.gz cxxfilt.wasm.gz iced.wasm.gz sysroot.tar.gz manifest.json
+      - name: Delete the staging branch
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/engine-files"

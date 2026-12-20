@@ -49,7 +49,7 @@ export const kbBackend = {
 };
 
 export const DEFAULT_SETTINGS = {
-  engineBase: 'https://willcrutchley.github.io/mac-decomp-tools/engine/',
+  engineBase: 'https://github.com/willcrutchley/mac-decomp-tools/releases/download/engine/',
   autoRun: true, // run dc blocks as soon as a reply finishes
   autoSend: true, // send results without waiting for me
   nudge: true, // when the AI's reply has no tool block, answer anyway so the loop never stops
@@ -122,6 +122,7 @@ export function saveProject(p, now = false) {
 }
 export async function loadSettings() {
   const st = { ...DEFAULT_SETTINGS, ...((await kvGet('settings')) || {}) };
+  if (st.engineBase === 'https://willcrutchley.github.io/mac-decomp-tools/engine/') st.engineBase = DEFAULT_SETTINGS.engineBase; // the release replaced Pages
   if (st.maxAutoSteps < 200) st.maxAutoSteps = DEFAULT_SETTINGS.maxAutoSteps;
   if (!st.resultBudget || st.resultBudget >= 40000 || st.resultBudget === 14000) st.resultBudget = DEFAULT_SETTINGS.resultBudget; // the old defaults; 24k keeps the history lean // the old default of 30 paused long sessions silently
   return st;

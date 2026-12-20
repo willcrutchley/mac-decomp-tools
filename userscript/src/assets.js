@@ -81,8 +81,14 @@ async function sha256(u8) {
 const PARTS = ['iced.wasm.gz', 'cxxfilt.wasm.gz', 'sysroot.tar.gz', 'clang.wasm.gz'];
 
 /** Download (or refresh) all engine files. progress(label, fraction). */
+const ENGINE_MIRRORS = ['https://github.com/willcrutchley/mac-decomp-tools/releases/download/engine/', 'https://willcrutchley.github.io/mac-decomp-tools/engine/'];
+/** The engine from `base`, or, if that fails, from the release and then Pages. */
 export async function installEngine(base, progress = () => {}) {
-  if (!base.endsWith('/')) base += '/';
+  const tries = [...new Set([base, ...ENGINE_MIRRORS].map((b) => (b.endsWith('/') ? b : b + '/')))];
+  let err; for (const b of tries) { try { return await installEngineFrom(b, progress); } catch (e) { err = e; } }
+  throw err;
+}
+async function installEngineFrom(base, progress) {
   progress('manifest', 0);
   const manifest = JSON.parse(new TextDecoder().decode(await download(base + 'manifest.json?' + Date.now())));
   const have = (await kvGet('engineManifest')) || { files: {} };
