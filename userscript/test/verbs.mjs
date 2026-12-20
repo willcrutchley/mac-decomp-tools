@@ -132,6 +132,8 @@ ok(V._wb.R.resolve('unit:buyingplinthscreen.h').ref === 'unit:buyingplinthscreen
 { const b = parseBlock('write type:N struct\n=== class N {\npublic:\n  List a;\n};\n===\nwrite page:x page\n=== # Title\ntext\n===\nlook fn:X'); ok(b.errors.length === 0 && b.cmds.length === 3 && /^class N \{/.test(b.cmds[0].sections.body) && /^# Title/.test(b.cmds[1].sections.body), 'parser: a body may start on the === line'); }
 // sweeps: choices and orders in one source compile in every combination, ranked, and a match ends the sweep
 { const { expandSweep } = await import('../src/wb/sweep.js');
+  { const m = expandSweep('f();\n{{if (a || b)\n  g();\n|| h();}}', 24); ok(m?.total === 2 && m.axes[0].options[0].text === 'if (a || b)\n  g();', 'sweep: multi-line choices, and C++ || inside an alternative stays in it'); }
+  { const e = expandSweep('\\{\\{x(); \\|\\| y();\\}\\}', 24); ok(e?.total === 2, 'sweep: markdown-escaped braces and bars still parse'); }
   const x = expandSweep('a {{1 || 2}} b {{perm: p; ;; q; ;; r;}} c {{x || {{y || z}}}}', 64);
   ok(x.variants.length === 2 * 6 * 3 && new Set(x.variants.map((v) => v.source)).size === 36 && x.variants[0].label === 'A1 B=123 C1', `sweep: expands choices, orders and nested choices (${x.variants.length})`);
   const sw = gw.replace(/return/, '{{return42 || return}}');

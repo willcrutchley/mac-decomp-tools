@@ -5,11 +5,27 @@
 
 const permutations = (xs) => (xs.length <= 1 ? [xs] : xs.flatMap((x, i) => permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p])));
 
-// split on a separator outside nested {{ }}
-const splitTop = (s, sep) => { const out = []; let d = 0, cur = ''; for (let i = 0; i < s.length; i++) { if (s.startsWith('{{', i)) { d++; cur += '{{'; i++; continue; } if (s.startsWith('}}', i) && d > 0) { d--; cur += '}}'; i++; continue; } if (!d && s.startsWith(sep, i)) { out.push(cur); cur = ''; i += sep.length - 1; continue; } cur += s[i]; } out.push(cur); return out; };
+// split on a separator outside nested {{ }}, and (for ||) outside ( ) [ ] and single braces, so C++'s own
+// `a || b` in a condition or a lambda stays inside its alternative
+const splitTop = (s, sep) => {
+  const out = []; let d = 0, p = 0, cur = '';
+  for (let i = 0; i < s.length; i++) {
+    if (s.startsWith('{{', i)) { d++; cur += '{{'; i++; continue; }
+    if (s.startsWith('}}', i) && d > 0) { d--; cur += '}}'; i++; continue; }
+    const c = s[i];
+    if (sep === '||') { if ('([{'.includes(c)) p++; else if (')]}'.includes(c) && p > 0) p--; }
+    if (!d && !p && s.startsWith(sep, i)) { out.push(cur); cur = ''; i += sep.length - 1; continue; }
+    cur += c;
+  }
+  out.push(cur); return out;
+};
+
+// Arena's markdown can come back escaped: \{\{ a \|\| b \}\}
+const unescapeMd = (src) => (/\\[{}|]/.test(src) && /(\{|\\\{){2}/.test(src) ? src.replace(/\\([{}|])/g, '$1') : src);
 
 /** Split a source into literal text and its outermost axes (choices may nest: they are expanded in turn). Null when it has none. */
 export function parseSweep(src, base = 0) {
+  src = unescapeMd(src);
   const parts = []; const axes = []; let last = 0;
   for (let i = 0; i < src.length; i++) {
     if (!src.startsWith('{{', i)) continue;
