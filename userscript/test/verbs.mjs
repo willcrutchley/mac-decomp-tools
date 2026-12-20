@@ -118,3 +118,7 @@ ok(/Focus|Recorded|Scores in progress/.test(handoverNote(claims, { tasks: [] }))
 async function assertThrows(fn, m) { try { await fn(); ok(false, m); } catch { ok(true, m); } }
 { let bad = 0, n = 0; for (const g of t.functions) { if (!g.pretty || !/^turbulenz::boundless::/.test(g.pretty)) continue; n++; const x = V._wb.R.resolve(V._wb.fnRefOf(g)); if (x.error || x.obj?.pretty !== g.pretty) bad++; }
   ok(bad === 0, `every game function's reference resolves back to it (${n} checked, ${bad} failed)`); }
+// export: claims, activity, matched sources and pages, and it finishes promptly
+{ const { buildExport } = await import('../src/wb/export.js'); const { familyOf } = await import('../src/doctools.js'); const t0 = Date.now();
+  const zip = await buildExport({ claims, verbs: V, units: V._wb.units, familyOf, fnRefOf: V._wb.fnRefOf, project });
+  const names = new TextDecoder('latin1').decode(zip); ok(/claims\.jsonl/.test(names) && /sources\/.*GetWantedItem\.cpp/.test(names) && /types\/BuyingPlinthScreen\.md/.test(names) && Date.now() - t0 < 30000, `export: claims, matched sources and type pages (${zip.length} bytes, ${Date.now() - t0} ms)`); }

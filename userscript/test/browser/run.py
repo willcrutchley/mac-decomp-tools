@@ -9,6 +9,9 @@ window.GM = { getValue: async (k, d) => { const v = localStorage.getItem('gm:' +
   xmlHttpRequest: (o) => { fetch(o.url, { method: o.method || 'GET', headers: o.headers, body: o.data }).then(async (r) => { const buf = await r.arrayBuffer(); const res = { status: r.status, statusText: r.statusText, response: o.responseType === 'arraybuffer' ? buf : o.responseType === 'blob' ? new Blob([buf]) : new TextDecoder().decode(buf), responseText: o.responseType ? '' : new TextDecoder().decode(buf), responseHeaders: [...r.headers].map(([k, v]) => k + ': ' + v).join('\\r\\n'), finalUrl: o.url }; o.onload && o.onload(res); }).catch((e) => o.onerror && o.onerror(e)); return { abort() {} }; } };
 """
 PAGE = '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;background:#fff;font:15px system-ui}</style></head><body><main>' + ''.join(f'<p>Arena chat message {i}. Lorem ipsum dolor sit amet.</p>' for i in range(80)) + '</main></body></html>'
+# ARENA_HTML: a saved Arena page (never committed) instead of the placeholder page
+if os.environ.get('ARENA_HTML'): PAGE = open(os.environ['ARENA_HTML']).read()
+URL = os.environ.get('ARENA_URL', 'https://arena.ai/c/test')
 def route(r):
     u = r.request.url
     if 'releases/download/wasm-clang/' in u or 'github.io/mac-decomp-tools/engine/' in u:
@@ -28,7 +31,7 @@ def main(script):
         logs = []
         pg.on('console', lambda m: logs.append(f'{m.type}: {m.text}') if m.type in ('error', 'warning') else None)
         pg.on('pageerror', lambda e: logs.append('pageerror: ' + str(e)))
-        pg.goto('https://arena.ai/c/test')
+        pg.goto(URL)
         pg.add_script_tag(content=SHIM)
         pg.add_script_tag(content=open(DIST).read())
         pg.wait_for_timeout(1500)
