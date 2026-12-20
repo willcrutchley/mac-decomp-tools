@@ -406,9 +406,9 @@ async function scan() {
     const all = time('scan.sort', () => A.sortChrono([...S.cards.values()], (c) => c.el));
     S.diag.states = all.slice(-3).map((c) => c.state + (c.final ? '' : '*')).join(' ');
     const ob = S.project.outbox;
-    if (ob && !S.running) pumpOutbox();
+    if (ob && !S.running && !S.safe) pumpOutbox();
     const outboxHere = ob && (ob.path === path || !A.isConversation(ob.path));
-    if (S.settings.autoRun && !S.running && !S.sending && !S.paused && !busy && !outboxHere) {
+    if (S.settings.autoRun && !S.safe && !S.running && !S.sending && !S.paused && !busy && !outboxHere) {
       if (lastMsg) autoRespond(lastMsg, all, now);
       else {
         // an older card that never settles must not block the newest ones
@@ -564,12 +564,21 @@ async function boot() {
   const style = document.createElement('style');
   style.textContent = '[data-dc-hidden]{display:none!important}';
   document.head.append(style);
+  // Crash-loop guard: a load that does not last 45 s counts as a crash. After two in a row, this load is a
+  // safe one: nothing runs by itself (no blocks, no engine) and Arena's chat is left as Arena draws it, so
+  // the page comes back and the cause can be looked at. The next load is a normal one again.
+  let crashes = 0; try { crashes = +(localStorage.getItem('dc:unstableBoots') || 0); localStorage.setItem('dc:unstableBoots', String(crashes + 1)); } catch {}
+  S.safe = crashes >= 2;
+  setTimeout(() => { try { localStorage.setItem('dc:unstableBoots', '0'); } catch {} }, 45000);
+  if (S.safe) { try { localStorage.setItem('dc:unstableBoots', '0'); } catch {} }
   S.settings = await loadSettings();
+  if (S.safe) setTimeout(() => toast('Safe mode: Arena closed this page twice while it loaded. Nothing runs by itself this time; reload to go back to normal.'), 1500);
   // Arena's own load in a long chat: messages off screen are neither laid out nor painted (their size is
   // remembered), so a chat of hundreds of rounds costs about what the screenful in view costs
-  if (S.settings.lightChat !== false) style.textContent += '[data-chat-message-id],[data-agent-transcript-message]{content-visibility:auto;contain-intrinsic-size:auto 600px}';
+  if (S.settings.lightChatOptIn === true && !S.safe) style.textContent += '[data-chat-message-id],[data-agent-transcript-message]{content-visibility:auto;contain-intrinsic-size:auto 600px}';
   S.paused = false;
   S.project = await loadProject();
+  if (S.project._pruned) setTimeout(() => saveProject(S.project, true), 5000); // a project saved by an older build shrinks once
   SteamSession.init().catch((e) => console.error('[DC] steam init', e));
   S.project.autoSteps = 0;
   await Promise.all([loadAgents(S.project.id), KA.loadBeats(), KA.loadTests()]).catch((e) => console.warn('[DC] agents', e));

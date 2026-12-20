@@ -59,7 +59,7 @@ export const DEFAULT_SETTINGS = {
   freshChatChars: 320000, // about 90k tokens of history
   fold: true, // fold harness messages in the transcript
   hideTaskPrompt: true, // hide Arena's 'Was this task successful? Yes / No / Keep working' prompt
-  lightChat: true, // skip laying out and painting chat messages that are off screen
+  lightChatOptIn: false, // (opt-in; 0.34.0's on-for-everyone `lightChat` is ignored) skip laying out and painting chat messages that are off screen
   keepAwake: true, // keep the screen on while the automatic loop is running (iOS stops pages when it locks)
 };
 
@@ -96,8 +96,8 @@ export class Project {
     ks.sort((a, b) => (this.ran[b]?.at || 0) - (this.ran[a]?.at || 0));
     ks.forEach((k, i) => {
       const r = this.ran[k];
-      if (i >= keepMarks) delete this.ran[k];
-      else if (i >= keepFull && r?.results && !r.slim) this.ran[k] = { at: r.at, slim: true, results: r.results.map((x) => ({ tool: x.tool, args: (x.args || '').slice(0, 120), summary: x.summary, error: x.error ? String(x.error).slice(0, 200) : undefined })) };
+      if (i >= keepMarks) { delete this.ran[k]; this._pruned = true; }
+      else if (i >= keepFull && r?.results && !r.slim) this._pruned = true, this.ran[k] = { at: r.at, slim: true, results: r.results.map((x) => ({ tool: x.tool, args: (x.args || '').slice(0, 120), summary: x.summary, error: x.error ? String(x.error).slice(0, 200) : undefined })) };
     });
   }
   toJSON() {
