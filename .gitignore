@@ -1,2 +1,3 @@
 test/.kb.mjs
 userscript/src/clangworker.gen.js
+userscript/tmp-lab/

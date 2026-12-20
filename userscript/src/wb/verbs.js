@@ -216,6 +216,10 @@ export function makeVerbs(ctx) {
         const r = await run('check', name, { source: src, noPermute: true, report: { context: 3, maxLines: 400 } }); return out(r.output, r.summary, [], r.data);
       }
       case 'permuted': { const p = background.get(name) || ctx.project.fns[name]?.permuted; if (!p) return out(`${ref}: the harness has not permuted this function yet (it does so between rounds after a close check).`, 'none'); return out(`${ref}: ${p.tried} rewrites tried, ${pct(p.score)} (from ${pct(p.from)}) with ${p.steps.join(' + ') || 'nothing better'}\n${p.best}`, pct(p.score)); }
+      case 'ir': return run('irview', `${name} ${o.rest.join(' ')}${o.n ? ' n=' + o.n : ''}${o.grep ? ' grep ' + o.grep : ''}`);
+      case 'frame': return run('frame', name);
+      case 'layout': return run('layout', `${name}${o.n ? ' n=' + o.n : ''}`);
+      case 'passes': return run('afterpass', `${name} ${o.rest.join(' ')}${o.n ? ' n=' + o.n : ''}`);
       case 'draft': return out(await draftOf(f, ref), 'draft');
       case 'history': return out(historyText(ref), 'history');
       default: throw new Error(`no lens "${o.lens}" for a function. Lenses: ${Object.keys(LENSES.fn).join(', ')}`);
@@ -462,7 +466,7 @@ export function makeVerbs(ctx) {
 
   // ---------------------------------------------------------------- check
   async function check({ args, sections }) {
-    const words = String(args || '').trim(); const optRe = /^(opt|lang|file|line)=/;
+    const words = String(args || '').trim(); const optRe = /^(opt|lang|file|line|search|sweep|ir)=/;
     const parts = []; let depth = 0, cur = '';
     for (const ch of words) { if ('(<'.includes(ch)) depth++; if (')>'.includes(ch)) depth--; if (/\s/.test(ch) && depth <= 0) { if (cur) parts.push(cur); cur = ''; } else cur += ch; }
     if (cur) parts.push(cur);
@@ -481,7 +485,8 @@ export function makeVerbs(ctx) {
       const x = resolve(r); if (x.kind !== 'fn') throw new Error(`check takes functions or a unit; ${x.ref} is a ${KINDS[x.kind]}.`);
       names.push(x.obj.name);
     }
-    if (!sections.source && !sections.variants?.length) throw new Error('check needs `=== source` (or `=== variant` sections) with the C++ to compile.');
+    if (sections.ir) { const r = await I.check({ args: [...names, ...parts.filter((w) => /^ir=/.test(w))].join(' '), sections }); return { output: r.output, summary: r.summary, data: r.data, refs: [] }; } // IR is an experiment: nothing is recorded
+    if (!sections.source && !sections.variants?.length) throw new Error('check needs `=== source` (or `=== variant` sections, or `=== ir`) with the C++ to compile.');
     const r = await I.check({ args: [...names, ...optsW].join(' '), sections: { ...sections, report: { context: 3, maxLines: 60, hunks: 1 } } });
     const res = r.data?.results || []; const lines = [r.output]; const round = roundRef(); const touched = [];
     const evs = [], says = [], learn = [];

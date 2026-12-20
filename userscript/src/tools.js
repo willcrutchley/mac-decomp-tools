@@ -8,6 +8,8 @@ import { threadEntries } from './threadmap.js';
 import { renderTargetOwners } from './rendermap.js';
 import { FingerprintIndex, lastName } from '../../engine/src/fingerprint.js';
 import { permute } from '../../engine/src/permute.js';
+import { frameReport, layoutReport, irNameAll, climb, structure as structOf } from '../../engine/src/lab.js';
+import { parseSweep } from './wb/sweep.js';
 import { slicer } from '../../engine/src/yieldnow.js';
 import { inferFieldTypes, inferFieldTypesAsync, fieldTypesOf, sizesFromRuns, prototype } from '../../engine/src/typeflow.js';
 import { atlasText, depsText, callTreeText, flowText, hotText, glossaryText, tourText, familyOf, vtableMatrixText, fieldMapText, cfgText, wireText, mdDoc } from './doctools.js';
@@ -325,6 +327,31 @@ export function makeTools(ctx) {
     return { output: out.join('\n'), summary: `${users.length} functions, ${rows.filter((r) => r.writes).length} write it` };
   }
 
+  /** `<fn> [words…] [n=…]` and a source (`=== source`, else our saved best) with the image's build settings. */
+  async function labArgs(args, sections = {}) {
+    const ws = String(args || '').replace(/\bgrep .+$/, '').trim().split(/\s+/).filter(Boolean); const nw = ws.find((w) => /^n=\d+$/.test(w));
+    const t = T(); let f = null, k = 0;
+    for (k = ws.length; k > 0 && !f; k--) { try { f = t.resolveFunction(ws.slice(0, k).join(' ')); } catch {} }
+    if (!f) throw new Error(`no function ${ws[0] || ''}`);
+    const source = sections.source || ctx.project.fns[f.name]?.source; if (!source) throw new Error(`${f.pretty || f.name}: no saved source yet: give one with \`=== source\`.`);
+    const prof = imageProfile(t); const lh = await libHeadersFor([source, ...Object.values(ctx.project.headers || {})]);
+    return { f, source, words: ws.slice(k + 1).filter((w) => w !== nw), n: nw ? +nw.slice(2) : 0, opts: { lang: prof.lang, headers: { ...lh.headers, ...ctx.project.headers }, extra: [...lh.extra, ...(prof.opt && prof.opt !== '-O3' ? [prof.opt] : [])] } };
+  }
+  /** check … search=N: hill climbing over the {{ }} choices of a source; scored by structure, then by the plain score. */
+  async function searchCheck(args, src, budget) {
+    const sw = parseSweep(src); const fnArg = splitRefs(args.split(/\s+/).filter((w) => !/=/.test(w)).join(' '))[0];
+    if (!fnArg) throw new Error('check … search=N needs the function to score.');
+    const t = T(); const f = t.resolveFunction(fnArg);
+    const axes = sw.axes.map((a) => a.options.map((o) => o.text));
+    const build = (ch) => sw.parts.map((p) => (typeof p === 'string' ? p : sw.axes[p.axis].options[ch[p.axis]].text)).join('');
+    const L = await labArgs(f.name, { source: build(axes.map(() => 0)) });
+    const scoreFn = async (code) => { const c = await ctx.engine.check(code, [f.name], L.opts); if (!c.ok) return -1; const x = c.results[0]; if (!x || x.missing) return -1; return x.exact ? 1 : x.structure.ratio * 0.999 + x.ratio * 0.001; };
+    const t0 = Date.now();
+    const r = await climb(axes, build, scoreFn, { budget, onStep: (n, b) => ctx.onProgress?.(`Search ${n}/${b}…`, n / b) });
+    const label = r.best.map((o, i) => `${sw.axes[i].name}${o + 1}`).join(' ');
+    const shown = await tools.check({ args, sections: { source: r.source, noPermute: true } });
+    return { output: `search: ${r.tried} combinations of ${axes.reduce((n, a) => n * a.length, 1)} compiled in ${((Date.now() - t0) / 1000).toFixed(0)} s, climbing by structure; best ${label} (${r.score >= 1 ? 'MATCH' : 'structure ' + pct(r.score)})\nsteps: ${r.log.map((x) => `${x.ch.split(',').map((o, i) => sw.axes[i].name + (+o + 1)).join(' ')} ${x.s >= 1 ? '✓' : pct(Math.max(0, x.s))}${x.kick ? ' (kick)' : ''}`).join(' → ')}\n\n=== the best combination ===\n${r.source.trim()}\n\n${shown.output}`, summary: `search ${r.tried}, ${r.score >= 1 ? '✓' : pct(Math.max(0, r.score))}`, data: { ...shown.data, search: { label, source: r.source } } };
+  }
   const tools = {
     async info() {
       const t = T(), i = t.info(), p = ctx.project.progress(gameTotal());
@@ -733,7 +760,58 @@ export function makeTools(ctx) {
       return { output: out.join('\n') || 'No matching strings referenced from code.', summary: `${out.length} strings` };
     },
 
+    // ---- the lab: IR, frame, block layout and pass dumps for one function (our saved source unless `=== source`)
+    async irview({ args, sections }) {
+      const L = await labArgs(args, sections); const raw = L.words.includes('raw');
+      const g = /\bgrep (.+)$/.exec(args || ''); ctx.onProgress?.('Emitting IR…', 0.3);
+      const r = await ctx.engine.emitIR(L.source, { ...L.opts, raw, fn: L.f.name }); ctx.onProgress?.('', 1);
+      if (!r.ok) return { output: `IR failed:\n${String(r.errors).slice(0, 3000)}`, summary: 'error' };
+      let text = irNameAll(r.text);
+      if (g) { const re = new RegExp(g[1]); text = text.split('\n').filter((l) => re.test(l) || /^[\w.\-]+:/.test(l)).join('\n'); }
+      const lines = text.split('\n');
+      return { output: `${L.f.pretty || L.f.name}: LLVM IR ${raw ? 'as clang emits it (before any pass)' : 'after the -O3 pipeline (what codegen sees)'}, ${lines.length} lines; values and blocks named so blocks can be moved by hand. Edit it and compile it with check … \`=== ir\`.\n${lines.slice(0, L.n || 400).join('\n')}${lines.length > (L.n || 400) ? `\n… ${lines.length - (L.n || 400)} more lines (n=… or grep <re>)` : ''}`, summary: `${lines.length} IR lines`, data: { ir: text } };
+    },
+    async ircheck({ args, sections }) {
+      const words = String(args || '').split(/\s+/).filter(Boolean); const opt = words.includes('ir=opt');
+      const f = T().resolveFunction(words.find((w) => !/=/.test(w)) || ''); const ir = sections.ir || sections.source;
+      if (!ir?.trim()) throw new Error('check … `=== ir` needs the IR to compile (start from `look <fn> ir`).');
+      // a single function's IR needs the module around it: splice it into our saved source's module
+      let mod = ir;
+      if (!/^target triple/m.test(ir)) {
+        const L = await labArgs(f.name, {}); const m = await ctx.engine.emitIR(L.source, { ...L.opts, raw: !opt ? false : true, fn: f.name });
+        if (!m.ok) throw new Error('could not build the module around the IR: ' + String(m.errors).slice(0, 400));
+        mod = m.module.replace(m.text, ir.trim() + '\n');
+      }
+      const L = await labArgs(f.name, {}); ctx.onProgress?.('Compiling IR…', 0.3);
+      const r = await ctx.engine.checkIR(mod, [f.name], { ...L.opts, opt, report: { context: 3, maxLines: 80, hunks: 2 } }); ctx.onProgress?.('', 1);
+      if (!r.ok) return { output: `IR compile failed:\n${String(r.errors).slice(0, 3000)}`, summary: 'error', data: { ok: false } };
+      const x = r.results[0]; if (!x || x.missing) return { output: `${f.name} is not defined by that IR.`, summary: 'missing' };
+      return { output: `IR ${opt ? 'through the -O3 pipeline' : 'codegen only'}: ${x.exact ? 'MATCHES — now find the C++ that gives this IR' : `${pct(x.ratio)}, structure ${pct(x.structure.ratio)} (${x.structure.changed} lines differ in shape)\n${x.text}`}`, summary: x.exact ? '✓ IR' : pct(x.ratio), data: { results: [{ name: f.name, exact: x.exact, ratio: x.ratio, structure: x.structure }] } };
+    },
+    async frame({ args, sections }) {
+      const L = await labArgs(args, sections); const p = await ctx.engine.pair(L.source, L.f.name, L.opts);
+      if (!p.ok) return { output: String(p.errors).slice(0, 2000), summary: 'error' };
+      const r = frameReport(p.target, p.mine); return { output: `${L.f.pretty || L.f.name}\n${r.text}`, summary: r.same ? 'same frame' : `frame ${r.a.size.toString(16)}/${r.b.size.toString(16)}` };
+    },
+    async layout({ args, sections }) {
+      const L = await labArgs(args, sections); const p = await ctx.engine.pair(L.source, L.f.name, L.opts);
+      if (!p.ok) return { output: String(p.errors).slice(0, 2000), summary: 'error' };
+      const r = layoutReport(p.target, p.mine, { max: L.n || 80 }); const s = structOf(p.target, p.mine);
+      return { output: `${L.f.pretty || L.f.name}: structure ${pct(s.ratio)}\n${r.text}`, summary: `${r.moved} moved, ${r.unmatched} unmatched` };
+    },
+    async afterpass({ args, sections }) {
+      const L = await labArgs(args, sections); const pass = L.words.filter((w) => !/^n=\d+$/.test(w)).join(' ').trim();
+      ctx.onProgress?.('Compiling with pass dumps…', 0.3); const r = await ctx.engine.afterPass(L.source, L.f.name, pass, L.opts); ctx.onProgress?.('', 1);
+      if (!pass) return { output: `passes that ran on ${L.f.pretty || L.f.name}, in order:\n${(r.passes || []).join('\n')}`, summary: `${(r.passes || []).length} passes` };
+      if (!r.ok) return { output: String(r.errors).slice(0, 3000), summary: 'no dump' };
+      const lines = r.text.split('\n'); const n = L.n || 300;
+      return { output: lines.slice(0, n).join('\n') + (lines.length > n ? `\n… ${lines.length - n} more lines (n=…)` : ''), summary: `after ${pass}` };
+    },
     async check({ args, sections }) {
+      if (sections.ir) return tools.ircheck({ args, sections });
+      // a search: too many combinations for a sweep: hill-climb over the choices, by the shape of the code first
+      const sm = /\bsearch=(\d+)/.exec(args || '');
+      if (sm && sections.source?.includes('{{') && !sections.noPermute) return searchCheck(String(args).replace(/\bsearch=\d+/, '').trim(), sections.source, Math.min(400, +sm[1]));
       // a sweep: choices written into the source ({{a || b}}, {{perm: s1 ;; s2}}) compile in every combination
       const sw = sections.source && !sections.noPermute && sections.source.includes('{{') ? expandSweep(sections.source, Math.min(64, +(/\bsweep=(\d+)/.exec(args || '')?.[1] || 24))) : null;
       if (sw) {
@@ -776,7 +854,7 @@ export function makeTools(ctx) {
       const t = T();
       // per-check overrides: opt=-Os lang=objective-c; otherwise the image's build profile
       let optArg = null, langArg = null, fileArg = null, lineArg = null;
-      const rest = (args || '').split(/\s+/).filter((w) => { let m = /^opt=(-O[0-3sz])$/.exec(w); if (m) { optArg = m[1]; return false; } m = /^lang=(c|objective-c|objective-c\+\+)$/.exec(w); if (m) { langArg = m[1]; return false; } m = /^file=(\S+)$/.exec(w); if (m) { fileArg = m[1].replace(/^["']|["']$/g, ''); return false; } m = /^line=(\d+)$/.exec(w); if (m) { lineArg = +m[1]; return false; } return true; }).join(' ');
+      const rest = (args || '').split(/\s+/).filter((w) => { if (/^(search|sweep)=\d+$|^ir=opt$/.test(w)) return false; let m = /^opt=(-O[0-3sz])$/.exec(w); if (m) { optArg = m[1]; return false; } m = /^lang=(c|objective-c|objective-c\+\+)$/.exec(w); if (m) { langArg = m[1]; return false; } m = /^file=(\S+)$/.exec(w); if (m) { fileArg = m[1].replace(/^["']|["']$/g, ''); return false; } m = /^line=(\d+)$/.exec(w); if (m) { lineArg = +m[1]; return false; } return true; }).join(' ');
       // __FILE__ and __LINE__ as in the original build: the unit compiles as if it were that file, its first line numbered line=
       const unit = fileArg || lineArg ? `#line ${lineArg || 1} "${fileArg || 'unit.cpp'}"\n` + source : source;
       const prof = imageProfile(t);
@@ -816,7 +894,7 @@ export function makeTools(ctx) {
         ctx.project.recordCheck(x.fn.name, x.ratio, x.exact, source);
         if (x.exact) { lines.push(`✓ ${name}: MATCHES (${x.targetCount} instructions)`); sums.push('✓'); }
         else {
-          lines.push(`≈ ${name}: ${pct(x.ratio)} (${x.equal} of ${x.targetCount} target instructions line up; yours has ${x.mineCount})\n-  only in the original   +  only in yours\n${x.text}`);
+          lines.push(`≈ ${name}: ${pct(x.ratio)} (${x.equal} of ${x.targetCount} target instructions line up; yours has ${x.mineCount})${x.structure ? `; structure ${pct(x.structure.ratio)}, ${x.structure.changed} line${x.structure.changed === 1 ? '' : 's'} differ in shape${x.structure.changed <= 12 ? ' — registers, stack slots or block order: see look … frame / layout' : ''}` : ''}\n-  only in the original   +  only in yours\n${x.text}`);
           if (x.diagnosis?.length) lines.push('diagnosis:\n' + x.diagnosis.map((d) => `  ${d.kind}: ${d.say}`).join('\n'));
           // the original embeds a source path (a log or assert's __FILE__): say how to compile under it
           const paths = [...new Set(t.disasm(x.fn).filter((i) => i.ref?.norm.startsWith('str:') && /^\/.*\.(mm|m|cpp|cc|c|h|hpp)$/.test(i.ref.norm.slice(4))).map((i) => i.ref.norm.slice(4)))];
@@ -846,7 +924,7 @@ export function makeTools(ctx) {
       ctx.save();
       const sk = Object.entries(skipped).filter(([, n]) => n).map(([k, n]) => `${n} ${k === 'std' ? 'std::' : k === 'runtime' ? 'compiler-generated' : 'library'}`);
       lines.push(`\n(compiled in ${(r.ms / 1000).toFixed(1)} s${sk.length ? `; not scored: ${sk.join(', ')} functions from headers` : ''})`);
-      return { output: lines.join('\n'), summary: sums.join(' ') || 'no functions', data: { source, opts: { lang, opt, fileArg, lineArg }, permuted, results: r.results.map((x) => ({ name: x.fn.name, pretty: x.fn.pretty, exact: x.exact, ratio: x.ratio, text: x.text, missing: x.missing, rows: x.rows, regions: x.regions, diagnosis: x.diagnosis })) } };
+      return { output: lines.join('\n'), summary: sums.join(' ') || 'no functions', data: { source, opts: { lang, opt, fileArg, lineArg }, permuted, results: r.results.map((x) => ({ name: x.fn.name, pretty: x.fn.pretty, exact: x.exact, ratio: x.ratio, structure: x.structure, text: x.text, missing: x.missing, rows: x.rows, regions: x.regions, diagnosis: x.diagnosis })) } };
     },
 
     async header({ args, sections }) {

@@ -6,6 +6,7 @@ import { runWasi, buildTree, overlay, readFile } from './wasi.js';
 import { report } from './diff.js';
 import { COMPAT_HEADERS } from './compat.js';
 import { diagnose } from './diagnose.js';
+import { structure, irFunction, irDefined, passDump, passNames } from './lab.js';
 
 /**
  * The original game's build: Apple clang 10.0.0 (Xcode 10.0/10.1), -O3, Objective-C++ / C++14,
@@ -248,12 +249,13 @@ export class Engine {
    */
   /** One compile at a time: commands in a block run together, and two clang instances at once double the memory. */
   compile(source, opts = {}) { const p = (this._cq || Promise.resolve()).then(() => this._compile(source, opts)); this._cq = p.catch(() => {}); return p; }
-  async _compile(source, { headers = {}, lang = 'objective-c++', extra = [], compiler = 'default', dropArgs = [], visibility, stackProtector } = {}) {
+  async _compile(source, { headers = {}, lang = 'objective-c++', extra = [], compiler = 'default', dropArgs = [], visibility, stackProtector, emit = 'obj', input = 'source', irOpt = false } = {}) {
     if (!this.hasCompiler) throw new Error('The compiler is not loaded yet (Setup → Download engine).');
     const mod = await this._compilerModule(compiler);
     const W = this._worker();
     const sys = W ? { prefix: compiler && compiler !== 'default' && this.extraCompilers[compiler]?.loadSys ? '/sys/x-' + compiler.replace(/[^\w.-]/g, '_') : null } : await this._compilerSys(compiler);
-    const files = { '/work/unit.cpp': source };
+    // input 'ir': the source is LLVM IR (compiled alone: codegen only, or the whole -O3 pipeline with irOpt)
+    const isIR = input === 'ir'; const files = { [isIR ? '/work/unit.ll' : '/work/unit.cpp']: source };
     if (!W) for (const [n, t] of Object.entries(COMPAT_HEADERS)) files['/sys/sdk/usr/include/' + n] = t; // headers the sysroot lacks (the worker has them already)
     for (const [n, t] of Object.entries(headers)) files['/proj/include/' + n.replace(/^\/+/, '')] = t;
     const run = async (use) => {
@@ -271,7 +273,10 @@ export class Engine {
     };
     // Xcode 6 compilers predate nullability annotations, which the SDK headers use: they change no code, so they go
     const oldExtra = compiler && compiler !== 'default' && /xcode6/.test(compiler) ? ['-D', '_Nonnull=', '-D', '_Nullable=', '-D', '_Null_unspecified=', '-D', '__nullable=', '-D', '__nonnull='] : [];
-    const args = editArgs(cc1Args({ lang, extra: [...oldExtra, ...extra] }), { visibility, stackProtector, sysPrefix: sys.prefix });
+    let args = editArgs(cc1Args({ lang, extra: [...oldExtra, ...extra] }), { visibility, stackProtector, sysPrefix: sys.prefix });
+    // emit 'ir': the optimized IR of the unit (value names kept); 'ir-raw': as clang produced it, before any pass
+    if (emit === 'ir' || emit === 'ir-raw') { args = args.filter((x) => x !== '-emit-obj' && x !== '-discard-value-names'); args.splice(args.indexOf('-o'), 0, '-emit-llvm', ...(emit === 'ir-raw' ? ['-disable-llvm-passes'] : [])); }
+    if (isIR) { const k = args.indexOf('-x'); args[k + 1] = 'ir'; args[k + 2] = '/work/unit.ll'; args = args.filter((x) => !['-std=gnu++14', '-std=c++14', '-std=gnu99'].includes(x)); if (!irOpt) args.splice(args.indexOf('-o'), 0, '-disable-llvm-optzns'); }
     // Older compilers reject cc1 flags that newer ones know: drop each one they name and retry.
     const drop = (this._dropArgs[compiler] ||= new Set());
     let r;
@@ -286,7 +291,8 @@ export class Engine {
     const obj = r.obj;
     const errors = (r.stderr || '').replace(/\/work\/unit\.cpp/g, 'unit.cpp').replace(/\/proj\/include\//g, '').trim();
     if (r.code !== 0 || !obj) return { ok: false, errors: errors || `compiler exited with ${r.code}`, ms: r.ms, stdout: r.stdout || '' };
-    return { ok: true, obj: new ObjectFile(obj), objBytes: obj, errors, ms: r.ms, stdout: r.stdout || '' };
+    if (emit !== 'obj') return { ok: true, text: new TextDecoder().decode(obj), errors, ms: r.ms, stdout: r.stdout || '', stderr: r.stderr || '' };
+    return { ok: true, stderr: r.stderr || '', obj: new ObjectFile(obj), objBytes: obj, errors, ms: r.ms, stdout: r.stdout || '' };
   }
 
   /**
@@ -311,10 +317,42 @@ export class Engine {
       }
       const ti = t.disasm(tf), mi = obj.disasm(mf, t);
       const rep = report(ti, mi, opts.report);
-      results.push({ fn: tf, ...rep, diagnosis: rep.exact ? [] : diagnose(ti, mi, (n) => t.pretty(n) || n) });
+      results.push({ fn: tf, ...rep, structure: rep.exact ? null : structure(ti, mi), diagnosis: rep.exact ? [] : diagnose(ti, mi, (n) => t.pretty(n) || n), ...(opts.keepIns ? { ti, mi } : {}) });
     }
     return { ok: true, errors: c.errors, ms: c.ms, results, objFunctions: obj.functions.map((f) => f.name) };
+  }
+
+  /** The LLVM IR of a unit: {ok, text, errors}. raw: before any optimization pass. fn: only that function (mangled or demangled name or address). */
+  async emitIR(source, { raw = false, fn = null, ...opts } = {}) {
+    const c = await this.compile(source, { ...opts, emit: raw ? 'ir-raw' : 'ir' });
+    if (!c.ok) return c;
+    if (!fn) return c;
+    const name = this.target ? (() => { try { return this.target.resolveFunction(fn).name; } catch { return fn; } })() : fn;
+    const f = irFunction(c.text, name) || irFunction(c.text, name.replace(/^_/, ''));
+    return f ? { ...c, text: f, module: c.text } : { ok: false, errors: `no definition of ${name} in the IR (it was inlined everywhere, or the name differs). Defined: ${irDefined(c.text).slice(0, 20).join(', ')}`, module: c.text };
+  }
+
+  /** Compile LLVM IR alone and compare functions like check. opt: run the -O3 pipeline on it first (else codegen only). */
+  checkIR(ll, fnRefs = [], { opt = false, ...opts } = {}) { return this.check(ll, fnRefs, { ...opts, input: 'ir', irOpt: opt }); }
+
+  /** The function after a named pass (IR or machine IR), from -print-after-all: {ok, text, passes}. */
+  async afterPass(source, fn, pass, opts = {}) {
+    const name = (() => { try { return this.target.resolveFunction(fn).name; } catch { return fn; } })().replace(/^_/, '');
+    const c = await this.compile(source, { ...opts, extra: [...(opts.extra || []), '-mllvm', '-print-after-all', '-mllvm', '-filter-print-funcs=' + name] });
+    if (!c.ok) return { ok: false, errors: c.errors };
+    const all = c.stderr || c.errors || ''; const passes = passNames(all);
+    if (!pass) return { ok: true, text: '', passes };
+    const t = passDump(all, pass); return t ? { ok: true, text: t, passes } : { ok: false, errors: `no dump after "${pass}". Passes run on it: ${passes.join(', ')}`, passes };
+  }
+
+  /** Our compile of one function next to the target's, as instruction arrays, for the lab's reports. */
+  async pair(source, fn, opts = {}) {
+    const r = await this.check(source, [fn], { ...opts, keepIns: true });
+    if (!r.ok) return { ok: false, errors: r.errors };
+    const x = r.results[0]; if (!x || x.missing) return { ok: false, errors: `${fn} is not in the object.` };
+    return { ok: true, target: x.ti, mine: x.mi, result: x };
   }
 }
 
 export { Target, ObjectFile, report, diagnose };
+export * as lab from './lab.js';
