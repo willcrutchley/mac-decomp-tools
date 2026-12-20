@@ -168,12 +168,12 @@ function wsEnv() {
     // Export: build in steps with visible progress, then a Save button. Safari only downloads or shares from a tap,
     // and the build takes longer than a tap lasts, so the file is offered on a second tap.
     exportState: () => S.exportJob || null,
-    exportAll: async () => {
+    exportAll: async (pages = false) => {
       if (S.exportJob?.state === 'building') return;
       const job = S.exportJob = { state: 'building', label: 'Starting…', f: 0 }; toast('Preparing the export…'); drawSheet();
       let last = 0;
       try {
-        const bytes = await buildExport({ claims: WB.claims, verbs: verbs(), units: env.units, familyOf, fnRefOf: env.fnRef, project: S.project, onProgress: (l, f) => { job.label = l || job.label; job.f = f; if (Date.now() - last > 300) { last = Date.now(); drawSheet(); } } });
+        const bytes = await buildExport({ claims: WB.claims, verbs: verbs(), units: env.units, familyOf, fnRefOf: env.fnRef, project: S.project, pages, onProgress: (l, f) => { job.label = l || job.label; job.f = f; if (Date.now() - last > 300) { last = Date.now(); drawSheet(); } } });
         job.name = `boundless-workbench-${new Date().toISOString().slice(0, 10)}.zip`; job.file = new File([bytes], job.name, { type: 'application/zip' }); job.size = bytes.length; job.state = 'ready';
         toast(`Export ready (${(bytes.length / 1024).toFixed(0)} KB): tap Save.`);
       } catch (e) { job.state = 'failed'; job.error = e.message; toast('Export failed: ' + e.message); }

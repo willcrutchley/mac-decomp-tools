@@ -120,5 +120,7 @@ async function assertThrows(fn, m) { try { await fn(); ok(false, m); } catch { o
   ok(bad === 0, `every game function's reference resolves back to it (${n} checked, ${bad} failed)`); }
 // export: claims, activity, matched sources and pages, and it finishes promptly
 { const { buildExport } = await import('../src/wb/export.js'); const { familyOf } = await import('../src/doctools.js'); const t0 = Date.now();
-  const zip = await buildExport({ claims, verbs: V, units: V._wb.units, familyOf, fnRefOf: V._wb.fnRefOf, project });
+  const quick = await buildExport({ claims, verbs: V, units: V._wb.units, familyOf, fnRefOf: V._wb.fnRefOf, project }); const tq = Date.now() - t0;
+  ok(/claims\.jsonl/.test(new TextDecoder('latin1').decode(quick)) && tq < 1000, `export (data only): ${quick.length} bytes in ${tq} ms`);
+  const zip = await buildExport({ claims, verbs: V, units: V._wb.units, familyOf, fnRefOf: V._wb.fnRefOf, project, pages: true });
   const names = new TextDecoder('latin1').decode(zip); ok(/claims\.jsonl/.test(names) && /sources\/.*GetWantedItem\.cpp/.test(names) && /types\/BuyingPlinthScreen\.md/.test(names) && Date.now() - t0 < 30000, `export: claims, matched sources and type pages (${zip.length} bytes, ${Date.now() - t0} ms)`); }
