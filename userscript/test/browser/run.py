@@ -14,7 +14,7 @@ if os.environ.get('ARENA_HTML'): PAGE = open(os.environ['ARENA_HTML']).read()
 URL = os.environ.get('ARENA_URL', 'https://arena.ai/c/test')
 def route(r):
     u = r.request.url
-    if 'releases/download/wasm-clang/' in u or 'github.io/mac-decomp-tools/engine/' in u:
+    if 'releases/download/wasm-clang/' in u or 'releases/download/engine/' in u or 'github.io/mac-decomp-tools/engine/' in u:
         name = u.split('/')[-1].split('?')[0]
         return r.fulfill(path=os.path.join(EF, name), headers={'access-control-allow-origin': '*'})
     if u.startswith('https://arena.ai/'):

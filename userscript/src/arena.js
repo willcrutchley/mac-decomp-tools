@@ -24,7 +24,14 @@ const EDITOR_SEL = [
   'textarea:not([readonly]):not([disabled])',
 ].join(',');
 
+// the message box, remembered for a moment: one scan asks for it several times
+let edMemo = null, edAt = 0;
 export function findEditor() {
+  const now = performance.now();
+  if (now - edAt < 400 && (edMemo === null || edMemo.isConnected)) return edMemo;
+  edAt = now; return (edMemo = findEditorNow());
+}
+function findEditorNow() {
   const all = [...document.querySelectorAll(EDITOR_SEL)].filter((e) => usable(e) && !isOurs(e) && !e.closest('[role="dialog"],.grecaptcha-badge'));
   if (!all.length) return null;
   const pm = all.filter((e) => e.classList.contains('ProseMirror'));
@@ -336,23 +343,37 @@ export function codeLang(pre) {
 
 const shown = (el) => { const p = el?.parentElement; return !p || p.getClientRects().length > 0; };
 
-/** Sort elements top-to-bottom, left-to-right. */
+/**
+ * Sort elements top-to-bottom, left-to-right. The transcript is in document order unless Arena lays it out
+ * reversed, so: the order of the document, reversed when two elements' places on screen say it runs backwards.
+ * (Measuring every element forced a layout of the whole chat on every scan.)
+ */
 export function sortChrono(list, get = (x) => x) {
-  const pos = new Map(list.map((x, i) => { const r = get(x).getBoundingClientRect(); return [x, [r.top, r.left, i]]; }));
-  return list.slice().sort((a, b) => { const p = pos.get(a), q = pos.get(b); return p[0] - q[0] || p[1] - q[1] || p[2] - q[2]; });
+  if (list.length < 2) return list.slice();
+  const doc = list.slice().sort((a, b) => { const x = get(a), y = get(b); if (x === y) return 0; const p = x.compareDocumentPosition(y); return p & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : p & Node.DOCUMENT_POSITION_PRECEDING ? 1 : 0; });
+  const ra = get(doc[0]).getBoundingClientRect(), rb = get(doc[doc.length - 1]).getBoundingClientRect();
+  return ra.height && rb.height && ra.top > rb.top ? doc.reverse() : doc;
 }
 
-/** All code blocks in model replies, in order: [{el, text, lang}]. */
+/** All code blocks in model replies, in order: [{el, text, lang}]. Blocks of earlier messages are read once:
+ * only the newest message can still be streaming. */
+const blockMemo = new WeakMap();
 export function codeBlocks() {
   const ed = findEditor();
+  const msgs = document.querySelectorAll(MSG_SEL); const last = msgs[msgs.length - 1] || null;
   const seen = new Set(), out = [];
   for (const pre of document.querySelectorAll('pre')) {
     if (isOurs(pre) || (ed && (ed.contains(pre) || pre.contains(ed)))) continue;
     const o = outerPre(pre);
     if (seen.has(o)) continue;
     seen.add(o);
-    if (inUserMessage(o) || !shown(o)) continue;
-    out.push({ el: o, text: codeText(o), lang: codeLang(o) });
+    const m = blockMemo.get(o);
+    const settled = m && last && !last.contains(o);
+    if (settled) { if (m.skip) continue; out.push({ el: o, text: m.text, lang: m.lang }); continue; }
+    const skip = inUserMessage(o) || !shown(o);
+    const text = skip ? '' : codeText(o), lang = skip ? '' : codeLang(o);
+    blockMemo.set(o, { skip, text, lang });
+    if (!skip) out.push({ el: o, text, lang });
   }
   return sortChrono(out, (x) => x.el);
 }
@@ -423,24 +444,22 @@ export const isConversation = (p = chatPath()) => /^\/(c|agent)\/[\w-]{6,}$/.tes
 const TASK_PROMPT = /^\s*Was this task successful\?\s*$/;
 /** The prompt's container (the smallest ancestor holding the question and its buttons), or null. */
 export function findTaskPrompt() {
-  const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  for (let n = w.nextNode(); n; n = w.nextNode()) {
-    if (!TASK_PROMPT.test(n.nodeValue || '')) continue;
-    let el = n.parentElement;
-    for (let i = 0; el && i < 6; i++, el = el.parentElement) {
-      // never take in the message box: a container holding an input is the page, not the prompt
+  // from its "Keep working" button (a few hundred buttons) rather than every text node of the chat
+  for (const b of document.querySelectorAll('button')) {
+    if (!/^\s*keep working\s*$/i.test(b.textContent || '') || isOurs(b)) continue;
+    let el = b.parentElement;
+    for (let i = 0; el && i < 7; i++, el = el.parentElement) {
       if (el.querySelector('textarea, input, [contenteditable]:not([contenteditable="false"])')) break;
-      const btns = [...el.querySelectorAll('button')];
-      if (btns.some((b) => /keep working/i.test(b.textContent || ''))) return { box: el, keep: btns.find((b) => /keep working/i.test(b.textContent || '')) };
+      if (/Was this task successful\?/.test(el.textContent || '')) return { box: el, keep: b };
     }
   }
   return null;
 }
 /** Arena swaps its message box for this prompt, so hiding it hides the box. Answer "Keep working" instead (never Yes/No). */
-let lastKeep = 0;
+let lastKeep = 0, undoneHiding = false;
 export function hideTaskPrompt() {
-  // undo hiding done by earlier builds: only elements that are (or hold) the prompt
-  for (const el of document.querySelectorAll('[data-dc-hidden]')) {
+  // undo hiding done by earlier builds: only elements that are (or hold) the prompt (once a page)
+  if (!undoneHiding) for (const el of (undoneHiding = true, document.querySelectorAll('[data-dc-hidden]'))) {
     if (/Was this task successful\?/.test(el.textContent || '') && el.querySelectorAll('button').length <= 5) { el.removeAttribute('data-dc-hidden'); el.style.removeProperty('display'); }
   }
   const p = findTaskPrompt();
@@ -458,6 +477,11 @@ export async function dismissTaskPrompt() {
 
 // ---- the transcript as messages (Arena gives each one a stable data-chat-message-id) ----
 const MSG_SEL = '[data-agent-transcript-message],[data-chat-message-id]';
+/** A cheap fingerprint of the transcript: how many messages, the newest one's id and length. */
+export function transcriptSig() {
+  const ms = document.querySelectorAll(MSG_SEL); const last = ms[ms.length - 1];
+  return ms.length ? `${ms.length}|${last.getAttribute('data-chat-message-id') || last.id}|${(last.textContent || '').length}` : '';
+}
 /** The message element containing el, or null. */
 export const messageOf = (el) => el?.closest?.(MSG_SEL) || null;
 /** Messages in order: [{el, id, user, text}]. Empty when Arena's layout has no message ids. */

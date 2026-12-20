@@ -63,7 +63,11 @@ const loadKit = (p) => JSON.parse(fs.readFileSync(kitPath(p), 'utf8'));
 function headersOf(kit) {
   const h = { ...(kit.headers || {}) };
   const walk = (d, p = '') => { if (!fs.existsSync(d)) return; for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.isDirectory()) walk(path.join(d, e.name), p + e.name + '/'); else h[p + e.name] = fs.readFileSync(path.join(d, e.name), 'utf8'); } };
-  walk('include'); return h;
+  walk('include');
+  // headers edited here and not in the kit: the device has the kit's, so its score will differ until they are sent
+  const changed = Object.keys(h).filter((n) => kit.headers?.[n] !== h[n]);
+  if (changed.length && !headersOf.told) { headersOf.told = true; console.log(`note: ${changed.length} header${changed.length === 1 ? '' : 's'} differ from the kit (${changed.slice(0, 4).join(', ')}${changed.length > 4 ? '…' : ''}). The device scores with its own: send each with \`write unit:<name> header\` before your \`check\`, or the scores will not agree.`); }
+  return h;
 }
 
 function kitInfo(args) {

@@ -77,44 +77,57 @@ export class FingerprintIndex {
     return this._finish();
   }
   /** What to keep on the device: signatures, exact keys and the recurring blocks (the rest is rebuilt from them). */
-  toStore() { return { v: 1, n: this.fns.length, H: this.H, sig: this.sig, exact: this.exactKey, idioms: [...this.idioms].filter(([, e]) => e.fns.size >= 4).map(([k, e]) => [k, e.n, e.len, [...e.fns], e.sample]) }; }
+  toStore() { return { v: 2, n: this.fns.length, H: this.H, sig: this.sig, exact: this.exactKey, idioms: this.idiomTable }; }
   static fromStore(fns, d) {
-    const ix = new FingerprintIndex(); if (!d || d.v !== 1 || d.n !== fns.length || d.H !== ix.H) return null;
+    const ix = new FingerprintIndex(); if (!d || d.v !== 2 || d.n !== fns.length || d.H !== ix.H) return null;
     ix._begin(fns); ix.sig = d.sig instanceof Uint32Array ? d.sig : new Uint32Array(d.sig); ix.exactKey = d.exact;
-    for (const [k, n, len, list, sample] of d.idioms) ix.idioms.set(k, { n, len, fns: new Set(list), sample });
-    return ix._finish();
+    ix.idiomTable = d.idioms instanceof Uint32Array ? d.idioms : new Uint32Array(d.idioms);
+    return ix._finish(true);
   }
+  // Memory: this index is built for every game function on a phone, so it holds numbers, not strings.
+  // A recurring block is known by a 32-bit hash of its shape (the text is recomputed from the function being
+  // looked at); the LSH buckets are one sorted array per band, searched by bisection.
   _begin(fns) {
     this.fns = fns; this.pos = new Map(fns.map((f, k) => [f, k]));
     this.sig = new Uint32Array(fns.length * this.H);
     this.exactKey = new Array(fns.length);
-    this.lsh = new Map();
-    this.idioms = new Map(); // block key -> {n, len, fns:Set<index>, sample:{fn, off}}
+    this._blk = new Map(); // shape hash -> slot in _bn/_bf/_bl/_blen while building
+    this._bn = []; this._bf = []; this._bl = []; this._blen = [];
   }
   _add(k, disasm, callName) {
-    const fns = this.fns;
-    {
-      const ins = disasm(fns[k]);
-      const shape = ins.map((i) => token(i, 'shape', callName));
-      const coarse = shape.map(toCoarse);
-      this.exactKey[k] = h32(ins.map((i) => (i.ref && /^(call|jmp)/.test(i.text) ? i.ref.norm : i.norm)).join('\n')) + ':' + ins.length;
-      this._minhash(k, coarse);
-      for (const [a, b] of blocks(ins)) {
-        if (b - a < 4) continue;
-        const key = shape.slice(a, b).join(' ; ');
-        let e = this.idioms.get(key);
-        if (!e) this.idioms.set(key, (e = { n: 0, len: b - a, fns: new Set(), sample: { fn: fns[k], off: ins[a].off } }));
-        e.n++; e.fns.add(k);
-      }
+    const ins = disasm(this.fns[k]);
+    const shape = ins.map((i) => token(i, 'shape', callName));
+    this.exactKey[k] = h32(ins.map((i) => (i.ref && /^(call|jmp)/.test(i.text) ? i.ref.norm : i.norm)).join('\n')) + ':' + ins.length;
+    this._minhash(k, shape.map(toCoarse));
+    for (const [a, b] of blocks(ins)) {
+      if (b - a < 4) continue;
+      const key = h32(shape.slice(a, b).join(' ; '));
+      let j = this._blk.get(key);
+      if (j === undefined) { j = this._bn.length; this._blk.set(key, j); this._bn.push(0); this._bf.push(0); this._bl.push(-1); this._blen.push(b - a); }
+      this._bn[j]++; if (this._bl[j] !== k) { this._bl[j] = k; this._bf[j]++; }
     }
   }
-  _finish() {
-    const fns = this.fns;
-    for (let k = 0; k < fns.length; k++) for (let b = 0; b < this.bands; b++) {
-      const key = this._band(k, b); let a = this.lsh.get(key); if (!a) this.lsh.set(key, (a = [])); a.push(k);
+  _finish(loaded = false) {
+    const fns = this.fns, n = fns.length;
+    if (!loaded) {
+      // keep the blocks found in 4 functions or more: [hash, occurrences, length, functions] per block
+      const keep = []; for (const [key, j] of this._blk) if (this._bf[j] >= 4) keep.push(key, this._bn[j], this._blen[j], this._bf[j]);
+      this.idiomTable = Uint32Array.from(keep);
     }
-    this.groups = new Map();
-    this.exactKey.forEach((key, k) => { let g = this.groups.get(key); if (!g) this.groups.set(key, (g = [])); g.push(k); });
+    this._blk = this._bn = this._bf = this._bl = this._blen = null;
+    this.idioms = new Map(); const T = this.idiomTable;
+    for (let i = 0; i < T.length; i += 4) this.idioms.set(T[i], i);
+    // LSH: per band, the functions sorted by that band's hash
+    this.bandHash = []; this.bandFn = [];
+    const h = new Uint32Array(n);
+    for (let b = 0; b < this.bands; b++) {
+      for (let k = 0; k < n; k++) h[k] = this._band(k, b);
+      const order = Uint32Array.from({ length: n }, (_, k) => k).sort((x, y) => h[x] - h[y] || x - y);
+      this.bandFn.push(order); this.bandHash.push(Uint32Array.from(order, (k) => h[k]));
+    }
+    // twins: only keys shared by two functions or more get a list
+    const first = new Map(); this.groups = new Map();
+    this.exactKey.forEach((key, k) => { const g = this.groups.get(key); if (g) g.push(k); else if (first.has(key)) this.groups.set(key, [first.get(key), k]); else first.set(key, k); });
     return this;
   }
 
@@ -126,7 +139,8 @@ export class FingerprintIndex {
     for (let j = 0; j < this.H; j++) this.sig[base + j] = 0xffffffff;
     for (const x of sh) for (let j = 0; j < this.H; j++) { const v = (Math.imul(this.A[j], x) + this.B[j]) >>> 0; if (v < this.sig[base + j]) this.sig[base + j] = v; }
   }
-  _band(k, b) { const o = k * this.H + b * this.rows; let s = b + ':'; for (let r = 0; r < this.rows; r++) s += this.sig[o + r] + ','; return s; }
+  _band(k, b) { const o = k * this.H + b * this.rows; let x = 2166136261 ^ b; for (let r = 0; r < this.rows; r++) x = Math.imul(x ^ this.sig[o + r], 16777619) ^ (x >>> 15); return x >>> 0; }
+  _bucket(b, hash) { const H = this.bandHash[b]; let lo = 0, hi = H.length; while (lo < hi) { const m = (lo + hi) >> 1; if (H[m] < hash) lo = m + 1; else hi = m; } const out = []; for (let i = lo; i < H.length && H[i] === hash; i++) out.push(this.bandFn[b][i]); return out; }
 
   similarity(a, b) { let n = 0; const oa = a * this.H, ob = b * this.H; for (let j = 0; j < this.H; j++) if (this.sig[oa + j] === this.sig[ob + j]) n++; return n / this.H; }
 
@@ -134,12 +148,12 @@ export class FingerprintIndex {
   near(fn, { min = 0.5, limit = 10 } = {}) {
     const k = this.pos.get(fn); if (k == null) return [];
     const c = new Set();
-    for (let b = 0; b < this.bands; b++) for (const x of this.lsh.get(this._band(k, b)) || []) if (x !== k) c.add(x);
+    for (let b = 0; b < this.bands; b++) for (const x of this._bucket(b, this._band(k, b))) if (x !== k) c.add(x);
     return [...c].map((x) => ({ fn: this.fns[x], sim: this.similarity(k, x) })).filter((r) => r.sim >= min).sort((a, b) => b.sim - a.sim || a.fn.addr - b.fn.addr).slice(0, limit);
   }
 
   /** Functions whose normalised body is identical to fn's (same code, different names or addresses). */
-  twins(fn) { const k = this.pos.get(fn); if (k == null) return []; return this.groups.get(this.exactKey[k]).filter((x) => x !== k).map((x) => this.fns[x]); }
+  twins(fn) { const k = this.pos.get(fn); if (k == null) return []; return (this.groups.get(this.exactKey[k]) || []).filter((x) => x !== k).map((x) => this.fns[x]); }
 
   /** Recurring blocks (idioms) that occur in fn: [{key, n, fns, len}], most common first. */
   idiomsIn(fn, disasm, callName = (n) => n, { min = 10 } = {}) {
@@ -147,14 +161,14 @@ export class FingerprintIndex {
     for (const [a, b] of blocks(ins)) {
       if (b - a < 4) continue;
       const key = ins.slice(a, b).map((i) => token(i, 'shape', callName)).join(' ; ');
-      const e = this.idioms.get(key);
-      if (e && e.fns.size >= min) { const o = out.get(key) || { key, n: e.n, fns: e.fns.size, len: e.len, at: [] }; o.at.push(ins[a].off); out.set(key, o); }
+      const at = this.idioms.get(h32(key)); const T = this.idiomTable;
+      if (at !== undefined && T[at + 3] >= min) { const o = out.get(key) || { key, n: T[at + 1], fns: T[at + 3], len: T[at + 2], at: [] }; o.at.push(ins[a].off); out.set(key, o); }
     }
     return [...out.values()].sort((a, b) => b.fns - a.fns);
   }
 
   stats() {
     const dup = [...this.groups.values()].filter((g) => g.length > 1);
-    return { functions: this.fns.length, twinGroups: dup.length, twinFunctions: dup.reduce((a, g) => a + g.length, 0), idioms: [...this.idioms.values()].filter((e) => e.fns.size >= 10).length };
+    return { functions: this.fns.length, twinGroups: dup.length, twinFunctions: dup.reduce((a, g) => a + g.length, 0), idioms: [...this.idioms.values()].filter((at) => this.idiomTable[at + 3] >= 10).length };
   }
 }

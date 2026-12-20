@@ -158,7 +158,7 @@ References: \`kind:name\` plus a position: \`fn:Class::Method\`, \`fn:0xf00530\`
 ## Your sandbox: iterate there, record here
 Your bash tool can run the device's compiler. \`look <fn|unit> kit\` attaches a kit (the target's instructions for those functions, the project headers, the best sources so far) to the results; then, in bash:
 \`curl -sLO https://raw.githubusercontent.com/willcrutchley/mac-decomp-tools/main/cli/mdt.mjs && node mdt.mjs setup && node mdt.mjs kit\`
-\`node mdt.mjs check src.cpp\` scores exactly as the device does, in about a second, with sweeps; \`node mdt.mjs dis <fn>\` lists the target. Loop and script there as much as you like within one reply (generate variants, read the first difference, adjust), then send the winner with \`check\` here: only the device records a match, and your claims go through \`say\`.
+\`node mdt.mjs check src.cpp\` scores exactly as the device does, in about a second, with sweeps; \`node mdt.mjs dis <fn>\` lists the target. Loop and script there as much as you like within one reply (generate variants, read the first difference, adjust), then send the winner with \`check\` here: only the device records a match, and your claims go through \`say\`. Only mdt agrees with the device: any other clang (apt, pip, your own build) is a different compiler, and its scores mean nothing here. If mdt and the device disagree, your inputs differ: usually a header you edited in ./include but did not send with \`write unit:X.h header\` before the \`check\`.
 
 ## Matching
 - **One source = one real .cpp**: its \`#include\`s, then its functions in address order (\`look unit:X functions\`). Headers mirror the real ones; inline and template code goes in headers. Calls to code you have not written need only a declaration.

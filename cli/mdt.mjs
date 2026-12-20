@@ -21597,12 +21597,18 @@ var Engine = class {
       w.onerror = (e) => {
         for (const p of pending.values()) p({ error: "worker failed: " + (e.message || "error") });
         pending.clear();
-        this._w = null;
-        this._wDead = true;
       };
       const sent = { sys: /* @__PURE__ */ new Set(), mod: /* @__PURE__ */ new Map() };
       const self = this;
+      let runs = 0;
       this._w = {
+        w,
+        get busy() {
+          return pending.size > 0;
+        },
+        get runs() {
+          return runs;
+        },
         async run(compiler, mod, files, args) {
           const key = compiler || "default";
           if (!sent.sys.has("default")) {
@@ -21621,6 +21627,7 @@ var Engine = class {
             sent.mod.set(key, mod);
           }
           const id = ++seq;
+          runs++;
           return new Promise((res) => {
             pending.set(id, res);
             w.postMessage({ t: "run", id, mod: key, sys: key, files, args });
@@ -21636,6 +21643,31 @@ var Engine = class {
     }
     return this._w;
   }
+  /**
+   * End the worker: every WebAssembly memory its compiles left behind goes with it at once. Each compile
+   * instantiates clang afresh with a memory of hundreds of MB; garbage collection frees them late, and on an
+   * iPhone a sweep's worth of them is enough for Safari to close the tab. The next compile starts a new worker.
+   */
+  _retire() {
+    clearTimeout(this._wIdle);
+    if (this._w?.w) {
+      try {
+        this._w.w.terminate();
+      } catch {
+      }
+    }
+    this._w = void 0;
+  }
+  _afterRun() {
+    const W = this._w;
+    if (!W || W.busy) return;
+    if (W.runs >= (this.workerRuns || 4)) this._retire();
+    else {
+      clearTimeout(this._wIdle);
+      this._wIdle = setTimeout(() => this._retire(), 3e4);
+      this._wIdle.unref?.();
+    }
+  }
   compilers() {
     return ["default", ...Object.keys(this.extraCompilers)];
   }
@@ -21650,7 +21682,7 @@ var Engine = class {
     clearTimeout(this._clangIdle);
     this._clangIdle = setTimeout(() => {
       this.clang = null;
-      this._w?.drop("default");
+      this._retire();
     }, 12e4);
     this._clangIdle.unref?.();
   }
@@ -21726,11 +21758,17 @@ var Engine = class {
     if (!W) for (const [n, t] of Object.entries(COMPAT_HEADERS)) files["/sys/sdk/usr/include/" + n] = t;
     for (const [n, t] of Object.entries(headers)) files["/proj/include/" + n.replace(/^\/+/, "")] = t;
     const run = async (use) => {
-      if (W && !this._wDead) {
-        const x = await W.run(compiler, mod, files, use);
+      for (let w = W; w && (this._wFails || 0) < 3; w = this._worker()) {
+        const x = await w.run(compiler, mod, files, use);
+        this._afterRun();
         if (!x.error) return x;
-        this._w = null;
-        this._wDead = true;
+        if (/lacks/.test(x.error)) {
+          this._retire();
+          continue;
+        }
+        if ((this._wFails || 0) >= 3) break;
+        this._retire();
+        this._wFails = (this._wFails || 0) + 1;
       }
       const s2 = await this._compilerSys(compiler);
       const fs2 = { ...files };
@@ -21874,7 +21912,7 @@ function untar(u8, prefix = "") {
 var permutations = (xs) => xs.length <= 1 ? [xs] : xs.flatMap((x, i) => permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p]));
 var splitTop = (s, sep) => {
   const out = [];
-  let d = 0, cur = "";
+  let d = 0, p = 0, cur = "";
   for (let i = 0; i < s.length; i++) {
     if (s.startsWith("{{", i)) {
       d++;
@@ -21888,18 +21926,25 @@ var splitTop = (s, sep) => {
       i++;
       continue;
     }
-    if (!d && s.startsWith(sep, i)) {
+    const c = s[i];
+    if (sep === "||") {
+      if ("([{".includes(c)) p++;
+      else if (")]}".includes(c) && p > 0) p--;
+    }
+    if (!d && !p && s.startsWith(sep, i)) {
       out.push(cur);
       cur = "";
       i += sep.length - 1;
       continue;
     }
-    cur += s[i];
+    cur += c;
   }
   out.push(cur);
   return out;
 };
+var unescapeMd = (src) => /\\[{}|]/.test(src) && /(\{|\\\{){2}/.test(src) ? src.replace(/\\([{}|])/g, "$1") : src;
 function parseSweep(src, base = 0) {
+  src = unescapeMd(src);
   const parts = [];
   const axes = [];
   let last = 0;
@@ -22069,6 +22114,11 @@ function headersOf(kit) {
     }
   };
   walk("include");
+  const changed = Object.keys(h).filter((n) => kit.headers?.[n] !== h[n]);
+  if (changed.length && !headersOf.told) {
+    headersOf.told = true;
+    console.log(`note: ${changed.length} header${changed.length === 1 ? "" : "s"} differ from the kit (${changed.slice(0, 4).join(", ")}${changed.length > 4 ? "\u2026" : ""}). The device scores with its own: send each with \`write unit:<name> header\` before your \`check\`, or the scores will not agree.`);
+  }
   return h;
 }
 function kitInfo(args) {

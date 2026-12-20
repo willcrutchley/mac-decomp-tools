@@ -11,7 +11,7 @@ import { permute } from '../../engine/src/permute.js';
 import { slicer } from '../../engine/src/yieldnow.js';
 import { inferFieldTypes, inferFieldTypesAsync, fieldTypesOf, sizesFromRuns, prototype } from '../../engine/src/typeflow.js';
 import { atlasText, depsText, callTreeText, flowText, hotText, glossaryText, tourText, familyOf, vtableMatrixText, fieldMapText, cfgText, wireText, mdDoc } from './doctools.js';
-import { kvGet, kvSet } from './store.js';
+import { kvGet, kvSet, kvDel } from './store.js';
 import { PAGER } from './protocol.js';
 import { LIBS, libById, classifyAll, classify, CATEGORY, libManifest, libReproduced, LIB_INCLUDE, libHeaderIndex, COMPILERS } from './libs.js';
 import { interfaceFor, protocolFor } from '../../engine/src/objc.js';
@@ -139,7 +139,7 @@ export function makeTools(ctx) {
     const t = T(); if (t.fpIndex) return t.fpIndex;
     return (t.fpBuilding ||= (async () => {
       // kept on the device once built: a later session loads it in a moment
-      const key = 'fpx1:' + (t.sha || ctx.project.binary?.sha); const fns = gameFns();
+      const key = 'fpx2:' + (t.sha || ctx.project.binary?.sha); const fns = gameFns(); kvDel('fpx1:' + (t.sha || ctx.project.binary?.sha)).catch(() => {}); // the old, larger format
       const stored = await kvGet(key).catch(() => null); const ix = stored && FingerprintIndex.fromStore(fns, stored);
       if (ix) { t.fpIndex = ix; return ix; }
       ctx.onProgress?.('Fingerprinting game functions…', 0.05);

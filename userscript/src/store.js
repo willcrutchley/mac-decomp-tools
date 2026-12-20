@@ -59,6 +59,7 @@ export const DEFAULT_SETTINGS = {
   freshChatChars: 320000, // about 90k tokens of history
   fold: true, // fold harness messages in the transcript
   hideTaskPrompt: true, // hide Arena's 'Was this task successful? Yes / No / Keep working' prompt
+  lightChat: true, // skip laying out and painting chat messages that are off screen
   keepAwake: true, // keep the screen on while the automatic loop is running (iOS stops pages when it locks)
 };
 
@@ -72,7 +73,7 @@ export class Project {
     this.id = data.id || 'p' + Math.random().toString(36).slice(2, 8);
     this.fns = data.fns || {};
     this.headers = data.headers || {};
-    this.ran = data.ran || {};
+    this.ran = data.ran || {}; this.pruneRan();
     this.auto = data.auto || {}; // per AI message id: {nudged, resent, at}: what the auto loop already did for it
     this.binary = data.binary || null; // {name, size, sha}
     this.images = data.images || [];
@@ -85,7 +86,22 @@ export class Project {
     this.heldResults = data.heldResults || null; // the lead's results, held while it is paused
     this.actorImage = data.actorImage || {}; // each agent's active image (`image <name>`)
   }
+  /**
+   * `ran` marks every block ever run, so none runs twice; only the newest keep their full outputs (for a
+   * card's results and a resend). Unbounded, it reached tens of MB in a long session, copied whole on every
+   * save: memory and time enough for Safari to close the tab.
+   */
+  pruneRan(keepFull = 24, keepMarks = 3000) {
+    const ks = Object.keys(this.ran); if (ks.length <= keepFull) return;
+    ks.sort((a, b) => (this.ran[b]?.at || 0) - (this.ran[a]?.at || 0));
+    ks.forEach((k, i) => {
+      const r = this.ran[k];
+      if (i >= keepMarks) delete this.ran[k];
+      else if (i >= keepFull && r?.results && !r.slim) this.ran[k] = { at: r.at, slim: true, results: r.results.map((x) => ({ tool: x.tool, args: (x.args || '').slice(0, 120), summary: x.summary, error: x.error ? String(x.error).slice(0, 200) : undefined })) };
+    });
+  }
   toJSON() {
+    this.pruneRan();
     return { id: this.id, fns: this.fns, headers: this.headers, ran: this.ran, binary: this.binary, images: this.images, imageFlags: this.imageFlags, log: this.log.slice(-200), autoSteps: this.autoSteps, outbox: this.outbox, leadPath: this.leadPath, leadTitled: this.leadTitled, heldResults: this.heldResults, actorImage: this.actorImage, auto: Object.fromEntries(Object.entries(this.auto).slice(-300)) };
   }
   fn(name) { return (this.fns[name] ||= {}); }

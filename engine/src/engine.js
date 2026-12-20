@@ -154,16 +154,19 @@ export class Engine {
       const url = URL.createObjectURL(new Blob([this.workerSource], { type: 'text/javascript' }));
       const w = new Worker(url); const pending = new Map(); let seq = 0;
       w.onmessage = (e) => { const p = pending.get(e.data.id); if (p) { pending.delete(e.data.id); p(e.data); } };
-      w.onerror = (e) => { for (const p of pending.values()) p({ error: 'worker failed: ' + (e.message || 'error') }); pending.clear(); this._w = null; this._wDead = true; };
+      // a worker that dies (out of memory, most likely) is replaced, not abandoned: falling back to the page's
+      // thread would put clang's memory in the tab itself, which Safari then closes
+      w.onerror = (e) => { for (const p of pending.values()) p({ error: 'worker failed: ' + (e.message || 'error') }); pending.clear(); };
       const sent = { sys: new Set(), mod: new Map() };
-      const self = this;
+      const self = this; let runs = 0;
       this._w = {
+        w, get busy() { return pending.size > 0; }, get runs() { return runs; },
         async run(compiler, mod, files, args) {
           const key = compiler || 'default';
           if (!sent.sys.has('default')) { const base = { ...self.sysFilesRaw }; for (const [n, t] of Object.entries(COMPAT_HEADERS)) base['/sys/sdk/usr/include/' + n] = t; w.postMessage({ t: 'sys', key: 'default', files: base }); sent.sys.add('default'); }
           if (key !== 'default' && !sent.sys.has(key)) { const { files: own } = await self._extraOwn(key); w.postMessage({ t: 'sys', key, base: 'default', files: own }); sent.sys.add(key); }
           if (sent.mod.get(key) !== mod) { w.postMessage({ t: 'mod', key, mod }); sent.mod.set(key, mod); }
-          const id = ++seq;
+          const id = ++seq; runs++;
           return new Promise((res) => { pending.set(id, res); w.postMessage({ t: 'run', id, mod: key, sys: key, files, args }); });
         },
         drop(key) { sent.mod.delete(key); w.postMessage({ t: 'drop', key }); },
@@ -172,13 +175,25 @@ export class Engine {
     return this._w;
   }
 
+  /**
+   * End the worker: every WebAssembly memory its compiles left behind goes with it at once. Each compile
+   * instantiates clang afresh with a memory of hundreds of MB; garbage collection frees them late, and on an
+   * iPhone a sweep's worth of them is enough for Safari to close the tab. The next compile starts a new worker.
+   */
+  _retire() { clearTimeout(this._wIdle); if (this._w?.w) { try { this._w.w.terminate(); } catch {} } this._w = undefined; }
+  _afterRun() {
+    const W = this._w; if (!W || W.busy) return;
+    if (W.runs >= (this.workerRuns || 4)) this._retire();
+    else { clearTimeout(this._wIdle); this._wIdle = setTimeout(() => this._retire(), 30000); this._wIdle.unref?.(); }
+  }
+
   compilers() { return ['default', ...Object.keys(this.extraCompilers)]; }
 
   setClang(mod) { this.clang = mod; }
   get hasCompiler() { return !!(this.clang || this.clangLoad); }
   _touchClang() {
     if (!this.clangLoad) return; clearTimeout(this._clangIdle);
-    this._clangIdle = setTimeout(() => { this.clang = null; this._w?.drop('default'); }, 120000); this._clangIdle.unref?.();
+    this._clangIdle = setTimeout(() => { this.clang = null; this._retire(); }, 120000); this._clangIdle.unref?.();
   }
   setSysFiles(files) { this.sysTree = buildTree(files); }
 
@@ -242,10 +257,13 @@ export class Engine {
     if (!W) for (const [n, t] of Object.entries(COMPAT_HEADERS)) files['/sys/sdk/usr/include/' + n] = t; // headers the sysroot lacks (the worker has them already)
     for (const [n, t] of Object.entries(headers)) files['/proj/include/' + n.replace(/^\/+/, '')] = t;
     const run = async (use) => {
-      if (W && !this._wDead) {
-        const x = await W.run(compiler, mod, files, use);
+      for (let w = W; w && (this._wFails || 0) < 3; w = this._worker()) {
+        const x = await w.run(compiler, mod, files, use);
+        this._afterRun();
         if (!x.error) return x;
-        this._w = null; this._wDead = true; // fall back to the page's thread for good
+        if (/lacks/.test(x.error)) { this._retire(); continue; }
+        if ((this._wFails || 0) >= 3) break; // three dead workers: give up on workers
+        this._retire(); this._wFails = (this._wFails || 0) + 1;
       }
       const s2 = await this._compilerSys(compiler); const fs2 = { ...files }; for (const [n, t] of Object.entries(COMPAT_HEADERS)) fs2['/sys/sdk/usr/include/' + n] ??= t;
       const r0 = await runWasi(mod, use, { root: overlay(s2.tree, fs2) });

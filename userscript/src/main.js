@@ -227,6 +227,8 @@ async function runBlocks(cards, { auto }) {
       drawCard(card);
     }
     save();
+    // older cards keep what `ran` keeps (a summary), not every output they once showed
+    { const cs = [...S.cards.values()].filter((c) => c.results); if (cs.length > 24) { S.project.pruneRan(); for (const c of A.sortChrono(cs, (x) => x.el).slice(0, -24)) c.results = S.project.ran[c.key]?.results || null; } }
   } finally {
     S.running = false;
   }
@@ -465,6 +467,10 @@ function autoRespond(last, all, now) {
 
 function foldMessages() {
   if (!S.settings.fold) return;
+  // nothing new in the transcript and every fold still in place: nothing to do (the search walks the whole chat)
+  const sig = A.transcriptSig();
+  if (sig && sig === S.foldSig && [...S.folds.keys()].every((el) => el.isConnected)) return;
+  S.foldSig = sig;
   for (const el of A.markerBubbles()) {
     let f = S.folds.get(el);
     if (!f) {
@@ -559,6 +565,9 @@ async function boot() {
   style.textContent = '[data-dc-hidden]{display:none!important}';
   document.head.append(style);
   S.settings = await loadSettings();
+  // Arena's own load in a long chat: messages off screen are neither laid out nor painted (their size is
+  // remembered), so a chat of hundreds of rounds costs about what the screenful in view costs
+  if (S.settings.lightChat !== false) style.textContent += '[data-chat-message-id],[data-agent-transcript-message]{content-visibility:auto;contain-intrinsic-size:auto 600px}';
   S.paused = false;
   S.project = await loadProject();
   SteamSession.init().catch((e) => console.error('[DC] steam init', e));
