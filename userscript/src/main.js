@@ -464,7 +464,7 @@ function foldMessages() {
   for (const el of A.markerBubbles()) {
     let f = S.folds.get(el);
     if (!f) {
-      const host = makeHost('fold');
+      const host = makeHost('fold'); host.host.style.width = '100%'; host.host.style.maxWidth = '100%'; host.host.style.minWidth = '0'; // its own width, never the raw text's
       f = { ...host, open: false, text: el.innerText || el.textContent };
       S.folds.set(el, f);
       const draw = () => f.box.replaceChildren(
@@ -484,6 +484,19 @@ function foldMessages() {
 function redrawCards() { for (const c of S.cards.values()) drawCard(c); }
 
 function drawCard(card) { return time('drawCard', drawCardNow, null, [card]); }
+/** A block's parse errors, once each: unknown verbs in one line (an old block written for the earlier tools says so, quietly). */
+function cardErrors(errors, state) {
+  if (!errors?.length) return null;
+  const unk = [], other = [];
+  for (const e of errors) { const m = /^Unknown verb "([^"]+)"/.exec(e); if (m) { if (!unk.includes(m[1])) unk.push(m[1]); } else if (!other.includes(e)) other.push(e); }
+  const old = unk.some((v) => /^(disasm|header|note|status|decompile|xrefs|struct|kb|fn|class|type|lib|libcheck|libfetch)$/i.test(v));
+  const verbs = 'look, find, sql, check, say, write, ask, todo, team, help';
+  const out = [];
+  if (unk.length) out.push(h('div.small', { style: { color: old && state === 'old' ? 'var(--muted)' : 'var(--bad)', marginTop: '4px' } }, old && state === 'old' ? `Written for the earlier tools (${unk.slice(0, 3).join(', ')}${unk.length > 3 ? '…' : ''}); not run.` : `Not commands: ${unk.slice(0, 6).join(', ')}${unk.length > 6 ? ` and ${unk.length - 6} more` : ''}. The verbs are ${verbs}.`));
+  for (const e of other.slice(0, 4)) out.push(h('div.small', { style: { color: 'var(--bad)', marginTop: '2px' } }, e));
+  if (other.length > 4) out.push(h('div.small.muted', `${other.length - 4} more`));
+  return out;
+}
 function drawCardNow(card) {
   const p = card.parsed || { cmds: [], errors: [] };
   const sig = JSON.stringify([card.state, card.current, card.results?.length, card.sent, card.open, card.raw?.length, S.progress?.f?.toFixed(2), S.engineState]);
@@ -519,7 +532,7 @@ function drawCardNow(card) {
   card.box.replaceChildren(h('div.card' + (waiting ? '.dashed' : ''),
     h('div.dchead', h('span.dcchip', 'DC'), h('span.t' + (waiting ? '.dim' : ''), title), status[0] ? h('span.st' + (status[1] ? '.' + status[1] : ''), status[0]) : null),
     card.state === 'running' && S.progress ? h('div', { style: { margin: '6px 0' } }, h('div.small.muted', S.progress.label), h('div.bar', h('i', { style: { width: Math.round(S.progress.f * 100) + '%' } }))) : null,
-    lines.length ? h('div.dccmds', lines) : null, p.errors.map((e) => h('div.small', { style: { color: 'var(--bad)' } }, e)),
+    lines.length ? h('div.dccmds', lines) : null, cardErrors(p.errors, card.state),
     body,
     actions.length ? h('div.row.end', { style: { marginTop: '6px' } }, actions) : null,
   ));

@@ -58,10 +58,36 @@ export const WB_CSS = `
 .wb .asm{font:10.5px/17px var(--mono);white-space:nowrap}
 .wb .grid8{display:grid;gap:1px 0;font-family:var(--mono)}
 .wb .pulse{animation:wbpulse 1.2s ease-out 1}@keyframes wbpulse{0%{background:rgba(242,165,65,.35)}100%{background:transparent}}
-.wb.wide .wgrid{flex:1 1 auto;display:grid;grid-template-columns:260px minmax(0,1fr) minmax(0,1.25fr);grid-template-rows:minmax(0,1fr) 150px;gap:1px;background:var(--line);min-height:0}
+.wb.wide .wgrid{flex:1 1 auto;display:grid;grid-template-columns:260px minmax(0,1fr) minmax(0,1.25fr);grid-template-rows:minmax(0,1fr) auto;gap:1px;background:var(--line);min-height:0}
 .wb.wide .wgrid>section{background:var(--p1);min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .wb.wide .wgrid>section .scroll{flex:1 1 auto;overflow:auto}
 .wb .peek{position:fixed;left:8px;right:8px;bottom:70px;max-height:60%;overflow:auto;background:var(--p2);border:1px solid var(--line2);border-radius:6px;box-shadow:0 10px 40px rgba(0,0,0,.6);z-index:5}
+
+/* ---- the earlier pages (settings, agents, assets, tasks…) in the workbench's language: panes and hairlines,
+   2–4 px corners, outlined buttons, amber only for the one action that matters */
+.wb .ws{--card:var(--p1);--raised:var(--p2);--sunk:var(--p2);--line:#1E2632;--fg:var(--tx);--text:var(--tx);--text2:var(--tx2);--muted:var(--dim);font-family:Inter,-apple-system,system-ui,sans-serif}
+.wb .ws .x-card,.wb .ws .vcard,.wb .ws .vgroup>div,.wb .ws .vmtile,.wb .ws .wsclassic .card{border-radius:4px;background:var(--p1);border:1px solid var(--line);box-shadow:none}
+.wb .ws .x-card{padding:12px;gap:8px;margin:0 0 10px}
+.wb .ws .x-head{padding:4px 0 10px}.wb .ws .x-title{font-size:17px;font-weight:600;letter-spacing:0}
+.wb .ws .x-sub{font-size:11px;color:var(--dim)}
+.wb .ws .x-icon{border-radius:4px;width:36px;height:36px}
+.wb .ws .x-sec h4,.wb .ws .wsclassic .section h3,.wb .ws h3{font:600 10.5px Inter,system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:14px 0 6px}
+.wb .ws .x-btn,.wb .ws .vbtn{height:36px;border-radius:4px;background:transparent;border:1px solid var(--line2);color:var(--tx);font-size:13px;font-weight:500;flex:0 1 auto;padding:0 14px}
+.wb .ws .x-btn.amber,.wb .ws .vbtn.amber,.wb .ws .vbtn.primary{background:transparent;border-color:var(--amb);color:var(--amb)}
+.wb .ws .x-btn.teal{background:transparent;border-color:var(--teal);color:var(--teal)}
+.wb .ws .x-btn.sm{height:32px;border-radius:4px}
+.wb .ws .x-seg,.wb .ws .vseg{border-radius:4px;background:var(--p1)}.wb .ws .x-seg button,.wb .ws .vseg button{border-radius:3px;height:32px}
+.wb .ws .vchip,.wb .ws .x-chip,.wb .ws .x-tag{border-radius:3px}
+.wb .ws .vtile{border-radius:4px}
+.wb .ws input,.wb .ws .vin,.wb .ws textarea,.wb .ws select{background:var(--p2);border:1px solid var(--line2);color:var(--tx);border-radius:4px;height:38px;padding:0 10px;font:13px Inter,system-ui,sans-serif;box-sizing:border-box;-webkit-appearance:none;appearance:none;max-width:100%}
+.wb .ws textarea{height:auto;font:12px/1.45 'JetBrains Mono',ui-monospace,monospace;padding:8px 10px}
+.wb .ws input[type=checkbox],.wb .ws input[type=radio]{-webkit-appearance:auto;appearance:auto;width:16px;height:16px;padding:0;accent-color:var(--amb)}
+.wb .ws input[type=password],.wb .ws input[type=text],.wb .ws input[type=number],.wb .ws input[type=search],.wb .ws input:not([type]){width:100%}
+.wb .ws .wsclassic button,.wb .ws button.small{height:32px;border-radius:4px;background:transparent;border:1px solid var(--line2);color:var(--tx);font:500 12.5px Inter,system-ui,sans-serif;padding:0 12px;line-height:30px;white-space:nowrap}
+.wb .ws .wsclassic button.primary,.wb .ws button.small.primary{border-color:var(--amb);color:var(--amb);background:transparent}
+.wb .ws .wsclassic button.ghost{border-color:transparent;color:var(--teal);padding:0 4px}
+.wb .ws pre{border-radius:4px;background:var(--p2);font-size:11px}
+.wb .ws .x-bar,.wb .ws .x-bar>i{border-radius:2px;height:6px}
 `;
 
 // ---------------------------------------------------------------- small pieces
@@ -161,7 +187,11 @@ function pill(env) {
     return h('div.ln', segs.map(([x, w, c]) => h('span', { style: { left: (x * 100).toFixed(0) + '%', width: (w * 100).toFixed(0) + '%', background: c } })));
   });
   let t = null;
-  return h('button.pill', { 'aria-label': 'Agents', onclick: () => env.go('trace'), ontouchstart: () => { t = setTimeout(() => { const f = env.focusRef(); if (f) env.open(f); }, 500); }, ontouchend: () => clearTimeout(t) }, lanes);
+  // nothing in the last 90 s: say so, rather than draw an empty strip
+  const busy = lanes.some((l) => l.childNodes.length);
+  const lastN = W.rounds.length ? W.rounds[W.rounds.length - 1].n : 0;
+  const label = busy ? null : h('span.m', { style: { fontSize: '10px', color: 'var(--dim)', lineHeight: '22px', display: 'block', textAlign: 'center' } }, env.S.paused ? 'paused' : lastN ? `idle · r${lastN}` : 'idle');
+  return h('button.pill', { 'aria-label': 'Agents', onclick: () => env.go('trace'), ontouchstart: () => { t = setTimeout(() => { const f = env.focusRef(); if (f) env.open(f); }, 500); }, ontouchend: () => clearTimeout(t) }, busy ? lanes : label);
 }
 export function top(env, crumb, { back = true } = {}) {
   return h('header.top', back && env.canBack() ? h('button.back', { 'aria-label': 'Back', onclick: () => env.back() }, svgi('back', 18)) : h('span', { style: { width: '6px' } }), h('div.crumb', crumb), pill(env));
@@ -220,9 +250,13 @@ export function tracePage(env) {
 }
 
 // ================================================================ EXPLORE
+let exploreTimer = null, exploreFocus = false;
 export function explorePage(env) {
   const q = env.tabState('wbq') || '';
-  const search = h('div', { style: { padding: '10px 12px', borderBottom: '1px solid var(--line)' } }, h('input.in', { value: q, placeholder: 'find: words, kind:fn, unit:…, unmatched, size:>200, or a ref', onkeydown: (ev) => { if (ev.key === 'Enter') { const v = ev.target.value.trim(); if (/^[a-z]+:\S+$/.test(v) && !/^(kind|unit|calls|size|lib):/.test(v)) env.open(v); else env.setTabState('wbq', v); } } }));
+  // results as you type (after a pause), and the field keeps focus across the redraw
+  const inp = h('input.in', { value: q, placeholder: 'find: words, kind:fn, unit:…, unmatched, size:>200, or a ref', oninput: (ev) => { clearTimeout(exploreTimer); const v = ev.target.value.trim(); exploreTimer = setTimeout(() => { exploreFocus = true; env.setTabState('wbq', v); }, 350); }, onkeydown: (ev) => { if (ev.key === 'Enter') { clearTimeout(exploreTimer); const v = ev.target.value.trim(); if (/^[a-z]+:\S+$/.test(v) && !/^(kind|calls|size):/.test(v)) env.open(v); else env.setTabState('wbq', v); } } });
+  if (exploreFocus) { exploreFocus = false; setTimeout(() => { try { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } catch {} }, 0); }
+  const search = h('div', { style: { padding: '10px 12px', borderBottom: '1px solid var(--line)' } }, inp);
   let results = null;
   if (q) {
     const r = load(env, 'find|' + q, () => env.verb('find', q));
@@ -267,7 +301,7 @@ function tourPage(env, name) {
   const s = stops[step];
   return [...head,
     h('div', { style: { padding: '10px 12px', borderBottom: '1px solid var(--line)' } }, h('div', { style: { fontSize: '13px' } }, refEl(env, s.ref)), s.note ? h('div', { style: { fontSize: '12.5px', lineHeight: 1.5, marginTop: '6px' } }, linkify(env, s.note)) : null),
-    pane('At this stop', 'tap the ref above to open it fully', verbText(env, 'card|' + s.ref, 'look', s.ref))];
+    pane('At this stop', 'tap the ref above to open it fully', cardText(env, 'card|' + s.ref, s.ref))];
 }
 export function refPage(env, ref) {
   const p = parseRef(ref);
@@ -325,7 +359,88 @@ function verbText(env, key, verb, args) {
   if (v.error) return note(v.error);
   return h('pre.m', { style: { margin: 0, padding: '8px 12px', fontSize: '11px', lineHeight: 1.45, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', color: 'var(--tx2)' } }, linkify(env, v.value.output.replace(/\n\nharness:[\s\S]*$/, '')));
 }
-function genericCard(env, r) { return [pane('Card', r.kind, verbText(env, 'card|' + r.ref, 'look', r.ref)), pane('Claims', '', claimRows(env, r.ref)), questionRows(env, r.ref).length ? pane('Questions', '', questionRows(env, r.ref)) : null]; }
+/** A `look` card drawn as a card: a header (the ref and its headline facts), then label/value rows. The agent-facing
+ *  parts are left out: claims and questions have their own panes with chips, and `more:` hints are for agents. */
+export function cardView(env, text) {
+  const lines = String(text || '').replace(/\n\nharness:[\s\S]*$/, '').split('\n'); const rows = []; let skip = false; let head = null; const facts = [];
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i]; if (!raw.trim()) continue; const ind = /^\s/.test(raw); const l = raw.trim();
+    if (!ind) skip = /^(claims|questions|more|last):/.test(l) || /^more:/.test(l);
+    if (skip) continue;
+    if (!head) { head = l; continue; }
+    const m = /^([a-z][\w ()/.-]{0,28}?):\s+(.*)$/.exec(l);
+    if (m && !/^(fn|type|unit|cmd|msg|lib|tour|page|term|q|str|idiom|tab|rec|round):/.test(l)) rows.push([m[1], m[2]]);
+    else if (ind && rows.length) rows[rows.length - 1][1] += '\n' + l;
+    else if (!rows.length) facts.push(l); else rows.push(['', l]);
+  }
+  const parts = (head || '').split(/\s{2,}/); const ref = parts[0] || ''; const name = ref.replace(/^\w+:/, '').split('::').slice(-2).join('::');
+  return h('div',
+    h('div', { style: { padding: '10px 12px 8px', borderBottom: '1px solid var(--line)' } },
+      h('div', { style: { fontSize: '15px', fontWeight: 600, color: 'var(--tx)', overflowWrap: 'anywhere' } }, name || ref),
+      h('div.m', { style: { fontSize: '11px', color: 'var(--dim)', marginTop: '2px', overflowWrap: 'anywhere' } }, linkify(env, [ref, ...parts.slice(1)].join('  '))),
+      facts.length ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '4px 12px', marginTop: '6px' } }, facts.map((x) => h('span.m', { style: { fontSize: '11px', color: 'var(--tx2)', overflowWrap: 'anywhere' } }, linkify(env, x.replace(/\s{2,}/g, '  '))))) : null),
+    rows.map(([k, v]) => h('div', { style: { display: 'grid', gridTemplateColumns: k ? '88px minmax(0,1fr)' : 'minmax(0,1fr)', gap: '10px', padding: '5px 12px', borderBottom: '1px solid var(--line)', alignItems: 'baseline' } },
+      k ? h('span', { style: { fontSize: '11px', color: 'var(--dim)' } }, k) : null,
+      h('span.m', { style: { fontSize: '11.5px', lineHeight: 1.45, color: 'var(--tx2)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }, linkify(env, v)))));
+}
+/** Code from a lens (a header, a struct): coloured, lines kept whole, scrolled sideways. The intro line before the code is prose. */
+function codeVerb(env, key, args) {
+  const v = load(env, key, () => env.verb('look', args));
+  if (!v.done) return waitNote('it'); if (v.error) return note(v.error);
+  const text = v.value.output.replace(/\n\nharness:[\s\S]*$/, ''); const k = text.search(/^(#|namespace|struct|class|\/\/)/m);
+  const intro = k > 0 ? text.slice(0, k).trim() : ''; const code = k > 0 ? text.slice(k) : text;
+  return h('div', intro ? h('div', { style: { padding: '8px 12px', fontSize: '12px', color: 'var(--tx2)', borderBottom: '1px solid var(--line)' } }, linkify(env, intro)) : null,
+    h('pre.m', { style: { margin: 0, padding: '8px 12px', fontSize: '11px', lineHeight: 1.5, whiteSpace: 'pre', overflowX: 'auto' } }, raw(cppHtml(code), 'span')));
+}
+function cardText(env, key, args) {
+  const v = load(env, key, () => env.verb('look', args));
+  if (!v.done) return waitNote('it');
+  if (v.error) return note(v.error);
+  return cardView(env, v.value.output);
+}
+/** Markdown as written by agents (pages, tours, idioms): headings, lists, code, [[ref]] links. */
+export function mdView(env, text) {
+  const out = []; let code = null; let tbl = null;
+  // a markdown table: a real table, scrolled sideways on a phone, the last column wrapping
+  const flushTbl = () => { if (!tbl) return; const [hd, ...rows] = tbl; tbl = null; const cell = (x, i, n, th) => h(th ? 'th' : 'td', { style: { textAlign: 'left', padding: '3px 8px 3px 0', borderBottom: '1px solid var(--line)', verticalAlign: 'top', whiteSpace: i === n - 1 ? 'normal' : 'nowrap', color: th ? 'var(--dim)' : 'var(--tx2)', fontWeight: th ? 500 : 400, minWidth: i === n - 1 ? '160px' : 0 } }, linkify(env, x.replace(/`/g, '')));
+    out.push(h('div', { style: { overflowX: 'auto', margin: '6px 0' } }, h('table.m', { style: { borderCollapse: 'collapse', fontSize: '11px' } }, h('tr', hd.map((x, i) => cell(x, i, hd.length, true))), rows.map((r) => h('tr', r.map((x, i) => cell(x, i, r.length, false))))))); };
+  for (const line of String(text || '').split('\n')) {
+    if (/^```/.test(line)) { if (code) { out.push(h('pre.m', { style: { margin: '6px 0', padding: '8px 10px', background: 'var(--p2)', fontSize: '11px', overflowX: 'auto' } }, raw(cppHtml(code.join('\n')), 'span'))); code = null; } else code = []; continue; }
+    if (code) { code.push(line); continue; }
+    if (/^\s*\|/.test(line)) { const cells = line.trim().replace(/^\||\|$/g, '').split('|').map((x) => x.trim()); if (!cells.every((x) => /^:?-+:?$/.test(x))) (tbl ||= []).push(cells); continue; }
+    flushTbl();
+    const hm = /^(#{1,3})\s+(.*)$/.exec(line);
+    const md = (x) => linkify(env, x.replace(/\[\[([a-z]+:[^\]]+)\]\]/g, '$1'));
+    if (hm) out.push(h('div', { style: { fontSize: hm[1].length === 1 ? '15px' : '13px', fontWeight: 600, margin: '10px 0 4px', color: 'var(--tx)' } }, md(hm[2])));
+    else if (/^\s*[-*]\s+/.test(line)) out.push(h('div', { style: { paddingLeft: '14px', textIndent: '-10px', margin: '2px 0' } }, '• ', md(line.replace(/^\s*[-*]\s+/, ''))));
+    else if (line.trim()) out.push(h('div', { style: { margin: '4px 0' } }, md(line.replace(/^[*_]+|[*_]+$/g, '').replace(/`([^`]+)`/g, '$1'))));
+  }
+  flushTbl(); if (code) out.push(h('pre.m', code.join('\n')));
+  return h('div', { style: { padding: '6px 12px 10px', fontSize: '12.5px', lineHeight: 1.55, color: 'var(--tx2)' } }, out);
+}
+/** A vtable as a table: slot, method, and whether this class overrides it. */
+function vtableView(env, r) {
+  const db = env.classDB(); if (!db) return waitNote('the class model');
+  let c = null; try { c = db.resolve(r.name.replace(/[+#].*$/, '')); } catch {}
+  const slots = c ? db.slots(c) : [];
+  if (!slots.length) return note('No vtable: the class has no virtual methods of its own.');
+  const own = slots.filter((x) => x.owner === 'own').length;
+  return pane('Vtable', `${slots.length} slots · ${own} own`, slots.map((x) => {
+    const nm = String(x.text || '').replace(/turbulenz::boundless::/g, '').replace(/std::__1::/g, 'std::');
+    const inh = /^inherited from /.test(x.owner) ? x.owner.slice(15).replace(/turbulenz::boundless::/g, '') : null;
+    return h('div', { style: { display: 'grid', gridTemplateColumns: '28px minmax(0,1fr) auto', gap: '8px', padding: '5px 12px', borderBottom: '1px solid var(--line)', alignItems: 'baseline', opacity: inh ? 0.62 : 1 } },
+      h('span.m.dim', { style: { fontSize: '10.5px' } }, String(x.i)),
+      x.fn ? refEl(env, 'fn:' + nm.replace(/\(.*$/, '').split('::').slice(-2).join('::'), nm.replace(/^[\w:~<>]*::(?=[~\w]+\()/, ''), { textAlign: 'left', whiteSpace: 'normal', overflowWrap: 'anywhere' }) : h('span.m.dim', nm),
+      h('span', { style: { fontSize: '10.5px', color: x.owner === 'own' ? 'var(--teal)' : 'var(--dim)' } }, x.owner === 'own' ? 'own' : x.owner === 'pure' ? 'pure' : inh ? inh.split('::').pop() : x.owner));
+  }));
+}
+function genericCard(env, r) {
+  // written forms (a page, a tour, an idiom) are shown as the document they are
+  const W = env.wb.claims; const form = ['page', 'tour', 'idiom'].includes(r.kind) ? W.value(r.ref, r.kind, r.kind) : null;
+  if (form) return [pane(r.kind === 'page' ? 'Page' : r.kind === 'idiom' ? 'Idiom' : 'Tour', `${form.by} · ${W.confOf(form)}`, mdView(env, form.value)), form.pattern ? pane('Pattern', 'asm lines it matches', h('pre.m', { style: { margin: 0, padding: '8px 12px', fontSize: '11px' } }, raw(asmHtml(form.pattern), 'span'))) : null, pane('Claims', '', claimRows(env, r.ref))];
+  return [pane('Card', r.kind, cardText(env, 'card|' + r.ref + '|' + W.seq, r.ref)), pane('Claims', '', claimRows(env, r.ref)), questionRows(env, r.ref).length ? pane('Questions', '', questionRows(env, r.ref)) : null];
+}
+function genericCardOld(env, r) { return [pane('Card', r.kind, verbText(env, 'card|' + r.ref, 'look', r.ref)), pane('Claims', '', claimRows(env, r.ref)), questionRows(env, r.ref).length ? pane('Questions', '', questionRows(env, r.ref)) : null]; }
 function historyOf(env, ref) {
   const h0 = env.wb.claims.touching(ref, 40); const d = (at) => new Date(at).toISOString().slice(5, 16).replace('T', ' ');
   return [pane('History', `${h0.length} events`, h0.length ? h0.map((x) => h('div', { style: { display: 'grid', gridTemplateColumns: '78px minmax(0,1fr)', gap: '8px', padding: '5px 12px', borderBottom: '1px solid var(--line)', fontSize: '11.5px' } }, h('span.m.dim', { style: { fontSize: '10.5px' } }, d(x.at)),
@@ -337,7 +452,20 @@ function fnLens(env, r, lens) {
   const t = env.target(); const f = r.obj || t.resolveFunction(r.name);
   if (lens === 'code') return codeLens(env, r, f);
   if (lens === 'graph') return graphLens(env, r, f);
-  if (lens === 'calls') return [pane('Callers', '', verbText(env, 'callers|' + r.ref, 'look', r.ref + ' callers')), pane('Callees', '', verbText(env, 'calls|' + r.ref, 'look', r.ref + ' calls'))];
+  if (lens === 'calls') {
+    // Sourcetrail's layout, stacked for a phone: who calls it, then what it calls; game code first, library calls dimmed
+    const st = (g) => env.S.project.fns[g.name]; const row = (g, extra) => { const lib = env.libOf?.(g); const s2 = st(g);
+      return h('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto auto', gap: '8px', padding: '5px 12px', borderBottom: '1px solid var(--line)', alignItems: 'baseline', opacity: lib ? 0.6 : 1 } },
+        refEl(env, env.fnRef(g), null, { textAlign: 'left', whiteSpace: 'normal', overflowWrap: 'anywhere', fontSize: '12px' }),
+        h('span.m.dim', { style: { fontSize: '10.5px' } }, lib ? lib : s2?.status === 'matched' ? '✓' : s2?.best ? Math.round(s2.best * 100) + '%' : ''),
+        h('span.m.dim', { style: { fontSize: '10.5px' } }, extra || `${g.size} B`)); };
+    let callers = env.callersOf(f);
+    if (callers == null) { const x = load(env, 'xrefs', () => env.verb('look', r.ref + ' callers')); if (x.done) callers = env.callersOf(f) || []; }
+    const seen = new Set(); const callees = []; for (const c of t.callees(f)) { const g = t.fnByName.get(c.name); if (g && !seen.has(g)) { seen.add(g); callees.push(g); } }
+    callees.sort((a, b) => !!env.libOf?.(a) - !!env.libOf?.(b));
+    return [pane('Callers', callers == null ? 'working out' : String(callers.length), callers == null ? waitNote('the call graph') : callers.length ? callers.slice(0, 40).map((g) => row(g)) : note('No direct callers: it is reached through a vtable or a function pointer.')),
+      pane('Callees', String(callees.length), callees.length ? callees.slice(0, 60).map((g) => row(g)) : note('Calls nothing.'))];
+  }
   if (lens === 'similar') {
     const stored = load(env, 'fpstored', () => env.fpStored());
     if (!env.fpReady() && !env.tabState('wantFP') && !(stored.done && stored.value)) return [pane('Similar', 'twins, lookalikes, remembered blocks', note('Finding lookalikes compares this function with all 13,000 game functions, so it first fingerprints them: about a minute on a phone, once per session. The agents’ harness does this by itself when it needs it.'), h('div', { style: { padding: '0 12px 10px' } }, h('button.btn.amb', { onclick: () => env.setTabState('wantFP', true) }, 'Fingerprint now')))];
@@ -345,7 +473,7 @@ function fnLens(env, r, lens) {
   }
   if (lens === 'history') return historyOf(env, r.ref);
   const st = env.S.project.fns[f.name];
-  return [pane('Card', `${f.size} B`, verbText(env, 'card|' + r.ref + '|' + (st?.best || 0) + '|' + env.wb.claims.seq, 'look', r.ref)),
+  return [pane('Card', `${f.size} B`, cardText(env, 'card|' + r.ref + '|' + (st?.best || 0) + '|' + env.wb.claims.seq, r.ref)),
     pane('Claims', '', claimRows(env, r.ref)), questionRows(env, r.ref).length ? pane('Questions', '', questionRows(env, r.ref)) : null,
     h('div', { style: { display: 'flex', gap: '8px', padding: '10px 12px', flexWrap: 'wrap' } }, h('button.btn', { onclick: () => env.wb.claims.pin(r.ref).then(() => env.toast('Pinned: the agent sees it at the top of its next results.')) }, 'Pin for the agent'), h('button.btn', { onclick: () => env.prompt('A note on ' + r.ref).then((v) => v && env.wb.claims.note(r.ref, v).then(() => env.redraw())) }, 'Note'), h('button.btn', { onclick: () => env.prompt('Ask a question about ' + r.ref).then((v) => v && env.wb.claims.ask(r.ref, v, 'user').then(() => env.redraw())) }, 'Ask'))];
 }
@@ -399,10 +527,10 @@ function graphLens(env, r, f, { wide = false } = {}) {
 // ---------------------------------------------------------------- type lenses: ImHex pattern view
 function typeLens(env, r, lens) {
   if (lens === 'history') return historyOf(env, r.ref);
-  if (lens === 'vtable') return [pane('Vtable', '', verbText(env, 'vt|' + r.ref, 'look', r.ref + ' vtable'))];
-  if (lens === 'header') return [pane('Header', 'from the facts, or the written struct', verbText(env, 'hdr|' + r.ref + '|' + env.wb.claims.seq, 'look', r.ref + ' header'))];
+  if (lens === 'vtable') return [vtableView(env, r)];
+  if (lens === 'header') return [pane('Header', 'from the facts, or the written struct', codeVerb(env, 'hdr|' + r.ref + '|' + env.wb.claims.seq, r.ref + ' header'))];
   const B = load(env, 'bytes|' + r.ref + '|' + env.wb.claims.seq + '|' + env.typesReady(), async () => { const db = await env.classDBAsync(); const votes = await env.fieldVotesFor(env.fullType(r.name)); return bytesModel(db, votes, env.wb.claims, env.fullType(r.name), r.ref.replace(/[+#@].*$/, '')); });
-  if (lens === 'card') return [pane('Card', '', verbText(env, 'card|' + r.ref + '|' + env.wb.claims.seq, 'look', r.ref.replace(/[+#].*$/, ''))), pane('Claims', '', claimRows(env, r.ref.replace(/[+#].*$/, ''))), questionRows(env, r.ref).length ? pane('Questions', '', questionRows(env, r.ref)) : null];
+  if (lens === 'card') return [pane('Card', '', cardText(env, 'card|' + r.ref + '|' + env.wb.claims.seq, r.ref.replace(/[+#].*$/, ''))), pane('Claims', '', claimRows(env, r.ref.replace(/[+#].*$/, ''))), questionRows(env, r.ref).length ? pane('Questions', '', questionRows(env, r.ref)) : null];
   if (!B.done) return [waitNote('the layout from the code')];
   if (B.error) return [note(B.error)];
   const M = B.value; const selOff = env.tabState('fieldSel') ?? (posOffset(r.pos) ?? null);
@@ -443,21 +571,30 @@ function fieldDetail(env, r, M, off) {
 
 // ---------------------------------------------------------------- unit lenses; commands as packets (Wireshark)
 function unitLens(env, r, lens) {
-  if (lens === 'functions') return [pane('Functions', 'source order', verbText(env, 'fns|' + r.ref, 'look', r.ref + ' progress n=200'))];
+  if (lens === 'functions') {
+    const u = env.units().find((x) => x.file === r.name); const fs = u?.game || [];
+    if (!fs.length) return [pane('Functions', 'source order', verbText(env, 'fns|' + r.ref, 'look', r.ref + ' progress n=200'))];
+    const st = (g) => env.S.project.fns[g.name]; const done = fs.filter((g) => st(g)?.status === 'matched').length;
+    return [pane('Functions', `${done} of ${fs.length} matched · source order`, fs.map((g) => { const s2 = st(g); const pc = s2?.status === 'matched' ? 1 : s2?.best || 0;
+      return h('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 44px 52px', gap: '8px', padding: '5px 12px', borderBottom: '1px solid var(--line)', alignItems: 'center' } },
+        refEl(env, env.fnRef(g), (g.pretty || g.name).replace(/turbulenz::boundless::/g, '').replace(/\(.*$/, '').split('::').slice(-1)[0], { textAlign: 'left', fontSize: '12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
+        h('div', { style: { height: '4px', background: 'var(--line)', borderRadius: '2px' } }, h('div', { style: { height: '4px', width: Math.round(pc * 100) + '%', borderRadius: '2px', background: pc >= 1 ? 'var(--teal)' : 'var(--amb)' } })),
+        h('span.m', { style: { fontSize: '10.5px', textAlign: 'right', color: pc >= 1 ? 'var(--teal)' : 'var(--dim)' } }, pc >= 1 ? '✓' : pc ? Math.round(pc * 100) + '%' : `${g.size} B`)); }))];
+  }
   if (lens === 'deps') return [pane('Deps', '', verbText(env, 'deps|' + r.ref, 'look', r.ref + ' deps'))];
-  if (lens === 'doc') return [pane('Doc', 'generated from facts and claims', verbText(env, 'doc|' + r.ref + '|' + env.wb.claims.seq, 'look', r.ref + ' doc'))];
+  if (lens === 'doc') { const v = load(env, 'doc|' + r.ref + '|' + env.wb.claims.seq, () => env.verb('look', r.ref + ' doc')); return [pane('Doc', 'generated from facts and claims', !v.done ? waitNote('the page') : v.error ? note(v.error) : mdView(env, v.value.output.replace(/\n\nharness:[\s\S]*$/, '')))]; }
   if (lens === 'commands') return commandsPanes(env, r);
-  return [pane('Card', '', verbText(env, 'card|' + r.ref + '|' + env.wb.claims.seq, 'look', r.ref)), pane('Claims', '', claimRows(env, r.ref))];
+  return [pane('Card', '', cardText(env, 'card|' + r.ref + '|' + env.wb.claims.seq, r.ref)), pane('Claims', '', claimRows(env, r.ref))];
 }
-function commandsPanes(env, r) {
+function commandsPanes(env, r, want = null) {
   const t = env.target(); const all = env.commands();
   const u = env.units().find((x) => x.file === r.name); const set = new Set(u?.game || []);
   const mine = all.filter((c) => (env.callersOf(c.fn) || []).some((g) => set.has(g)));
   if (!mine.length) return [note('This file sends no client commands.')];
-  const sel = env.tabState('pktSel') || mine[0].name; const c = mine.find((x) => x.name === sel) || mine[0];
+  const sel = (want && !env.tabState('pktSel|' + want) ? want : env.tabState('pktSel')) || mine[0].name; const c = mine.find((x) => x.name === sel) || mine[0];
   const senderOf = (x) => (env.callersOf(x.fn) || []).find((g) => set.has(g));
   const plist = [h('div', { style: { display: 'grid', gridTemplateColumns: '18px 38px minmax(0,1fr) 24px', gap: '0 6px', padding: '5px 10px', font: '10px var(--mono)', color: 'var(--dim)', borderBottom: '1px solid var(--line)' } }, h('span', '#'), h('span', 'code'), h('span', 'command · sender'), h('span', 'len')),
-    mine.map((x, i) => h('button', { onclick: () => env.setTabState('pktSel', x.name), style: { display: 'grid', gridTemplateColumns: '18px 38px minmax(0,1fr) 24px', gap: '0 6px', alignItems: 'center', padding: '4px 10px', font: '11px var(--mono)', background: x === c ? 'var(--sel)' : 'rgba(242,165,65,.10)', borderBottom: '1px solid var(--line)', width: '100%' } }, h('span.dim', i + 1), h('span', { style: { color: 'var(--imm)' } }, commandCode(x) != null ? hex(commandCode(x)) : '?'), h('span', { style: { overflow: 'hidden' } }, h('span', x.name), h('br'), h('span', { style: { fontSize: '9.5px', color: 'var(--dim)' } }, (senderOf(x)?.pretty || '').replace(NS, '').replace(/\(.*$/, '').split('::').pop())), h('span.tx2', x.size)))];
+    mine.map((x, i) => h('button', { onclick: () => { if (want) env.setTabState('pktSel|' + want, '1'); env.setTabState('pktSel', x.name); }, style: { display: 'grid', gridTemplateColumns: '18px 38px minmax(0,1fr) 24px', gap: '0 6px', alignItems: 'center', padding: '4px 10px', font: '11px var(--mono)', background: x === c ? 'var(--sel)' : 'rgba(242,165,65,.10)', borderBottom: '1px solid var(--line)', width: '100%' } }, h('span.dim', i + 1), h('span', { style: { color: 'var(--imm)' } }, commandCode(x) != null ? hex(commandCode(x)) : '?'), h('span', { style: { overflow: 'hidden' } }, h('span', x.name), h('br'), h('span', { style: { fontSize: '9.5px', color: 'var(--dim)' } }, (senderOf(x)?.pretty || '').replace(NS, '').replace(/\(.*$/, '').split('::').pop())), h('span.tx2', x.size)))];
   // field tree and bytes for the selected command
   const size = c.size || 2; const parts = []; for (let o = 0; o < size;) { const hb = c.header.find((b) => b.off === o); if (hb) { parts.push({ o, n: 1, k: o === 0 ? 'kind' : 'code', v: hex(hb.val), g: 0 }); o++; continue; } const f2 = c.fields.find((x) => x.off === o); const nx = Math.min(size, ...c.fields.filter((x) => x.off > o).map((x) => x.off), ...c.header.filter((b) => b.off > o).map((b) => b.off)); parts.push({ o, n: nx - o, k: f2 ? f2.type : `bytes ${o}–${nx - 1}`, v: f2 ? `Pack<${f2.type}>` : 'not packed', g: f2 ? 1 : 2, open: !f2 }); o = nx; }
   const fsel = env.tabState('pktField'); const tr = (d, content, on, onclick) => h('button', { onclick, style: { display: 'block', width: '100%', padding: `3px 10px 3px ${10 + d * 14}px`, font: '11px var(--mono)', whiteSpace: 'pre', background: on ? 'var(--sel)' : 'transparent' } }, content);
@@ -469,8 +606,8 @@ function commandsPanes(env, r) {
 }
 function cmdLens(env, r, lens) {
   if (lens === 'senders') return [pane('Senders', '', verbText(env, 'snd|' + r.ref, 'look', r.ref + ' senders')), pane('Flow', '', verbText(env, 'flow|' + r.ref, 'look', r.ref + ' flow'))];
-  if (lens === 'bytes') { const c = env.commands().find((x) => x.name === r.name); const u = c && env.units().find((x) => x.game.includes(env.callersOf(c.fn)?.[0])); return u ? commandsPanes(env, { name: u.file, ref: 'unit:' + u.file }) : [pane('Bytes', '', verbText(env, 'cb|' + r.ref, 'look', r.ref + ' bytes'))]; }
-  return [pane('Card', '', verbText(env, 'card|' + r.ref, 'look', r.ref)), pane('Claims', '', claimRows(env, r.ref))];
+  if (lens === 'bytes') { const c = env.commands().find((x) => x.name === r.name); const u = c && env.units().find((x) => x.game.includes(env.callersOf(c.fn)?.[0])); return u ? commandsPanes(env, { name: u.file, ref: 'unit:' + u.file }, r.name) : [pane('Bytes', '', verbText(env, 'cb|' + r.ref, 'look', r.ref + ' bytes'))]; }
+  return [pane('Card', '', cardText(env, 'card|' + r.ref, r.ref)), pane('Claims', '', claimRows(env, r.ref))];
 }
 
 // ================================================================ PROGRESS (decomp.dev)
@@ -501,7 +638,7 @@ export function progressPage(env) {
   const mbars = meas.map(([l, a, b, c]) => h('div', { style: { display: 'grid', gridTemplateColumns: '84px minmax(0,1fr) 100px', gap: '8px', alignItems: 'center', height: '22px', padding: '0 12px' } }, h('span.tx2', { style: { fontSize: '11.5px' } }, l), h('span', { style: { height: '6px', background: 'var(--hl)', borderRadius: '1px', overflow: 'hidden' } }, h('span', { style: { display: 'block', width: Math.max(0.4, b ? a / b * 100 : 0).toFixed(1) + '%', height: '100%', background: c } })), h('span.m.dim', { style: { fontSize: '10.5px', textAlign: 'right' } }, `${fmt(a)} / ${fmt(b)}`)));
   const saved = Object.entries(env.S.project.savedQueries || {});
   return [top(env, `Progress · ${fam}`, { back: false }),
-    h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: '12px', padding: '12px' } }, big(fmt(matched), 'functions matched'), big(tot && tot.obs ? `${Math.round(tot.typed / tot.obs * 100)}%` : '…', `${fam === 'All' ? '' : fam.toLowerCase() + ' '}fields typed by the harness`, 'var(--teal)'), big(U.done && !U.error ? fmt(U.value.length) : '…', `${fam === 'All' ? '' : fam.toLowerCase() + ' '}source files`)),
+    h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: '12px', padding: '12px' } }, big(fmt(matched), 'functions matched'), big(tot && tot.obs ? `${Math.round(tot.typed / tot.obs * 100)}%` : '—', `${fam === 'All' ? '' : fam.toLowerCase() + ' '}fields typed by the harness`, 'var(--teal)'), big(U.done && !U.error ? fmt(U.value.length) : '…', `${fam === 'All' ? '' : fam.toLowerCase() + ' '}source files`)),
     pane('Measures', fam === 'All' ? 'whole game' : `whole game · ${fam.toLowerCase()}`, h('div', { style: { padding: '6px 0' } }, mbars)), famChips,
     !want ? pane('Field types', 'whole game', note('Typing every field from call prototypes reads all 13,000 game functions: about a minute on a phone, once (it is kept on this device). Until then, files are coloured by matches.'), h('div', { style: { padding: '0 12px 10px' } }, h('button.btn.amb', { onclick: () => env.setTabState('wantTypes', true) }, 'Work it out now'))) : null,
     pane('Files by size', `colour = share of ${by === 'matched' || !want ? 'functions matched' : 'fields typed'}`, grid, h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', padding: '0 12px 10px', fontSize: '10.5px', color: 'var(--dim)' } }, '0%', h('span', { style: { flexGrow: 1, height: '6px', borderRadius: '1px', background: 'linear-gradient(90deg, rgba(67,198,172,.12), rgba(67,198,172,1))' } }), '50%+', h('button.chip', { style: { marginLeft: '8px', height: '20px' }, onclick: () => env.setTabState('progBy', by === 'matched' ? 'typed' : 'matched') }, by === 'matched' ? 'by fields' : 'by matches'))),
@@ -593,7 +730,7 @@ export function roundPage(env, id) {
 }
 export function blamePage(env, id) {
   const [subj, pred] = String(id).split('|'); const hs = env.wb.claims.history(subj).filter((c) => !pred || c.pred === pred);
-  return [top(env, [h('span.dim', 'blame › '), subj]), pane('Every claim', `${subj} ${pred || ''}`, hs.map((c) => h('div', { style: { padding: '6px 12px', borderBottom: '1px solid var(--line)', fontSize: '12px' } }, h('div', short(c.value, 200)), h('div', { style: { display: 'flex', gap: '6px', marginTop: '3px', alignItems: 'center' } }, chip(env, c), h('span.dim', { style: { fontSize: '10.5px' } }, env.wb.claims.stateOf(c) + ' · ' + new Date(c.at).toLocaleString('en-GB')), c.round ? refEl(env, c.round) : null, ...(c.ev || []).map((e) => refEl(env, e))))))];
+  return [top(env, [h('span.dim', 'blame › '), subj]), pane('Every claim', `${subj} ${pred || ''}`, hs.map((c) => h('div', { style: { padding: '8px 12px', borderBottom: '1px solid var(--line)', fontSize: '12px', minWidth: 0 } }, h('div', { style: { fontSize: '13px', color: 'var(--tx)' } }, c.pred === 'name' || c.pred === 'type' ? h('span.m', short(c.value, 200)) : short(c.value, 200)), h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '4px 8px', marginTop: '4px', alignItems: 'center', minWidth: 0 } }, chip(env, c), h('span.dim', { style: { fontSize: '10.5px' } }, env.wb.claims.stateOf(c) + ' · ' + new Date(c.at).toISOString().slice(5, 16).replace('T', ' ')), c.round ? refEl(env, c.round) : null), (c.ev || []).length ? h('div', { style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '2px', marginTop: '4px', minWidth: 0 } }, h('span.dim', { style: { fontSize: '10.5px' } }, 'evidence'), (c.ev || []).map((e) => refEl(env, e, null, { whiteSpace: 'normal', overflowWrap: 'anywhere', textAlign: 'left' }))) : null)))];
 }
 export function textPage(env, title, text) { return [top(env, title), h('pre.m', { style: { margin: 0, padding: '10px 12px', fontSize: '11px', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }, raw(cppHtml(text), 'span'))]; }
 export function attachPage(env, seq) { const c = env.wb.claims.byId.get(Number(seq)); if (!c) return [top(env, 'attachment'), note('Gone.')]; return [top(env, [h('span.dim', `${c.form} › `), c.subj]), h('div', { style: { padding: '8px 12px', display: 'flex', gap: '6px' } }, chip(env, c), refEl(env, c.subj)), h('pre.m', { style: { margin: 0, padding: '10px 12px', fontSize: '11px', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }, c.form === 'struct' || c.form === 'source' || c.form === 'header' || c.form === 'idiom' ? raw(cppHtml(String(c.value)), 'span') : linkify(env, String(c.value)))]; }
@@ -610,11 +747,13 @@ export function widePage(env, ref) {
     return [h('button', { onclick: () => env.open('unit:' + x.file), style: { display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 46px 34px', gap: '6px', alignItems: 'center', height: '22px', padding: '0 10px', font: '11px var(--mono)', width: '100%', background: sel ? 'var(--hl)' : 'transparent' } }, h('span', { style: { color: sel ? 'var(--amb)' : 'var(--tx2)', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' } }, x.file.replace(/\.(cpp|mm)$/, '')), h('span', { style: { height: '4px', background: 'var(--line2)', borderRadius: '1px', overflow: 'hidden' } }, h('span', { style: { display: 'block', width: (share * 100).toFixed(0) + '%', height: '100%', background: 'var(--teal)' } })), h('span.dim', { style: { textAlign: 'right' } }, x.fns)),
       sel ? x.unit.game.map((g) => h('button', { onclick: () => env.open(env.fnRef(g)), style: { display: 'grid', gridTemplateColumns: '8px minmax(0,1fr) 40px', gap: '6px', alignItems: 'center', height: '20px', padding: '0 10px 0 22px', font: '10.5px var(--mono)', width: '100%', background: g === f ? 'var(--sel)' : 'transparent' } }, h('span', { style: { width: '6px', height: '6px', borderRadius: '3px', boxSizing: 'border-box', background: env.S.project.fns[g.name]?.status === 'matched' ? 'var(--teal)' : g === f ? 'var(--amb)' : 'transparent', border: g === f || env.S.project.fns[g.name]?.status === 'matched' ? 0 : '1px solid var(--dim)' } }), h('span', { style: { color: g === f ? 'var(--tx)' : 'var(--tx2)', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' } }, (g.pretty || g.name).replace(/\(.*$/, '').split('::').pop()), h('span.dim', { style: { textAlign: 'right' } }, g.size))) : null]; }));
   const ph = (title, meta) => h('div.ph', { style: { height: '28px' } }, h('span', title), meta ? h('span.meta', meta) : null);
-  const mid = f ? graphLens(env, r, f, { wide: true }) : r && !r.error ? refPage(env, ref).slice(2) : env.tabState('wbq') ? explorePage(env).slice(1) : [note('Pick a file or a function on the left, or search above.')];
-  const right = f ? codeLens(env, r, f, { wide: true }) : [];
+  const mid = f ? graphLens(env, r, f, { wide: true }) : r && !r.error ? refPage(env, ref).slice(1) : env.tabState('wbq') ? explorePage(env).slice(1) : [note('Pick a file or a function on the left, or search above.')];
+  // the third column: the code for a function; the bytes beside a type's other lenses; else what happened to it
+  let right = [];
+  try { right = f ? codeLens(env, r, f, { wide: true }) : r && !r.error && r.kind === 'type' ? typeLens(env, r, (env.tabState('lens:type') || 'card') === 'bytes' ? 'fields' : 'bytes') : r && !r.error ? historyOf(env, r.ref) : []; } catch (e) { right = [note(e.message)]; }
   // the trace strip along the bottom
   const tm = tracksModel(env.wb.claims.rounds, env.wb.slices(), {}); const Wd = Math.max(600, (window.innerWidth || 1440) - 40); const sc = (Wd - 150) / tm.span; const X = (t2) => 150 + (t2 - tm.t0) * sc;
-  const strip = h('div', { style: { position: 'relative', height: '120px', margin: '4px 0' } }, tm.lanes.slice(0, 4).map((ln, i) => [h('div', { style: { position: 'absolute', left: '12px', top: (8 + i * 26) + 'px', height: '22px', display: 'flex', alignItems: 'center', fontSize: '11px', color: 'var(--tx2)' } }, ln.name), ln.slices.map((s) => h('div', { style: { position: 'absolute', left: X(s.a) + 'px', top: (10 + i * 26) + 'px', width: Math.max(2, (s.b - s.a) * sc - 1) + 'px', height: '18px', background: s.kind === 'waiting' ? 'rgba(242,165,65,.22)' : s.kind === 'model' ? '#3C4A5E' : s.kind === 'tools' ? '#2F5578' : '#38615A', borderRadius: '2px', fontSize: '10px', color: 'var(--tx)', padding: '0 5px', overflow: 'hidden', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center' } }, (s.b - s.a) * sc > 40 ? s.label : ''))]));
+  const strip = h('div', { style: { position: 'relative', height: (16 + Math.max(1, Math.min(4, tm.lanes.length)) * 26) + 'px', margin: '4px 0' } }, tm.lanes.slice(0, 4).map((ln, i) => [h('div', { style: { position: 'absolute', left: '12px', top: (8 + i * 26) + 'px', height: '22px', display: 'flex', alignItems: 'center', fontSize: '11px', color: 'var(--tx2)' } }, ln.name), ln.slices.map((s) => h('div', { style: { position: 'absolute', left: X(s.a) + 'px', top: (10 + i * 26) + 'px', width: Math.max(2, (s.b - s.a) * sc - 1) + 'px', height: '18px', background: s.kind === 'waiting' ? 'rgba(242,165,65,.22)' : s.kind === 'model' ? '#3C4A5E' : s.kind === 'tools' ? '#2F5578' : '#38615A', borderRadius: '2px', fontSize: '10px', color: 'var(--tx)', padding: '0 5px', overflow: 'hidden', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center' } }, (s.b - s.a) * sc > 40 ? s.label : ''))]));
   return [h('header.top', { style: { height: '40px' } }, env.canBack() ? h('button.back', { 'aria-label': 'Back', onclick: () => env.back() }, svgi('back', 18)) : null, h('span.m', { style: { color: 'var(--amb)', fontSize: '12px', fontWeight: 600, padding: '0 6px' } }, 'mac-decomp'), h('div.crumb', ref ? crumbOf(r?.ref || ref) : 'workbench'), h('input.in', { style: { width: '280px', height: '28px', padding: '4px 8px' }, value: env.tabState('wbq') || '', placeholder: 'find  kind:fn unmatched size:<200, or a ref', onkeydown: (ev) => { if (ev.key !== 'Enter') return; const v = ev.target.value.trim(); if (/^[a-z]+:\S+$/.test(v) && !/^(kind|unit|calls|size|lib):/.test(v)) env.open(v); else { env.setTabState('wbq', v); env.go('explore'); } } }), pill(env)),
     h('div.wgrid', h('section', ph('Units', fam), side), h('section', h('div.scroll', mid)), h('section', h('div.scroll', right)),
       h('section', { style: { gridColumn: '1 / 4' } }, ph('Trace', 'agents and the harness · last 90 s'), strip))];

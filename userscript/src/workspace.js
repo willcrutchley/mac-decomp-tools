@@ -1,3 +1,4 @@
+import { composerBox } from './arena.js';
 // The workspace panel: the launcher button, the sheet with its five sections and their page stacks (the screens
 // themselves are in ws.js and wsagents.js), and the older settings, headers and assets views it still embeds.
 // main.js owns the chat loop and the engine; it passes what the panel needs in `ctx`.
@@ -49,6 +50,8 @@ function drawLauncherNow() {
   if (!launcher) { launcher = makeHost('launcher'); document.body.append(launcher.host); }
   if (!launcher.host.isConnected) document.body.append(launcher.host);
   const ready = S.engineState === 'ready' && S.engine?.target; const round = S.project?.autoSteps;
+  // sit just above Arena's message box, never on it
+  try { const ed = composerBox?.() || null; const r = ed?.getBoundingClientRect?.(); const b = r && r.height ? Math.max(16, Math.round(window.innerHeight - r.top + 12)) : null; const want = b ? b + 'px' : ''; if (launcher.lastBottom !== want) { launcher.lastBottom = want; launcher.host.style.setProperty('--dc-launch-bottom', want || 'calc(96px + env(safe-area-inset-bottom))'); } } catch {}
   launcher.box.replaceChildren(h('button.launcher', { onclick: () => (S.sheet ? closeSheet() : openSheet()), title: 'Mac Decomp' }, h('span.dot' + (S.paused ? '.off' : ready ? '' : '.load')), h('b', 'Decomp'), round ? h('span.rd', 'round ' + round) : null));
 }
 

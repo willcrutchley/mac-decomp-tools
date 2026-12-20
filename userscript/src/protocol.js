@@ -226,6 +226,13 @@ export function foldSummary(text) {
   const heads = [...String(text).matchAll(/^###[ \t]+(\w+)[ \t]*([^\n]*)/gm)].map((m) => `${m[1]} ${m[2]}`.trim().slice(0, 50));
   const kind = (/⟦DC\s*·\s*([^·⟧]+)/.exec(text) || [])[1]?.trim() || 'message';
   if (kind === 'start') return 'Decomp session brief (tools and compiler)';
-  if (kind === 'results') return 'Tool results: ' + (heads.join(' · ') || '—');
+  if (kind === 'results') {
+    // the message as Arena shows it: headings may be rendered, so find the verbs at line starts
+    const verbs = [...String(text).matchAll(/^(?:#+\s*)?(look|find|sql|check|say|write|ask|todo|team|help)\b/gm)].map((m) => m[1]);
+    const n = new Map(); for (const v of verbs) n.set(v, (n.get(v) || 0) + 1);
+    const matched = (String(text).match(/MATCHES/g) || []).length, errs = (String(text).match(/^Error:/gm) || []).length;
+    const list = [...n].map(([v, k]) => (k > 1 ? `${v} ×${k}` : v)).join(', ');
+    return `Results${verbs.length ? ` · ${list}` : heads.length ? ' · ' + heads.join(' · ') : ''}${matched ? ` · ${matched} matched` : ''}${errs ? ` · ${errs} error${errs === 1 ? '' : 's'}` : ''}`;
+  }
   return 'Decomp: ' + kind;
 }
