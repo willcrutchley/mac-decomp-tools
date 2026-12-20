@@ -5,13 +5,21 @@
 
 const permutations = (xs) => (xs.length <= 1 ? [xs] : xs.flatMap((x, i) => permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p])));
 
+// A run of closing braces: the last pairs close open choices (as many as are open), any braces before them
+// close C++ blocks, so `{{ for (;;) { a(); }}} ` ends the choice after the block's own brace.
+// → {closes, end}: end is the index of the run's last brace.
+function braceRun(s, j, open) {
+  let n = 0; while (s[j + n] === '}') n++;
+  return { closes: Math.min(open, Math.floor(n / 2)), end: j + n - 1 };
+}
+
 // split on a separator outside nested {{ }}, and (for ||) outside ( ) [ ] and single braces, so C++'s own
 // `a || b` in a condition or a lambda stays inside its alternative
 const splitTop = (s, sep) => {
   const out = []; let d = 0, p = 0, cur = '';
   for (let i = 0; i < s.length; i++) {
     if (s.startsWith('{{', i)) { d++; cur += '{{'; i++; continue; }
-    if (s.startsWith('}}', i) && d > 0) { d--; cur += '}}'; i++; continue; }
+    if (s[i] === '}' && d > 0) { const r = braceRun(s, i, d); if (r.closes) { d -= r.closes; cur += s.slice(i, r.end + 1); i = r.end; continue; } }
     const c = s[i];
     if (sep === '||') { if ('([{'.includes(c)) p++; else if (')]}'.includes(c) && p > 0) p--; }
     if (!d && !p && s.startsWith(sep, i)) { out.push(cur); cur = ''; i += sep.length - 1; continue; }
@@ -29,7 +37,7 @@ export function parseSweep(src, base = 0) {
   const parts = []; const axes = []; let last = 0;
   for (let i = 0; i < src.length; i++) {
     if (!src.startsWith('{{', i)) continue;
-    let d = 0, j = i; for (; j < src.length; j++) { if (src.startsWith('{{', j)) { d++; j++; } else if (src.startsWith('}}', j)) { d--; j++; if (!d) break; } }
+    let d = 0, j = i; for (; j < src.length; j++) { if (src.startsWith('{{', j)) { d++; j++; } else if (src[j] === '}') { const r = braceRun(src, j, d); d -= r.closes; j = r.end; if (!d) break; } }
     if (d) throw new Error('A {{ in the source has no matching }}.');
     const body = src.slice(i + 2, j - 1); const perm = /^\s*perm\s*:/.exec(body);
     let options;

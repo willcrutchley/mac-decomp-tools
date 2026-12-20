@@ -127,6 +127,11 @@ export class ObjectFile {
           }
           return { text: `GOT(${name})`, norm: `GOT(${name})` };
         }
+        // A thread-local's descriptor: ld64 relaxes `mov reg, [rip+x@TLVP]` to `lea reg, [rip+x]` when x is in the image
+        if (r.type === RELOC.TLV && target && target.byName.has(name) && !target.importNames.has(name)) {
+          const v = viaTarget(name, 0, 0);
+          return { text: v?.text || name, norm: v?.norm || name, rewrite: (norm) => norm.replace(/^mov (\w+), (?:qword ptr )?\[rip\+/, 'lea $1, [rip+') };
+        }
         if (kind !== 'branch' && /^(l_|L_|___unnamed_|l\.)/.test(name)) return { text: name, norm: '{anon}' };
         // Branch into the middle of another function (hand-written asm): the addend is in the field.
         if (kind === 'branch' && r.type === RELOC.BRANCH) {

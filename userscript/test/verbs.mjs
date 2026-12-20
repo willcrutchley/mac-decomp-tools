@@ -134,6 +134,7 @@ ok(V._wb.R.resolve('unit:buyingplinthscreen.h').ref === 'unit:buyingplinthscreen
 { const { expandSweep } = await import('../src/wb/sweep.js');
   { const m = expandSweep('f();\n{{if (a || b)\n  g();\n|| h();}}', 24); ok(m?.total === 2 && m.axes[0].options[0].text === 'if (a || b)\n  g();', 'sweep: multi-line choices, and C++ || inside an alternative stays in it'); }
   { const e = expandSweep('\\{\\{x(); \\|\\| y();\\}\\}', 24); ok(e?.total === 2, 'sweep: markdown-escaped braces and bars still parse'); }
+  { const b = expandSweep('{{a(); || if (x) { b(); }}}', 24); ok(b?.total === 2 && b.axes[0].options[1].text === 'if (x) { b(); }', 'sweep: in a run of closing braces the block closes first, then the choice'); }
   const x = expandSweep('a {{1 || 2}} b {{perm: p; ;; q; ;; r;}} c {{x || {{y || z}}}}', 64);
   ok(x.variants.length === 2 * 6 * 3 && new Set(x.variants.map((v) => v.source)).size === 36 && x.variants[0].label === 'A1 B=123 C1', `sweep: expands choices, orders and nested choices (${x.variants.length})`);
   const sw = gw.replace(/return/, '{{return42 || return}}');

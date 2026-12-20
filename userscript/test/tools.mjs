@@ -75,6 +75,25 @@ int GetBackerTierRank(BackerTier t) { return (int)t + 1; }
   ok(v.sections.variants?.length === 3, 'three === variant sections parsed');
   const rv = await tools.check(v);
   ok(/3 variants compiled:\nvariant 1: [\d.]+%[^\n]*\nvariant 2: compile error\nvariant 3: [\d.]+%/.test(rv.output) && /← best/.test(rv.output) && /=== variant \d ===/.test(rv.output), 'variants: each scored, the best shown in full\n' + rv.output.slice(0, 300));
+  // a thread_local defined in the image: the linker turned the descriptor load (mov) into a lea, and the differ follows
+  const tlvSrc = `#include <memory>
+namespace turbulenz { namespace boundless {
+enum ItemType : unsigned short { kItemTypeNone = 0 };
+class Item {
+public:
+  ~Item();
+  const std::unique_ptr<Item>& GetConsumableAmmo() const;
+  bool HasUnlimitedCount() const { return m_count == 0 && m_id != kItemTypeNone; }
+  char m_unknown0[0x44]; ItemType m_id; unsigned char m_count; char m_unknown47[0x58 - 0x47];
+  std::unique_ptr<Item> m_ammo; char m_unknown60[8];
+};
+const std::unique_ptr<Item>& Item::GetConsumableAmmo() const {
+  if (HasUnlimitedCount()) { static thread_local const std::unique_ptr<Item> empty; return empty; }
+  return m_ammo;
+}
+} }`;
+  const rtlv = await tools.check({ args: '__ZNK9turbulenz9boundless4Item17GetConsumableAmmoEv', sections: { source: tlvSrc } });
+  ok(/MATCH/.test(rtlv.output), 'check: a thread_local in the image matches through the relaxed descriptor load\n' + rtlv.output.slice(0, 600));
   const rf = await tools.check({ args: 'file=/Users/autobuild/x/macosxentry.mm line=40', sections: { source: 'const char* WhereFile() { return __FILE__; }\nint WhereLine() { return __LINE__; }' } });
   ok(/Compiled as \/Users\/autobuild\/x\/macosxentry\.mm, first line numbered 40/.test(rf.output), 'check file= line= reported');
   const c = await eng.compile('#line 40 "/Users/autobuild/x/macosxentry.mm"\nconst char* WhereFile() { return __FILE__; }\nint WhereLine() { return __LINE__; }', {});
