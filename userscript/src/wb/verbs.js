@@ -585,7 +585,8 @@ export function makeVerbs(ctx) {
     const body = sections.body ?? sections.text ?? sections.source ?? sections.ksy ?? sections.json ?? sections.content; if (!body?.trim()) throw new Error(`write ${form} needs \`=== body\`.`);
     const kindFor = { struct: 'type', ksy: null, schema: 'tab', page: 'page', tour: 'tour', idiom: 'idiom', header: 'unit' };
     const p = parseRef(refText); const want = p.kind || kindFor[form];
-    let r = R.resolve(refText, { kind: want }); if (r.error && ['page', 'tour', 'idiom', 'tab', 'cmd', 'msg', 'unit'].includes(want)) r = { ref: `${want}:${p.name}`, kind: want, name: p.name };
+    let r = form === 'header' ? { ref: `unit:${p.name}`, kind: 'unit', name: p.name } : R.resolve(refText, { kind: want }); // a header is its own file, never the source file it declares
+    if (r.error && ['page', 'tour', 'idiom', 'tab', 'cmd', 'msg', 'unit'].includes(want)) r = { ref: `${want}:${p.name}`, kind: want, name: p.name };
     let about = null;
     if (form === 'tour' && r.kind !== 'tour') { about = r.error ? null : r.ref; const nm = shortName(p.name).split(/::|\//).pop().replace(/\.\w+$/, ''); r = { ref: `tour:${nm}`, kind: 'tour', name: nm }; }
     need(r);
