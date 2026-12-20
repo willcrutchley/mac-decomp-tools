@@ -146,3 +146,17 @@ ok(V._wb.R.resolve('unit:buyingplinthscreen.h').ref === 'unit:buyingplinthscreen
   const real = eng.target; const a = await eng.check(gw, ['BuyingPlinthScreen::GetWantedItem'], { headers: project.headers || {} }); const b2 = await eng.check(vi, ['BuyingPlinthScreen::ValidateInteraction'], { headers: project.headers || {} });
   eng.target = new SliceTarget(kit); let c, d; try { c = await eng.check(gw, ['BuyingPlinthScreen::GetWantedItem'], { headers: project.headers || {} }); d = await eng.check(vi, ['BuyingPlinthScreen::ValidateInteraction'], { headers: project.headers || {} }); } finally { eng.target = real; }
   ok(a.results[0].ratio === c.results[0].ratio && b2.results[0].ratio === d.results[0].ratio && c.results[0].exact, `kit: scores match the binary's (${a.results[0].ratio}, ${b2.results[0].ratio.toFixed(3)})`); }
+{ // library includes reach every compile: the code lens's diff (codeModel) and a kit for the sandbox
+  const { codeModel } = await import('../src/wb/models.js'); const { SliceTarget } = await import('../../engine/src/slice.js');
+  const src = '#include <json/json.h>\nnamespace turbulenz { namespace boundless { int JsonProbe(const Json::Value& v) { return v.asInt(); } } }\n';
+  const lh = await internal._x.libHeadersFor([src]);
+  const f = eng.target.resolveFunction('BuyingPlinthScreen::GetWantedItem');
+  const m = await codeModel(eng, eng.target, f, src, { headers: lh.headers, include: lh.extra });
+  ok(!/file not found/.test(m.error || ''), 'code lens: <json/json.h> is found (' + String(m.error || 'compiled').split('\n')[0].slice(0, 80) + ')');
+  const p0 = project.fns[f.name]; project.fns[f.name] = { ...(p0 || {}), source: src };
+  const [k] = await run('look fn:BuyingPlinthScreen::GetWantedItem kit'); project.fns[f.name] = p0;
+  const kit = JSON.parse(k.files[0].text);
+  ok(kit.include?.length > 0 && Object.keys(kit.headers).some((h) => /json\/json\.h$/.test(h)), 'kit: carries the library headers and their -I paths');
+  const real = eng.target; eng.target = new SliceTarget(kit); let c; try { c = await eng.compile(src, { headers: kit.headers, extra: kit.include }); } finally { eng.target = real; }
+  ok(c.ok, 'kit: a source including <json/json.h> compiles with the kit alone');
+}

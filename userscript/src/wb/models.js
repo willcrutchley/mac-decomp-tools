@@ -17,10 +17,11 @@ const codeCache = new Map();
  * engine, target t, f, source, opts {lang, opt, headers}. → {lines:[{n, text, band|null}], rows:[{op, toff, t, ooff, o, band}],
  *  ratio, exact, aligned, total, diagnosis, ms}
  */
-export async function codeModel(engine, t, f, source, { headers = {}, lang = 'objective-c++', opt = '-O3' } = {}) {
+export async function codeModel(engine, t, f, source, { headers = {}, lang = 'objective-c++', opt = '-O3', include = [] } = {}) {
   const key = f.name + '|' + source.length + '|' + hash(source);
   if (codeCache.has(key)) return codeCache.get(key);
-  const extra = opt && opt !== '-O3' ? [opt] : [];
+  // include: the libraries' -I paths (libHeadersFor), without which <json/json.h> and the like are not found
+  const extra = [...include, ...(opt && opt !== '-O3' ? [opt] : [])];
   const chk = await engine.check(source, [f.name], { lang, headers, extra, report: { context: 1e6, maxLines: 1e6 } });
   if (!chk.ok) { const m = { error: chk.errors }; codeCache.set(key, m); return m; }
   const r = chk.results[0]; if (!r || r.missing) { const m = { error: 'the source does not define ' + (f.pretty || f.name) }; codeCache.set(key, m); return m; }

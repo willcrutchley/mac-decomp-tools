@@ -9,10 +9,10 @@ const slim = (i) => ({ off: i.off, len: i.len, text: i.text, norm: i.norm, mnemo
  * engine: an Engine with the binary loaded. fns: target function objects. probes: sources to compile while
  * recording (a matched or best source), so the lookups the compiled side makes are in the kit too.
  */
-export async function makeKit(engine, fns, { probes = [], headers = {}, extra = {} } = {}) {
+export async function makeKit(engine, fns, { probes = [], headers = {}, include = [], extra = {} } = {}) {
   const t = engine.target;
   if (t._localSlotsPending) t._resolveLocalSlots();
-  const kit = { kit: 'mac-decomp', v: 1, made: new Date().toISOString(), fns: [], byName: {}, imports: [], weak: [], got: [], resolve: {}, pretty: {}, headers, ...extra };
+  const kit = { kit: 'mac-decomp', v: 1, made: new Date().toISOString(), fns: [], byName: {}, imports: [], weak: [], got: [], resolve: {}, pretty: {}, headers, include, ...extra };
   const names = new Set();
   // record every resolveAddr and name lookup while the target and the probes are disassembled
   const realResolve = t.resolveAddr.bind(t);
@@ -26,7 +26,7 @@ export async function makeKit(engine, fns, { probes = [], headers = {}, extra = 
     }
     // the compiled side: let the object look things up through a recorder
     const rec = recorder(t, names);
-    for (const src of probes) { try { const c = await engine.compile(src, { headers }); if (c.ok) for (const mf of c.obj.functions) c.obj.disasm(mf, rec); } catch {} }
+    for (const src of probes) { try { const c = await engine.compile(src, { headers, extra: include }); if (c.ok) for (const mf of c.obj.functions) c.obj.disasm(mf, rec); } catch {} }
   } finally { t.resolveAddr = realResolve; }
   for (const n of names) {
     const d = t.byName.get(n); if (d) kit.byName[n] = d.addr;

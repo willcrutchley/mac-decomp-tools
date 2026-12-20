@@ -22168,7 +22168,7 @@ async function check(args) {
   const eng = await engine(kit);
   const headers = headersOf(kit);
   const src = fs.readFileSync(file, "utf8");
-  const extra = o.opt && o.opt !== "-O3" ? [o.opt] : [];
+  const extra = [...kit.include || [], ...o.opt && o.opt !== "-O3" ? [o.opt] : []];
   const score2 = async (s) => {
     const r = await eng.check(s, fns, { headers, extra, report: { context: o.full ? 400 : 3, maxLines: o.full ? 600 : 60 } });
     if (!r.ok) return { ok: false, errors: r.errors, score: -1 };

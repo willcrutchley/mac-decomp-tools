@@ -91,7 +91,7 @@ async function check(args) {
   for (let i = 0; i < args.length; i++) { const a = args[i]; if (a === '--opt') o.opt = args[++i]; else if (a === '--sweep') o.sweep = Math.min(512, +args[++i]); else if (a === '--full') o.full = true; else if (a === '--json') o.json = true; else pos.push(a); }
   const [file, ...fns] = pos; if (!file) die('mdt check <src.cpp> [fn…]');
   const kit = loadKit(process.env.MDT_KIT); const eng = await engine(kit); const headers = headersOf(kit);
-  const src = fs.readFileSync(file, 'utf8'); const extra = o.opt && o.opt !== '-O3' ? [o.opt] : [];
+  const src = fs.readFileSync(file, 'utf8'); const extra = [...(kit.include || []), ...(o.opt && o.opt !== '-O3' ? [o.opt] : [])]; // the libraries' -I paths, as the device has them
   const score = async (s) => { const r = await eng.check(s, fns, { headers, extra, report: { context: o.full ? 400 : 3, maxLines: o.full ? 600 : 60 } }); if (!r.ok) return { ok: false, errors: r.errors, score: -1 }; const res = r.results.filter((x) => !x.missing); return { ok: true, r, score: res.length ? res.reduce((n, x) => n + (x.exact ? 1 : x.ratio || 0), 0) / res.length : 0, exact: res.length > 0 && res.every((x) => x.exact) }; };
   const show = (x) => {
     if (!x.ok) { console.log('compile error:\n' + String(x.errors).split('\n').filter((l) => /error/.test(l)).slice(0, 8).join('\n')); return; }

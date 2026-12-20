@@ -153,7 +153,7 @@ function wsEnv() {
     resolve: (ref) => { const v = verbs(); return v ? v._wb.R.resolve(ref) : { error: 'the binary is not loaded' }; },
     fnRef: (f) => verbs()._wb.fnRefOf(f),
     sourceOf: (f) => WB.claims.value(verbs()._wb.fnRefOf(f), 'source', 'source')?.value || S.project.fns[f.name]?.source || '',
-    codeModel: async (f, src) => { const x = X(); const lh = await x.libHeadersFor([src, ...Object.values(S.project.headers || {})]); const prof = x.imageProfile(t()); return codeModel(S.engine, t(), f, src, { headers: { ...lh.headers, ...S.project.headers }, lang: prof.lang, opt: prof.opt }); },
+    codeModel: async (f, src) => { const x = X(); const lh = await x.libHeadersFor([src, ...Object.values(S.project.headers || {})]); const prof = x.imageProfile(t()); return codeModel(S.engine, t(), f, src, { headers: { ...lh.headers, ...S.project.headers }, include: lh.extra || [], lang: prof.lang, opt: prof.opt }); },
     classDBAsync: () => X().CDB(), fieldVotes: () => X().TYPES(), fieldVotesFor: (cls) => X().TYPES_FOR(cls), typesReady: () => { try { return !!X().typesReady(); } catch { return false; } }, fullType: (name) => { const db = t()?.classDB; if (!db) return name; if (db.classes.has(name)) return name; if (db.classes.has('turbulenz::boundless::' + name)) return 'turbulenz::boundless::' + name; try { return db.resolve(name).name; } catch { return name; } },
     units: () => { try { return X().tuMap().tus.filter((u) => u.kind === 'game'); } catch { return []; } },
     commands: () => (t().cmdList ||= senders(t())),

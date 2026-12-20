@@ -294,9 +294,10 @@ export function makeVerbs(ctx) {
     if (!uniq.length) throw new Error('nothing to put in the kit');
     // the newest source that was checked for each of them: the sandbox starts where the device is
     const sources = {}; for (const f of uniq) { const s = ctx.project.fns[f.name]?.source; if (s) { const u = units().find((x) => x.game.includes(f)); const k = `${(u?.file || 'unit').replace(/\.\w+$/, '')}.cpp`; if (!sources[k] || s.length > sources[k].length) sources[k] = s; } }
-    let lh = { headers: {} }; try { lh = await X.libHeadersFor(Object.values(sources)); } catch {}
+    // the libraries' headers and their -I paths: without the paths, <json/json.h> is not found in the sandbox
+    let lh = { headers: {}, extra: [] }; try { lh = await X.libHeadersFor([...Object.values(sources), ...Object.values(ctx.project.headers || {})]); } catch {}
     const headers = { ...lh.headers, ...(ctx.project.headers || {}) };
-    const kit = await makeKit(ctx.engine, uniq, { headers, probes: Object.values(sources), extra: { sources, project: ctx.project.binary?.sha || '' } });
+    const kit = await makeKit(ctx.engine, uniq, { headers, include: lh.extra || [], probes: Object.values(sources), extra: { sources, project: ctx.project.binary?.sha || '' } });
     const name = `mdt-kit-${new Date().toISOString().slice(5, 16).replace(/[-:T]/g, '')}.json`; const text = JSON.stringify(kit);
     const list = uniq.slice(0, 8).map((f) => fnRefOf(f)).join(', ') + (uniq.length > 8 ? ` and ${uniq.length - 8} more` : '');
     return { output: `kit ${name} (${Math.round(text.length / 1024)} KB) is attached to this message: ${list}; ${Object.keys(headers).length} headers; ${Object.keys(sources).length} sources so far.\nIn your sandbox (bash): curl -sLO https://raw.githubusercontent.com/willcrutchley/mac-decomp-tools/main/cli/mdt.mjs && node mdt.mjs setup && node mdt.mjs kit`, summary: `kit, ${uniq.length} functions`, files: [{ name, type: 'application/json', text }], refs: uniq.map((f) => ({ ref: fnRefOf(f), kind: 'fn', obj: f })) };
@@ -527,7 +528,8 @@ export function makeVerbs(ctx) {
   }
   async function learnPending() { let n = 0; while (tmPending.length) { const j = tmPending.shift(); n += await learnTMBatch(j.items, j.opts).catch(() => 0); } return n; }
   async function learnTM(f, src, o = {}) {
-    const c = await ctx.engine.compile(o?.fileArg || o?.lineArg ? `#line ${o.lineArg || 1} "${o.fileArg || 'unit.cpp'}"\n` + src : src, { lang: o?.lang || 'objective-c++', headers: ctx.project.headers || {}, extra: ['-debug-info-kind=line-tables-only', '-dwarf-version=4', ...(o?.opt && o.opt !== '-O3' ? [o.opt] : [])] });
+    let lh = { headers: {}, extra: [] }; try { lh = await X.libHeadersFor([src, ...Object.values(ctx.project.headers || {})]); } catch {}
+    const c = await ctx.engine.compile(o?.fileArg || o?.lineArg ? `#line ${o.lineArg || 1} "${o.fileArg || 'unit.cpp'}"\n` + src : src, { lang: o?.lang || 'objective-c++', headers: { ...lh.headers, ...(ctx.project.headers || {}) }, extra: [...(lh.extra || []), '-debug-info-kind=line-tables-only', '-dwarf-version=4', ...(o?.opt && o.opt !== '-O3' ? [o.opt] : [])] });
     if (!c.ok) return 0;
     const mf = c.obj.functionByName(f.name) || (f.aliases || []).map((a) => c.obj.functionByName(a)).find(Boolean); if (!mf) return 0;
     const rows = lineTable(c.obj.m); const tm = TMH.get();
@@ -629,7 +631,8 @@ export function makeVerbs(ctx) {
     const lines = []; const cls = fullType(r.name); const short2 = shortName(cls); const last = short2.split('::').pop();
     const wrapped = /\bnamespace\b/.test(body) ? body : `namespace turbulenz { namespace boundless {\n${body}\n} }`;
     const src = `#include <stdint.h>\n#include <stddef.h>\n${wrapped}\nstatic int __wb_size = sizeof(::${cls.includes('::') ? cls : 'turbulenz::boundless::' + cls});\n`;
-    const c = await ctx.engine.compile(src, { headers: ctx.project.headers || {}, extra: ['-fdump-record-layouts', '-fsyntax-only'] });
+    let lh = { headers: {}, extra: [] }; try { lh = await X.libHeadersFor([body, ...Object.values(ctx.project.headers || {})]); } catch {}
+    const c = await ctx.engine.compile(src, { headers: { ...lh.headers, ...(ctx.project.headers || {}) }, extra: [...(lh.extra || []), '-fdump-record-layouts', '-fsyntax-only'] });
     const dump = parseLayoutDump(c.stdout || ''); const rec = dump.get(short2) || [...dump.values()].find((x) => x.name.split('::').pop() === last);
     if (!rec) return { ok: false, lines: [`${r.ref}: clang could not lay it out:\n${(c.errors || '').slice(0, 1500)}`] };
     lines.push(`${r.ref}: sizeof ${hex(rec.size)}, ${rec.fields.filter((f) => f.depth === 1 && !f.base && !f.vptr).length} members (clang's layout)`);
