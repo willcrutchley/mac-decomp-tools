@@ -81,7 +81,9 @@ export function makeVerbs(ctx) {
     const d = libDone(f.name); const dc = ctx.project.libChecked?.[f.name];
     return `${fnRefOf(f)} is library code from lib:${id} (${l.name} ${l.version}), not game code: never hand-decompile it. ` + (d === 'device' ? `Reproduced byte-for-byte on this device from ${dc.file}.` : d === 'offline' ? 'Already reproduced byte-for-byte from the upstream source.' : dc ? `Best so far ${Math.round(dc.ratio * 100)}% from ${dc.file}.` : l.kind === 'closed' ? 'Its source is not public.' : `Compile its upstream source instead: \`check lib:${id} <file>\` (${compilerOf(l)}).`);
   };
-  const H = makeHarness({ libNote, libSummary, libOf: X.libOf, T, FPX: X.FPX, TYPES: X.TYPES, TYPES_FOR: X.TYPES_FOR, CDB: X.CDB, tm: () => TMH.get(), claims, fnRef: fnRefOf, isMatched, scoreOf, sourceOf, actor, seen: () => ctx.seen(), permuted: (n) => background.get(n), isGame: X.isGame, fieldTypesOf });
+  // the harness never waits for the fingerprint index to be built: it uses it once ready (a stored one loads in a moment)
+  const fpxSoon = () => { const t = T(); if (t.fpIndex) return Promise.resolve(t.fpIndex); const p = X.FPX(); p.catch(() => {}); return Promise.race([p, new Promise((r) => setTimeout(() => r(null), 400))]); };
+  const H = makeHarness({ libNote, libSummary, libOf: X.libOf, T, FPX: fpxSoon, TYPES: X.TYPES, TYPES_FOR: X.TYPES_FOR, CDB: X.CDB, tm: () => TMH.get(), claims, fnRef: fnRefOf, isMatched, scoreOf, sourceOf, actor, seen: () => ctx.seen(), permuted: (n) => background.get(n), isGame: X.isGame, fieldTypesOf });
   claims.factVersion = (ref) => { try { const p = parseRef(ref); if (p.kind !== 'fn') return null; const f = T().resolveFunction(p.name); return f ? `${f.size}` : null; } catch { return null; } };
 
   const need = (r) => { if (r.error) throw new Error(`${r.error}.${r.near?.length ? ' Did you mean: ' + r.near.join(', ') + '?' : ''}`); return r; };
@@ -459,16 +461,16 @@ export function makeVerbs(ctx) {
     if (!sections.source && !sections.variants?.length) throw new Error('check needs `=== source` (or `=== variant` sections) with the C++ to compile.');
     const r = await I.check({ args: [...names, ...optsW].join(' '), sections: { ...sections, report: { context: 3, maxLines: 60, hunks: 1 } } });
     const res = r.data?.results || []; const lines = [r.output]; const round = roundRef(); const touched = [];
+    const evs = [], says = [], learn = [];
     for (const x of res) {
       if (x.missing) continue;
       const f = T().fnByName.get(x.name); const ref = fnRefOf(f); touched.push({ kind: 'fn', ref, obj: f });
-      await claims.score(x.name, x.ratio, x.exact, round, actor());
+      evs.push({ t: 'score', fn: x.name, ratio: x.ratio, exact: x.exact, round, by: actor() });
       const src = r.data.permuted?.score >= 1 && r.data.permuted.fn === x.name ? r.data.permuted.best : r.data.source;
       if (x.exact || (r.data.permuted?.score >= 1 && r.data.permuted.fn === x.name)) {
         const was = claims.value(ref, 'source', 'source');
-        if (!was || was.value !== src) await claims.say([{ subj: ref, pred: 'source', form: 'source', value: src, conf: 'matched', by: actor(), round, ev: [ref] }]);
-        const n = await learnTM(f, src, r.data.opts).catch(() => 0);
-        if (n) lines.push(`translation memory: ${n} block${n === 1 ? '' : 's'} of ${ref} remembered with their source lines.`);
+        if (!was || was.value !== src) says.push({ subj: ref, pred: 'source', form: 'source', value: src, conf: 'matched', by: actor(), round, ev: [ref] });
+        learn.push({ f, src });
       } else {
         // idioms whose pattern fits the differing region, and remembered blocks for it
         const diffText = (x.rows || []).filter((row) => row[0] === '-').map((row) => row[2]).join('\n');
@@ -480,9 +482,28 @@ export function makeVerbs(ctx) {
       }
     }
     if (r.data?.permuted) learnWeights(r.data.permuted.log);
+    // one write for every score and source, whatever the number of functions
+    if (evs.length) await claims._add(evs); if (says.length) await claims.say(says);
+    // the translation memory learns after the reply goes out: one line-table compile per source, not per function
+    if (learn.length) { tmPending.push({ items: learn, opts: r.data.opts }); lines.push(`translation memory: ${learn.length} matched function${learn.length === 1 ? '' : 's'} will be remembered block by block (in the background).`); }
     return { output: lines.join('\n'), summary: r.summary, data: r.data, refs: touched };
   }
   /** Compile matched source with line tables and remember each block with its lines. */
+  const tmPending = [];
+  /** Learn every matched function of one source from a single compile with line tables. */
+  async function learnTMBatch(items, o = {}) {
+    const bySrc = new Map(); for (const it of items) { if (!bySrc.has(it.src)) bySrc.set(it.src, []); bySrc.get(it.src).push(it.f); }
+    let total = 0;
+    for (const [src, fs] of bySrc) {
+      let lh = { headers: {}, extra: [] }; try { lh = await X.libHeadersFor([src, ...Object.values(ctx.project.headers || {})]); } catch {}
+      const c = await ctx.engine.compile(o?.fileArg || o?.lineArg ? `#line ${o.lineArg || 1} "${o.fileArg || 'unit.cpp'}"\n` + src : src, { lang: o?.lang || 'objective-c++', headers: { ...lh.headers, ...(ctx.project.headers || {}) }, extra: [...lh.extra, '-debug-info-kind=line-tables-only', '-dwarf-version=4', ...(o?.opt && o.opt !== '-O3' ? [o.opt] : [])] });
+      if (!c.ok) continue;
+      const rows = lineTable(c.obj.m); const tm = TMH.get(); const text = (o?.fileArg || o?.lineArg ? `\n` : '') + src;
+      for (const f of fs) { const mf = c.obj.functionByName(f.name) || (f.aliases || []).map((a) => c.obj.functionByName(a)).find(Boolean); if (mf) total += tm.learn(c.obj.disasm(mf, T()), { fnAddr: mf.addr, rows, source: text, fn: f.name, callName }); }
+    }
+    TMH.save(); return total;
+  }
+  async function learnPending() { let n = 0; while (tmPending.length) { const j = tmPending.shift(); n += await learnTMBatch(j.items, j.opts).catch(() => 0); } return n; }
   async function learnTM(f, src, o = {}) {
     const c = await ctx.engine.compile(o?.fileArg || o?.lineArg ? `#line ${o.lineArg || 1} "${o.fileArg || 'unit.cpp'}"\n` + src : src, { lang: o?.lang || 'objective-c++', headers: ctx.project.headers || {}, extra: ['-debug-info-kind=line-tables-only', '-dwarf-version=4', ...(o?.opt && o.opt !== '-O3' ? [o.opt] : [])] });
     if (!c.ok) return 0;
@@ -504,6 +525,7 @@ export function makeVerbs(ctx) {
   async function idleWork(shouldStop = () => false) {
     if (busy) return null; busy = true;
     try {
+      if (tmPending.length && !shouldStop()) await learnPending();
       while (queue.length && !shouldStop()) {
         const { f, source, ratio, o } = queue.shift(); if (isMatched(f)) continue;
         const lh = await X.libHeadersFor([source, ...Object.values(ctx.project.headers || {})]);
@@ -681,6 +703,6 @@ export function makeVerbs(ctx) {
       return { output: r.output, summary: r.summary, data: r.data };
     };
   }
-  Object.defineProperty(verbs, '_wb', { enumerable: false, value: { libRows: () => sqlSources().libs(), R, H, SQL, idleWork, learnTM, queue, background, fnRefOf, typeRef, units, cmds, TMH } });
+  Object.defineProperty(verbs, '_wb', { enumerable: false, value: { learnPending, libRows: () => sqlSources().libs(), R, H, SQL, idleWork, learnTM, queue, background, fnRefOf, typeRef, units, cmds, TMH } });
   return verbs;
 }

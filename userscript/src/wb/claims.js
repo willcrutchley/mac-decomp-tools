@@ -12,16 +12,20 @@ export const GUESS_EXPIRY = 50; // rounds after which a guess that is still a gu
 export function memoryBackend() { const ev = []; return { load: async () => ev.slice(), append: async (list) => { ev.push(...list); } }; }
 /** Events in chunks of 400 under kv keys (one write per append, whatever the log's length). */
 export function kvBackend(kvGet, kvSet, prefix = 'wb') {
-  let meta = null;
+  // appends run one after another (commands in one block run together, and two writers of the same chunk lost events);
+  // the last chunk stays in memory, so an append is two writes and no read
+  let meta = null, cur = null, chain = Promise.resolve();
+  async function write(list) {
+    if (!meta) meta = (await kvGet(prefix + ':meta')) || { chunks: 0 };
+    let i = Math.max(0, meta.chunks - 1);
+    if (!cur) cur = meta.chunks ? ((await kvGet(`${prefix}:c${i}`)) || []).slice() : [];
+    if (!meta.chunks) meta.chunks = 1;
+    for (const e of list) { if (cur.length >= 400) { await kvSet(`${prefix}:c${i}`, cur); i++; cur = []; meta.chunks = i + 1; } cur.push(e); }
+    await kvSet(`${prefix}:c${i}`, cur); await kvSet(prefix + ':meta', { ...meta });
+  }
   return {
-    async load() { meta = (await kvGet(prefix + ':meta')) || { chunks: 0 }; const out = []; for (let i = 0; i < meta.chunks; i++) out.push(...((await kvGet(`${prefix}:c${i}`)) || [])); return out; },
-    async append(list) {
-      if (!meta) meta = (await kvGet(prefix + ':meta')) || { chunks: 0 };
-      let i = Math.max(0, meta.chunks - 1); let cur = meta.chunks ? (await kvGet(`${prefix}:c${i}`)) || [] : [];
-      if (!meta.chunks) meta.chunks = 1;
-      for (const e of list) { if (cur.length >= 400) { await kvSet(`${prefix}:c${i}`, cur); i++; cur = []; meta.chunks = i + 1; } cur.push(e); }
-      await kvSet(`${prefix}:c${i}`, cur); await kvSet(prefix + ':meta', meta);
-    },
+    async load() { meta = (await kvGet(prefix + ':meta')) || { chunks: 0 }; cur = null; const out = []; for (let i = 0; i < meta.chunks; i++) out.push(...((await kvGet(`${prefix}:c${i}`)) || [])); return out; },
+    append(list) { const p = chain.then(() => write(list)); chain = p.catch(() => {}); return p; },
   };
 }
 

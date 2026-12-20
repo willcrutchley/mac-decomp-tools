@@ -1,3 +1,4 @@
+import { CLANG_WORKER } from './clangworker.gen.js';
 // Mac Decomp for Arena: an agent loop where Arena's model drives a local decompilation toolkit.
 import * as A from './arena.js';
 import { h, makeHost, diffPre, toast, setTheme } from './ui.js';
@@ -93,7 +94,7 @@ function startEngine() {
     try {
       const assets = await time('engine.loadFiles', loadEngineAssets, null, [(label, f) => { S.engineMsg = `Loading ${label}…`; S.progress = { label: S.engineMsg, f }; drawSheet(); }]);
       stage = 'starting compiler/disassembler';
-      const eng = new Engine(); await time('engine.init', () => eng.init({ ...assets, extraCompilers: extraCompilerAssets((label, f) => { S.progress = f >= 1 ? null : { label, f }; drawSheet(); }) }));
+      const eng = new Engine(); await time('engine.init', () => eng.init({ ...assets, workerSource: S.settings?.compilerWorker === false ? null : CLANG_WORKER, extraCompilers: extraCompilerAssets((label, f) => { S.progress = f >= 1 ? null : { label, f }; drawSheet(); }) }));
       const bin = await blobGet('binary');
       if (bin) {
         S.engineMsg = 'Reading the binary…'; drawSheet();

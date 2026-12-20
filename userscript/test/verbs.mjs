@@ -99,7 +99,7 @@ int BuyingPlinthScreen::GetWantedItem() {
   return item->Wanted();
 } } }`;
 r = await V.check({ args: 'BuyingPlinthScreen::GetWantedItem', sections: { source: gw } });
-ok(/MATCHES/.test(r.output) && /translation memory: 3 blocks/.test(r.output), 'check: a match records the source and teaches the translation memory');
+{ const n = await V._wb.learnPending(); ok(/MATCHES/.test(r.output) && /translation memory: 1 matched function will be remembered/.test(r.output) && n === 3, 'check: a match records the source; the translation memory learns it afterwards (3 blocks)'); }
 ok(claims.value('fn:BuyingPlinthScreen::GetWantedItem', 'source', 'source')?.conf === 'matched', 'check: matched source is a claim');
 ok(V._wb.TMH.get().suggest(t.disasm(t.resolveFunction('turbulenz::boundless::BuyingPlinthScreen::GetWantedItem')), (n) => t.pretty(n) || n).some((x) => x.src.some((l) => /GetInventoryItem/.test(l))), 'translation memory: blocks map back to source lines');
 // write struct: clang lays it out; contradictions with the binary are reported
