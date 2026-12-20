@@ -124,3 +124,9 @@ async function assertThrows(fn, m) { try { await fn(); ok(false, m); } catch { o
   ok(/claims\.jsonl/.test(new TextDecoder('latin1').decode(quick)) && tq < 1000, `export (data only): ${quick.length} bytes in ${tq} ms`);
   const zip = await buildExport({ claims, verbs: V, units: V._wb.units, familyOf, fnRefOf: V._wb.fnRefOf, project, pages: true });
   const names = new TextDecoder('latin1').decode(zip); ok(/claims\.jsonl/.test(names) && /sources\/.*GetWantedItem\.cpp/.test(names) && /types\/BuyingPlinthScreen\.md/.test(names) && Date.now() - t0 < 30000, `export: claims, matched sources and type pages (${zip.length} bytes, ${Date.now() - t0} ms)`); }
+// names as agents write them: std::string and const T&, a header for its source file; sql column names they reach for
+{ const g = t.functions.find((f) => /^turbulenz::boundless::\w+::\w+\(std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char> > const&\)$/.test(f.pretty || ''));
+  const nm = g.pretty.replace('turbulenz::boundless::', '').replace(/\(.*$/, '(const std::string&)'); const x = V._wb.R.resolve('fn:' + nm); ok(x.obj === g, `resolve: ${nm} → its libc++ spelling`); }
+ok(V._wb.R.resolve('unit:buyingplinthscreen.h').ref === 'unit:buyingplinthscreen.cpp', 'resolve: a header names its source file');
+[r] = await run("sql select ref, body from claims where ref like 'type:%' limit 1"); ok(!/no such column/.test(r.output), 'sql: claims.ref and claims.body');
+{ const b = parseBlock('write type:N struct\n=== class N {\npublic:\n  List a;\n};\n===\nwrite page:x page\n=== # Title\ntext\n===\nlook fn:X'); ok(b.errors.length === 0 && b.cmds.length === 3 && /^class N \{/.test(b.cmds[0].sections.body) && /^# Title/.test(b.cmds[1].sections.body), 'parser: a body may start on the === line'); }

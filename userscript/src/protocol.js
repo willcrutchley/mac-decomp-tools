@@ -99,6 +99,9 @@ export function parseBlock(text, { tools = TOOLS } = {}) {
       sect = m[1].toLowerCase();
       continue;
     }
+    // `=== <first line of the body>` on the opening line (agents often write it so): open the command's usual section
+    const inl = !sect && cur && /^===\s+(\S.*)$/.exec(line);
+    if (inl && !/^[\w-]+\s*$/.test(inl[1])) { sect = cur.tool === 'check' ? 'source' : ['ask', 'note', 'wish'].includes(cur.tool) ? 'text' : 'body'; buf = [inl[1]]; continue; }
     if (sect) {
       // a JSON section ends when its value is complete, so more commands can follow it
       if (sect === 'json' && jsonDone() && line.trim()) { flush(); }

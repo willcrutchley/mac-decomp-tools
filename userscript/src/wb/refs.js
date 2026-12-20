@@ -49,6 +49,17 @@ function lev(a, b) {
  * R.t (target), R.units() [{file, game}], R.cmds() [{name}], R.msgs() [names], R.systems() [names], R.classes() Map,
  * R.strings() [keys], R.kb (store), R.claims, R.assets() [paths], R.libs() [ids], R.images() [names], R.agents() [names]
  */
+/** A signature in one spelling: no game namespaces, std:: without __1, std::string for basic_string<char>, `T const&` for `const T&`, no spaces. */
+export function canonSig(p) {
+  let x = String(p).replace(/turbulenz::boundless::|turbulenz::|tb::/g, '').replace(/std::__1::/g, 'std::').replace(/std::basic_string<char, ?std::char_traits<char>, ?std::allocator<char> ?>/g, 'std::string');
+  const open = x.indexOf('('); if (open < 0) return x.replace(/\s+/g, '');
+  let close = x.lastIndexOf(')'); if (close < open) close = x.length;
+  const params = []; let d = 0, cur = '';
+  for (const ch of x.slice(open + 1, close)) { if ('<('.includes(ch)) d++; if ('>)'.includes(ch)) d--; if (ch === ',' && d === 0) { params.push(cur); cur = ''; } else cur += ch; }
+  if (cur.trim()) params.push(cur);
+  const norm = params.map((q) => { q = q.trim(); const m = /^const\s+(.+?)\s*([&*]+)$/.exec(q); if (m) q = `${m[1]} const${m[2]}`; return q.replace(/\s+/g, ''); }).filter((q) => q !== 'void');
+  return (x.slice(0, open) + '(' + norm.join(',') + ')' + x.slice(close + 1)).replace(/\s+/g, '');
+}
 export function makeResolver(R) {
   const fnRef = (f) => {
     const s = shortName(f.pretty || f.name); const dup = (R.t().shortIndex ||= (() => { const m = new Map(); for (const g of R.t().functions) { const k = shortName(g.pretty || g.name); m.set(k, (m.get(k) || 0) + 1); } return m; })()).get(s) > 1;
@@ -80,8 +91,15 @@ export function makeResolver(R) {
       const want = name.replace(NS, '').replace(/\s+/g, ' ').trim(); const hit = m.get(want) || m.get(want.replace(/^tb::/, ''));
       if (hit) return { f: hit };
     }
-    try { f = t.resolveFunction(name); } catch (e) { try { f = t.resolveFunction('turbulenz::boundless::' + name); } catch { return { err: e.message }; } }
-    return { f };
+    let err = null;
+    try { f = t.resolveFunction(name); } catch (e) { try { f = t.resolveFunction('turbulenz::boundless::' + name); } catch { err = e.message; } }
+    if (f) return { f };
+    // parameters written as people write them: std::string for libc++'s basic_string, `const T&` for `T const&`, no namespaces
+    if (name.includes('(')) {
+      const cm = (t.canonPretty ||= (() => { const mm = new Map(); for (const g of t.functions) if (g.pretty && /\(/.test(g.pretty)) { const k = canonSig(g.pretty); if (!mm.has(k)) mm.set(k, g); else mm.set(k, null); } return mm; })());
+      const hit = cm.get(canonSig(name)); if (hit) return { f: hit };
+    }
+    return { err };
   };
   // resolutions are cached: names in the binary never change; names that only claims give are not cached
   const cache = new Map(); let cacheFor = null;
@@ -113,6 +131,8 @@ export function makeResolver(R) {
       const ty = hits.find((h) => h.k === 'type'); if (ty) return { ref: `type:${ty.n}${p.pos || ''}`, kind: 'type', name: ty.n, pos: p.pos };
       return { error: `"${p.name}" is ambiguous`, near: hits.slice(0, 3).map((h) => `${h.k}:${h.n}`) };
     }
+    // a header names the source file that implements it
+    if (!hits.length && (kind === 'unit' || !kind) && /\.(h|hpp|hh)$/i.test(p.name)) for (const ext of ['.cpp', '.mm', '.cc']) { const n = findIn('unit', p.name.replace(/\.\w+$/, ext)); if (n) return { ref: `unit:${n}${p.pos || ''}`, kind: 'unit', name: n, pos: p.pos }; }
     // kinds an agent may name before anything is known about them: terms, pages, tours, idioms
     if (kind && ['term', 'page', 'tour', 'idiom'].includes(kind)) return { ref: `${kind}:${p.name}`, kind, name: p.name, pos: p.pos, fresh: true };
     return { error: `nothing is called "${p.name}"${kind ? ' (' + KINDS[kind] + ')' : ''}`, near: nearest(p.name, kind ? [kind] : ['type', 'fn', 'unit', 'cmd', 'msg', 'sys']) };
