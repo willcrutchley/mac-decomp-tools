@@ -1,0 +1,179 @@
+commit db0ba4480a7797feee72ecc40cb02caf5b5d5284
+Author: Volodymyr Sapsai <vsapsai@apple.com>
+Date:   Wed Apr 25 23:38:41 2018 +0000
+
+    [libcxx] func.wrap.func.con: Unset function before destroying anything
+    
+    Be defensive against a reentrant std::function::operator=(nullptr_t), in case
+    the held function object has a non-trivial destructor.  Destroying the function
+    object in-place can lead to the destructor being called twice.
+    
+    Patch by Duncan P. N. Exon Smith. C++03 support by Volodymyr Sapsai.
+    
+    rdar://problem/32836603
+    
+    Reviewers: EricWF, mclow.lists
+    
+    Reviewed By: mclow.lists
+    
+    Subscribers: cfe-commits, arphaman
+    
+    Differential Revision: https://reviews.llvm.org/D34331
+    
+    
+    git-svn-id: https://llvm.org/svn/llvm-project/libcxx/trunk@330885 91177308-0d34-0410-b5e6-96231b3b80d8
+
+diff --git a/include/__functional_03 b/include/__functional_03
+index 13d8a3d9..0a3bfbaa 100644
+--- a/include/__functional_03
++++ b/include/__functional_03
+@@ -600,7 +600,10 @@ template<class _Rp>
+ function<_Rp()>&
+ function<_Rp()>::operator=(const function& __f)
+ {
+-    function(__f).swap(*this);
++    if (__f)
++        function(__f).swap(*this);
++    else
++        *this = nullptr;
+     return *this;
+ }
+ 
+@@ -608,11 +611,12 @@ template<class _Rp>
+ function<_Rp()>&
+ function<_Rp()>::operator=(nullptr_t)
+ {
+-    if (__f_ == (__base*)&__buf_)
+-        __f_->destroy();
+-    else if (__f_)
+-        __f_->destroy_deallocate();
++    __base* __t = __f_;
+     __f_ = 0;
++    if (__t == (__base*)&__buf_)
++        __t->destroy();
++    else if (__t)
++        __t->destroy_deallocate();
+     return *this;
+ }
+ 
+@@ -876,7 +880,10 @@ template<class _Rp, class _A0>
+ function<_Rp(_A0)>&
+ function<_Rp(_A0)>::operator=(const function& __f)
+ {
+-    function(__f).swap(*this);
++    if (__f)
++        function(__f).swap(*this);
++    else
++        *this = nullptr;
+     return *this;
+ }
+ 
+@@ -884,11 +891,12 @@ template<class _Rp, class _A0>
+ function<_Rp(_A0)>&
+ function<_Rp(_A0)>::operator=(nullptr_t)
+ {
+-    if (__f_ == (__base*)&__buf_)
+-        __f_->destroy();
+-    else if (__f_)
+-        __f_->destroy_deallocate();
++    __base* __t = __f_;
+     __f_ = 0;
++    if (__t == (__base*)&__buf_)
++        __t->destroy();
++    else if (__t)
++        __t->destroy_deallocate();
+     return *this;
+ }
+ 
+@@ -1152,7 +1160,10 @@ template<class _Rp, class _A0, class _A1>
+ function<_Rp(_A0, _A1)>&
+ function<_Rp(_A0, _A1)>::operator=(const function& __f)
+ {
+-    function(__f).swap(*this);
++    if (__f)
++        function(__f).swap(*this);
++    else
++        *this = nullptr;
+     return *this;
+ }
+ 
+@@ -1160,11 +1171,12 @@ template<class _Rp, class _A0, class _A1>
+ function<_Rp(_A0, _A1)>&
+ function<_Rp(_A0, _A1)>::operator=(nullptr_t)
+ {
+-    if (__f_ == (__base*)&__buf_)
+-        __f_->destroy();
+-    else if (__f_)
+-        __f_->destroy_deallocate();
++    __base* __t = __f_;
+     __f_ = 0;
++    if (__t == (__base*)&__buf_)
++        __t->destroy();
++    else if (__t)
++        __t->destroy_deallocate();
+     return *this;
+ }
+ 
+@@ -1428,7 +1440,10 @@ template<class _Rp, class _A0, class _A1, class _A2>
+ function<_Rp(_A0, _A1, _A2)>&
+ function<_Rp(_A0, _A1, _A2)>::operator=(const function& __f)
+ {
+-    function(__f).swap(*this);
++    if (__f)
++        function(__f).swap(*this);
++    else
++        *this = nullptr;
+     return *this;
+ }
+ 
+@@ -1436,11 +1451,12 @@ template<class _Rp, class _A0, class _A1, class _A2>
+ function<_Rp(_A0, _A1, _A2)>&
+ function<_Rp(_A0, _A1, _A2)>::operator=(nullptr_t)
+ {
+-    if (__f_ == (__base*)&__buf_)
+-        __f_->destroy();
+-    else if (__f_)
+-        __f_->destroy_deallocate();
++    __base* __t = __f_;
+     __f_ = 0;
++    if (__t == (__base*)&__buf_)
++        __t->destroy();
++    else if (__t)
++        __t->destroy_deallocate();
+     return *this;
+ }
+ 
+diff --git a/include/functional b/include/functional
+index e45beb81..bb0bdf15 100644
+--- a/include/functional
++++ b/include/functional
+@@ -1818,11 +1818,7 @@ template<class _Rp, class ..._ArgTypes>
+ function<_Rp(_ArgTypes...)>&
+ function<_Rp(_ArgTypes...)>::operator=(function&& __f) _NOEXCEPT
+ {
+-    if ((void *)__f_ == &__buf_)
+-        __f_->destroy();
+-    else if (__f_)
+-        __f_->destroy_deallocate();
+-    __f_ = 0;
++    *this = nullptr;
+     if (__f.__f_ == 0)
+         __f_ = 0;
+     else if ((void *)__f.__f_ == &__f.__buf_)
+@@ -1842,11 +1838,12 @@ template<class _Rp, class ..._ArgTypes>
+ function<_Rp(_ArgTypes...)>&
+ function<_Rp(_ArgTypes...)>::operator=(nullptr_t) _NOEXCEPT
+ {
+-    if ((void *)__f_ == &__buf_)
+-        __f_->destroy();
+-    else if (__f_)
+-        __f_->destroy_deallocate();
++    __base* __t = __f_;
+     __f_ = 0;
++    if ((void *)__t == &__buf_)
++        __t->destroy();
++    else if (__t)
++        __t->destroy_deallocate();
+     return *this;
+ }
+ 

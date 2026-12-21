@@ -14,6 +14,8 @@ mkdir -p "$SYS/clang" "$SYS/libcxx/include/c++" "$SYS/sdk"
 cp -r "$PKG/lib-clang/6.0.1/include" "$SYS/clang/include"
 cp -r "$WORK/llvm6/libcxx/include" "$SYS/libcxx/include/c++/v1"
 rm -f "$SYS/libcxx/include/c++/v1/CMakeLists.txt"
+# Apple's Xcode 10 libc++ is libc++ 6 plus cherry-picks; apply the ones the game's code shows (see libcxx-patches/README.md)
+for p in "$HERE"/libcxx-patches/*.patch; do (cd "$SYS/libcxx/include/c++/v1" && patch -p2 -s < "$p"); done
 cp -r "$WORK/msdk/src/." "$SYS/sdk/"
 cp "$WORK/msdk/README.markdown" "$SYS/sdk/README-macos-minimal-sdk.md"
 # headers the minimal SDK lacks but libc++ (<istream>, <thread>, <locale>) includes
