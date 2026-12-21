@@ -148,6 +148,24 @@ ok(V._wb.R.resolve('unit:buyingplinthscreen.h').ref === 'unit:buyingplinthscreen
 { const { SliceTarget } = await import('../../engine/src/slice.js');
   const [k] = await run('look fn:BuyingPlinthScreen::GetWantedItem kit fn:BuyingPlinthScreen::ValidateInteraction');
   const kit = JSON.parse(k.files[0].text); ok(/attached/.test(k.output) && kit.fns.length === 2 && /^mdt-kit-\d+\.json$/.test(k.files[0].name), `kit: ${kit.fns.length} functions, ${Math.round(k.files[0].text.length / 1024)} KB`);
+  { // the sandbox CLI on this kit: the engine from the release files next to the compiler, if they are there
+    const { execFileSync } = await import('node:child_process'); const path = await import('node:path'); const os = await import('node:os');
+    const efDir = path.dirname(path.resolve(clangWasm)); const mdt = path.resolve('../cli/mdt.mjs');
+    if (fs.existsSync(path.join(efDir, 'clang.wasm.gz')) && fs.existsSync(path.join(efDir, 'manifest.json'))) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mdt-')); const env = { ...process.env, MDT_HOME: path.join(dir, 'home'), MDT_KIT: path.join(dir, k.files[0].name) };
+      fs.writeFileSync(env.MDT_KIT, k.files[0].text); fs.writeFileSync(path.join(dir, 'gw.cpp'), gw);
+      const sh = (...a) => execFileSync('node', [mdt, ...a], { cwd: dir, env, encoding: 'utf8', maxBuffer: 64 << 20, timeout: 600e3 });
+      sh('setup', efDir); const fn = 'BuyingPlinthScreen::GetWantedItem';
+      ok(/MATCHES/.test(sh('check', 'gw.cpp', fn)), 'mdt check: the kit scores the match');
+      const irOut = sh('ir', 'gw.cpp', fn, '--out', 'gw.ll'); ok(/written to gw\.ll/.test(irOut) && /define .*GetWantedItem/.test(fs.readFileSync(path.join(dir, 'gw.ll'), 'utf8')), 'mdt ir: the optimized IR of one function');
+      ok(/MATCHES/.test(sh('check-ir', 'gw.ll', fn, '--src', 'gw.cpp')), 'mdt check-ir: the IR round-trips to the match');
+      sh('ir', 'gw.cpp', fn, '--raw', '--out', 'gwr.ll'); ok(/MATCHES/.test(sh('check-ir', 'gwr.ll', fn, '--src', 'gw.cpp', '--opt')), 'mdt check-ir --opt: raw IR through -O3 matches');
+      ok(/frame: original sub rsp/.test(sh('frame', 'gw.cpp', fn)) && /blocks: original \d+, ours \d+/.test(sh('layout', 'gw.cpp', fn)), 'mdt frame and layout');
+      ok(/SROA/.test(sh('passes', 'gw.cpp', fn)), 'mdt passes: the passes that ran');
+      fs.writeFileSync(path.join(dir, 'sw.cpp'), gw.replace(/return /, '{{ return || return }} '));
+      ok(/search: \d+ of 2 combinations/.test(sh('check', 'sw.cpp', fn, '--search', '4')), 'mdt check --search: climbs over the choices');
+    } else console.log('skip mdt: no release files next to the compiler');
+  }
   const real = eng.target; const a = await eng.check(gw, ['BuyingPlinthScreen::GetWantedItem'], { headers: project.headers || {} }); const b2 = await eng.check(vi, ['BuyingPlinthScreen::ValidateInteraction'], { headers: project.headers || {} });
   eng.target = new SliceTarget(kit); let c, d; try { c = await eng.check(gw, ['BuyingPlinthScreen::GetWantedItem'], { headers: project.headers || {} }); d = await eng.check(vi, ['BuyingPlinthScreen::ValidateInteraction'], { headers: project.headers || {} }); } finally { eng.target = real; }
   ok(a.results[0].ratio === c.results[0].ratio && b2.results[0].ratio === d.results[0].ratio && c.results[0].exact, `kit: scores match the binary's (${a.results[0].ratio}, ${b2.results[0].ratio.toFixed(3)})`); }

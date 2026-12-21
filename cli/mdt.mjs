@@ -15723,6 +15723,10 @@ var ObjectFile = class {
           }
           return { text: `GOT(${name})`, norm: `GOT(${name})` };
         }
+        if (r.type === RELOC.TLV && target && target.byName.has(name) && !target.importNames.has(name)) {
+          const v = viaTarget(name, 0, 0);
+          return { text: v?.text || name, norm: v?.norm || name, rewrite: (norm) => norm.replace(/^mov (\w+), (?:qword ptr )?\[rip\+/, "lea $1, [rip+") };
+        }
         if (kind !== "branch" && /^(l_|L_|___unnamed_|l\.)/.test(name)) return { text: name, norm: "{anon}" };
         if (kind === "branch" && r.type === RELOC.BRANCH) {
           const add2 = this.m.dv.getInt32(sect.offset + r.address, true) + (fnOff + off + len - (r.address + 4));
@@ -21371,6 +21375,257 @@ function diagnose(target, mine, fullName = (n) => n) {
   return out;
 }
 
+// engine/src/lab.js
+var REG2 = /\b(r(?:[abcd]x|[sd]i|[sb]p|[89]|1[0-5])[dwb]?|e(?:[abcd]x|[sd]i|[sb]p)|[abcd][lh]|[abcd]x|[sd]il?|[sb]pl?|xmm\d+)\b/g;
+function shapeOf(i) {
+  return String(i.text || i.norm || "").replace(/\[rbp-0x[0-9a-f]+/g, "[S").replace(/\[rsp\+0x[0-9a-f]+/g, "[S").replace(REG2, "R").replace(/L\+0x[0-9a-f]+/g, "L").replace(/\bshort /, "").replace(/ *;.*$/, "");
+}
+function structure(target, mine, { lines = 0 } = {}) {
+  const A = target.map(shapeOf), B = mine.map(shapeOf);
+  const { ratio, ops } = score(A, B);
+  const changed = ops.filter((o) => o.op !== "=").length;
+  const text = [];
+  if (lines) for (const o of ops) {
+    if (text.length >= lines) break;
+    if (o.op === "-") text.push(`- ${target[o.a].off.toString(16).padStart(4)}  ${target[o.a].text}`);
+    else if (o.op === "+") text.push(`+ ${mine[o.b].off.toString(16).padStart(4)}  ${mine[o.b].text}`);
+  }
+  return { ratio, changed, text: text.join("\n") };
+}
+function frameOf(ins) {
+  let size = 0;
+  const saved = [];
+  const slots = /* @__PURE__ */ new Map();
+  for (const [k, i] of ins.entries()) {
+    const t = i.text || "";
+    if (k < 12 && /^push (r\w+)$/.test(t) && t !== "push rbp") saved.push(t.slice(5));
+    const m = /^sub rsp, (0x[0-9a-f]+|\d+)$/.exec(t);
+    if (m && !size) size = Number(m[1]);
+    for (const s of t.matchAll(/\[rbp-(0x[0-9a-f]+)\]/g)) {
+      const off = -Number(s[1]);
+      const e = slots.get(off) || { off, uses: 0, first: i.off };
+      e.uses++;
+      slots.set(off, e);
+    }
+  }
+  return { size, saved, slots: [...slots.values()].sort((a, b) => a.off - b.off) };
+}
+var hx = (n) => n < 0 ? "-0x" + (-n).toString(16) : "0x" + n.toString(16);
+function frameReport(target, mine) {
+  const a = frameOf(target), b = frameOf(mine);
+  const L = [`frame: original sub rsp ${hx(a.size)}, ours ${hx(b.size)}${a.size === b.size ? " (same)" : ` (${b.size > a.size ? "+" : ""}${b.size - a.size})`}`];
+  L.push(`saved registers: original ${a.saved.join(" ") || "-"}; ours ${b.saved.join(" ") || "-"}${a.saved.join() === b.saved.join() ? " (same)" : ""}`);
+  L.push(`stack slots (rbp-relative offset: uses):`);
+  const all = [.../* @__PURE__ */ new Set([...a.slots.map((s) => s.off), ...b.slots.map((s) => s.off)])].sort((x, y) => x - y);
+  const ga = new Map(a.slots.map((s) => [s.off, s])), gb = new Map(b.slots.map((s) => [s.off, s]));
+  for (const off of all) {
+    const x = ga.get(off), y = gb.get(off);
+    L.push(`  ${hx(off).padStart(7)}  original ${x ? String(x.uses).padStart(3) : "  -"}   ours ${y ? String(y.uses).padStart(3) : "  -"}${x && y && x.uses === y.uses ? "" : "   \u2190"}`);
+  }
+  let best = { d: 0, n: -1 };
+  for (let d = -128; d <= 128; d += 8) {
+    let n = 0;
+    for (const x of a.slots) {
+      const y = gb.get(x.off + d);
+      if (y && y.uses === x.uses) n++;
+    }
+    if (n > best.n) best = { d, n };
+  }
+  if (best.d) L.push(`aligned with ours shifted by ${hx(best.d)}: ${best.n} of ${a.slots.length} original slots have the same uses (unshifted: ${a.slots.filter((x) => gb.get(x.off)?.uses === x.uses).length})`);
+  const ua = a.slots.map((s) => s.uses).join(), ub = b.slots.map((s) => s.uses).join();
+  if (ua !== ub && a.slots.length !== b.slots.length) L.push(`note: ${Math.abs(a.slots.length - b.slots.length)} slot${Math.abs(a.slots.length - b.slots.length) === 1 ? "" : "s"} ${a.slots.length > b.slots.length ? "more in the original" : "more in ours"}: an object kept apart (or merged) by stack colouring \u2014 a temporary whose lifetime differs.`);
+  return { text: L.join("\n"), a, b, same: a.size === b.size && ua === ub };
+}
+function blocksOf(ins) {
+  const starts = /* @__PURE__ */ new Set([0]);
+  const byOff = new Map(ins.map((i, k) => [i.off, k]));
+  const tgt = (i) => {
+    const m = /L\+0x([0-9a-f]+)/.exec(i.text || "");
+    return m ? parseInt(m[1], 16) : null;
+  };
+  ins.forEach((i, k) => {
+    if (/^(j\w+|ret)\b/.test(i.text || "")) {
+      if (k + 1 < ins.length) starts.add(k + 1);
+      const t = tgt(i);
+      if (t != null && byOff.has(t)) starts.add(byOff.get(t));
+    }
+  });
+  const ks = [...starts].sort((a, b) => a - b);
+  const out = [];
+  ks.forEach((s, n) => {
+    const e = n + 1 < ks.length ? ks[n + 1] : ins.length;
+    const body = ins.slice(s, e);
+    const last = body[body.length - 1];
+    const succ = [];
+    if (last && /^j/.test(last.text)) {
+      const t = tgt(last);
+      if (t != null && byOff.has(t)) succ.push(t);
+    }
+    if (last && !/^(jmp|ret)\b/.test(last.text) && e < ins.length) succ.push(ins[e].off);
+    const sig = body.map((i) => {
+      const t = i.text || "";
+      const c = /^call (\S+)/.exec(t);
+      if (c && !/^L\+/.test(c[1])) return "call " + c[1];
+      const s2 = /"[^"]*"/.exec(t);
+      if (s2) return s2[0];
+      const d = /\[rip\+([^\]]+)\]/.exec(t);
+      if (d) return d[1];
+      const im = /, (0x[0-9a-f]{2,})$/.exec(t);
+      if (im && !/rbp|rsp/.test(t)) return im[1];
+      return null;
+    }).filter(Boolean);
+    out.push({ start: ins[s].off, end: last.off, n: body.length, ins: body, succ, sig: sig.join(" | "), shape: body.map(shapeOf).join(";") });
+  });
+  return out;
+}
+function layoutReport(target, mine, { max = 80 } = {}) {
+  const A = blocksOf(target), B = blocksOf(mine);
+  const used = /* @__PURE__ */ new Set();
+  const mapB = new Array(B.length).fill(null);
+  for (const key of ["shape", "sig"]) B.forEach((b, j) => {
+    if (mapB[j] != null || key === "sig" && !b.sig) return;
+    const k = A.findIndex((a, i) => !used.has(i) && a[key] === b[key]);
+    if (k >= 0) {
+      used.add(k);
+      mapB[j] = k;
+    }
+  });
+  const seq = mapB.map((k) => k == null ? "?" : String(k + 1));
+  const idx = mapB.map((k, j) => [k, j]).filter(([k]) => k != null);
+  const lis = [];
+  const prev = new Array(idx.length).fill(-1);
+  const tails = [];
+  idx.forEach(([k], n) => {
+    let lo = 0, hi = tails.length;
+    while (lo < hi) {
+      const m = lo + hi >> 1;
+      if (idx[tails[m]][0] < k) lo = m + 1;
+      else hi = m;
+    }
+    if (lo) prev[n] = tails[lo - 1];
+    tails[lo] = n;
+  });
+  for (let n = tails.length ? tails[tails.length - 1] : -1; n >= 0; n = prev[n]) lis.push(idx[n][1]);
+  const inPlace = new Set(lis);
+  const L = [`blocks: original ${A.length}, ours ${B.length}; ${idx.length} of ours matched to an original block, ${idx.length - inPlace.size} placed differently, ${B.length - idx.length} with no counterpart`];
+  L.push("ours in order, by original block number (* moved, ? no counterpart):");
+  L.push("  " + seq.map((s, j) => s === "?" ? "?" : inPlace.has(j) ? s : s + "*").join(" "));
+  const missing = A.map((a, i) => i).filter((i) => !used.has(i));
+  if (missing.length) L.push(`original blocks with no counterpart in ours: ${missing.slice(0, 30).map((i) => `${i + 1}@${A[i].start.toString(16)}`).join(" ")}`);
+  L.push("", "original blocks:");
+  for (const [i, a] of A.entries()) {
+    if (i >= max) {
+      L.push(`  \u2026 ${A.length - max} more`);
+      break;
+    }
+    const j = mapB.indexOf(i);
+    L.push(`  ${String(i + 1).padStart(3)} ${a.start.toString(16).padStart(5)} ${String(a.n).padStart(3)} ins \u2192 ${a.succ.map((s) => A.findIndex((x) => x.start === s) + 1).join(",") || "exit"}${j < 0 ? "   (none of ours)" : !inPlace.has(j) ? `   (ours at ${B[j].start.toString(16)}, moved)` : ""}${a.sig ? "   " + a.sig.slice(0, 90) : ""}`);
+  }
+  return { text: L.join("\n"), A, B, mapB, moved: idx.length - inPlace.size, unmatched: B.length - idx.length };
+}
+function irFunction(ll, mangled) {
+  const esc = mangled.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const m = new RegExp(`\\ndefine [^\\n]*@"?${esc}"?\\(`).exec("\n" + ll);
+  if (!m) return null;
+  const i = m.index;
+  const j = ll.indexOf("\n}\n", i);
+  return ll.slice(i, j < 0 ? ll.length : j + 2);
+}
+var irDefined = (ll) => [...ll.matchAll(/\ndefine [^\n]*@"?([^"(\s]+)"?\(/g)].map((m) => m[1]);
+function irNameAll(f) {
+  const open = f.indexOf("{\n");
+  let head = f.slice(0, open), body = f.slice(open);
+  const lp = head.indexOf("(");
+  let depth = 0, rp = -1;
+  for (let i = lp; i < head.length; i++) {
+    if (head[i] === "(") depth++;
+    else if (head[i] === ")" && --depth === 0) {
+      rp = i;
+      break;
+    }
+  }
+  let unnamed = 0;
+  if (lp >= 0 && rp > lp + 1) {
+    const ps = [];
+    let d = 0, cur = "";
+    for (const c of head.slice(lp + 1, rp)) {
+      if ("([{<".includes(c)) d++;
+      if (")]}>".includes(c)) d--;
+      if (c === "," && !d) {
+        ps.push(cur);
+        cur = "";
+      } else cur += c;
+    }
+    ps.push(cur);
+    const named = ps.map((p) => p.trim() === "..." || /%[\w.$"-]/.test(p) ? p : `${p} %${unnamed++}`);
+    head = head.slice(0, lp + 1) + named.join(",") + head.slice(rp);
+  }
+  let s = (head + body).replace(/%(\d+)\b/g, "%v$1").replace(/\n; <label>:(\d+):/g, "\nv$1:").replace(/\n(\d+):/g, "\nv$1:");
+  const o = s.indexOf("{\n");
+  if (o >= 0 && !/^\s*[\w.\-]+:/.test(s.slice(o + 2).split("\n")[0])) s = s.slice(0, o + 2) + `v${unnamed}:
+` + s.slice(o + 2);
+  return s;
+}
+function passDump(stderr, pass) {
+  const parts = String(stderr || "").split(/\n(?=# \*\*\* IR Dump |\*\*\* IR Dump )/);
+  const want = parts.filter((p) => p.includes("IR Dump After " + pass) || p.includes("IR Dump After") && p.toLowerCase().includes(pass.toLowerCase()));
+  return want.length ? want.join("\n") : null;
+}
+var passNames = (stderr) => [...new Set([...String(stderr || "").matchAll(/IR Dump After ([^*\n]+?) \*\*\*/g)].map((m) => m[1].trim()))];
+async function climb(axes, build, scoreFn, { budget = 60, onStep, shouldStop, seed = 1 } = {}) {
+  let rs = seed;
+  const rnd = () => (rs = rs * 1103515245 + 12345 & 2147483647) / 2147483647;
+  const cache = /* @__PURE__ */ new Map();
+  let tried = 0;
+  const log = [];
+  const sc = async (ch) => {
+    const k = ch.join(",");
+    if (cache.has(k)) return cache.get(k);
+    if (tried >= budget) return -Infinity;
+    tried++;
+    onStep?.(tried, budget);
+    const v = await scoreFn(build(ch));
+    cache.set(k, v);
+    return v;
+  };
+  let best = axes.map(() => 0);
+  let bs = await sc(best);
+  log.push({ ch: best.join(","), s: bs });
+  let stale = 0;
+  while (bs < 1 && tried < budget && !shouldStop?.()) {
+    let improved = false;
+    for (let i = 0; i < axes.length && bs < 1 && tried < budget; i++) for (let o = 0; o < axes[i].length && tried < budget; o++) {
+      if (o === best[i]) continue;
+      const ch = best.slice();
+      ch[i] = o;
+      const s = await sc(ch);
+      if (s > bs + 1e-9) {
+        bs = s;
+        best = ch;
+        improved = true;
+        log.push({ ch: ch.join(","), s });
+      }
+    }
+    if (cache.size >= axes.reduce((n, a) => n * a.length, 1)) break;
+    if (!improved) {
+      if (++stale > 6) break;
+      const ch = best.slice();
+      for (let k = 0; k < 2; k++) {
+        const i = Math.floor(rnd() * axes.length);
+        ch[i] = Math.floor(rnd() * axes[i].length);
+      }
+      const s = await sc(ch);
+      if (s >= bs && ch.join(",") !== best.join(",")) {
+        if (s > bs) stale = 0;
+        bs = s;
+        best = ch;
+        log.push({ ch: ch.join(","), s, kick: true });
+      }
+    } else stale = 0;
+  }
+  return { best, score: bs, tried, log, source: build(best) };
+}
+
 // engine/src/engine.js
 var C_DROP = /* @__PURE__ */ new Set([
   "-stdlib=libc++",
@@ -21749,12 +22004,13 @@ var Engine = class {
     });
     return p;
   }
-  async _compile(source, { headers = {}, lang = "objective-c++", extra = [], compiler = "default", dropArgs = [], visibility, stackProtector } = {}) {
+  async _compile(source, { headers = {}, lang = "objective-c++", extra = [], compiler = "default", dropArgs = [], visibility, stackProtector, emit = "obj", input = "source", irOpt = false } = {}) {
     if (!this.hasCompiler) throw new Error("The compiler is not loaded yet (Setup \u2192 Download engine).");
     const mod = await this._compilerModule(compiler);
     const W = this._worker();
     const sys = W ? { prefix: compiler && compiler !== "default" && this.extraCompilers[compiler]?.loadSys ? "/sys/x-" + compiler.replace(/[^\w.-]/g, "_") : null } : await this._compilerSys(compiler);
-    const files = { "/work/unit.cpp": source };
+    const isIR = input === "ir";
+    const files = { [isIR ? "/work/unit.ll" : "/work/unit.cpp"]: source };
     if (!W) for (const [n, t] of Object.entries(COMPAT_HEADERS)) files["/sys/sdk/usr/include/" + n] = t;
     for (const [n, t] of Object.entries(headers)) files["/proj/include/" + n.replace(/^\/+/, "")] = t;
     const run = async (use) => {
@@ -21777,7 +22033,18 @@ var Engine = class {
       return { code: r0.code, stdout: r0.stdout, stderr: r0.stderr, ms: r0.ms, obj: readFile(r0.root, "/work/unit.o") };
     };
     const oldExtra = compiler && compiler !== "default" && /xcode6/.test(compiler) ? ["-D", "_Nonnull=", "-D", "_Nullable=", "-D", "_Null_unspecified=", "-D", "__nullable=", "-D", "__nonnull="] : [];
-    const args = editArgs(cc1Args({ lang, extra: [...oldExtra, ...extra] }), { visibility, stackProtector, sysPrefix: sys.prefix });
+    let args = editArgs(cc1Args({ lang, extra: [...oldExtra, ...extra] }), { visibility, stackProtector, sysPrefix: sys.prefix });
+    if (emit === "ir" || emit === "ir-raw") {
+      args = args.filter((x) => x !== "-emit-obj" && x !== "-discard-value-names");
+      args.splice(args.indexOf("-o"), 0, "-emit-llvm", ...emit === "ir-raw" ? ["-disable-llvm-passes"] : []);
+    }
+    if (isIR) {
+      const k = args.indexOf("-x");
+      args[k + 1] = "ir";
+      args[k + 2] = "/work/unit.ll";
+      args = args.filter((x) => !["-std=gnu++14", "-std=c++14", "-std=gnu99"].includes(x));
+      if (!irOpt) args.splice(args.indexOf("-o"), 0, "-disable-llvm-optzns");
+    }
     const drop = this._dropArgs[compiler] ||= /* @__PURE__ */ new Set();
     let r;
     for (let tries = 0; ; tries++) {
@@ -21798,7 +22065,8 @@ var Engine = class {
     const obj = r.obj;
     const errors = (r.stderr || "").replace(/\/work\/unit\.cpp/g, "unit.cpp").replace(/\/proj\/include\//g, "").trim();
     if (r.code !== 0 || !obj) return { ok: false, errors: errors || `compiler exited with ${r.code}`, ms: r.ms, stdout: r.stdout || "" };
-    return { ok: true, obj: new ObjectFile(obj), objBytes: obj, errors, ms: r.ms, stdout: r.stdout || "" };
+    if (emit !== "obj") return { ok: true, text: new TextDecoder().decode(obj), errors, ms: r.ms, stdout: r.stdout || "", stderr: r.stderr || "" };
+    return { ok: true, stderr: r.stderr || "", obj: new ObjectFile(obj), objBytes: obj, errors, ms: r.ms, stdout: r.stdout || "" };
   }
   /**
    * Compile `source` and compare one or more functions against the target.
@@ -21822,9 +22090,53 @@ var Engine = class {
       }
       const ti = t.disasm(tf), mi = obj.disasm(mf, t);
       const rep = report(ti, mi, opts.report);
-      results.push({ fn: tf, ...rep, diagnosis: rep.exact ? [] : diagnose(ti, mi, (n) => t.pretty(n) || n) });
+      results.push({ fn: tf, ...rep, structure: rep.exact ? null : structure(ti, mi), diagnosis: rep.exact ? [] : diagnose(ti, mi, (n) => t.pretty(n) || n), ...opts.keepIns ? { ti, mi } : {} });
     }
     return { ok: true, errors: c.errors, ms: c.ms, results, objFunctions: obj.functions.map((f) => f.name) };
+  }
+  /** The LLVM IR of a unit: {ok, text, errors}. raw: before any optimization pass. fn: only that function (mangled or demangled name or address). */
+  async emitIR(source, { raw = false, fn = null, ...opts } = {}) {
+    const c = await this.compile(source, { ...opts, emit: raw ? "ir-raw" : "ir" });
+    if (!c.ok) return c;
+    if (!fn) return c;
+    const name = this.target ? (() => {
+      try {
+        return this.target.resolveFunction(fn).name;
+      } catch {
+        return fn;
+      }
+    })() : fn;
+    const f = irFunction(c.text, name) || irFunction(c.text, name.replace(/^_/, ""));
+    return f ? { ...c, text: f, module: c.text } : { ok: false, errors: `no definition of ${name} in the IR (it was inlined everywhere, or the name differs). Defined: ${irDefined(c.text).slice(0, 20).join(", ")}`, module: c.text };
+  }
+  /** Compile LLVM IR alone and compare functions like check. opt: run the -O3 pipeline on it first (else codegen only). */
+  checkIR(ll, fnRefs = [], { opt = false, ...opts } = {}) {
+    return this.check(ll, fnRefs, { ...opts, input: "ir", irOpt: opt });
+  }
+  /** The function after a named pass (IR or machine IR), from -print-after-all: {ok, text, passes}. */
+  async afterPass(source, fn, pass, opts = {}) {
+    const name = (() => {
+      try {
+        return this.target.resolveFunction(fn).name;
+      } catch {
+        return fn;
+      }
+    })().replace(/^_/, "");
+    const c = await this.compile(source, { ...opts, extra: [...opts.extra || [], "-mllvm", "-print-after-all", "-mllvm", "-filter-print-funcs=" + name] });
+    if (!c.ok) return { ok: false, errors: c.errors };
+    const all = c.stderr || c.errors || "";
+    const passes2 = passNames(all);
+    if (!pass) return { ok: true, text: "", passes: passes2 };
+    const t = passDump(all, pass);
+    return t ? { ok: true, text: t, passes: passes2 } : { ok: false, errors: `no dump after "${pass}". Passes run on it: ${passes2.join(", ")}`, passes: passes2 };
+  }
+  /** Our compile of one function next to the target's, as instruction arrays, for the lab's reports. */
+  async pair(source, fn, opts = {}) {
+    const r = await this.check(source, [fn], { ...opts, keepIns: true });
+    if (!r.ok) return { ok: false, errors: r.errors };
+    const x = r.results[0];
+    if (!x || x.missing) return { ok: false, errors: `${fn} is not in the object.` };
+    return { ok: true, target: x.ti, mine: x.mi, result: x };
   }
 };
 
@@ -21910,6 +22222,11 @@ function untar(u8, prefix = "") {
 
 // userscript/src/wb/sweep.js
 var permutations = (xs) => xs.length <= 1 ? [xs] : xs.flatMap((x, i) => permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p]));
+function braceRun(s, j, open) {
+  let n = 0;
+  while (s[j + n] === "}") n++;
+  return { closes: Math.min(open, Math.floor(n / 2)), end: j + n - 1 };
+}
 var splitTop = (s, sep) => {
   const out = [];
   let d = 0, p = 0, cur = "";
@@ -21920,11 +22237,14 @@ var splitTop = (s, sep) => {
       i++;
       continue;
     }
-    if (s.startsWith("}}", i) && d > 0) {
-      d--;
-      cur += "}}";
-      i++;
-      continue;
+    if (s[i] === "}" && d > 0) {
+      const r = braceRun(s, i, d);
+      if (r.closes) {
+        d -= r.closes;
+        cur += s.slice(i, r.end + 1);
+        i = r.end;
+        continue;
+      }
     }
     const c = s[i];
     if (sep === "||") {
@@ -21955,9 +22275,10 @@ function parseSweep(src, base = 0) {
       if (src.startsWith("{{", j)) {
         d++;
         j++;
-      } else if (src.startsWith("}}", j)) {
-        d--;
-        j++;
+      } else if (src[j] === "}") {
+        const r = braceRun(src, j, d);
+        d -= r.closes;
+        j = r.end;
         if (!d) break;
       }
     }
@@ -22152,12 +22473,13 @@ function dis(args) {
   for (const i of f._ins) if (!re || re.test(i.text)) console.log(`${("+" + i.off.toString(16)).padStart(6)}  ${i.text}`);
 }
 async function check(args) {
-  const o = { opt: null, sweep: 24, full: false, json: false };
+  const o = { opt: null, sweep: 24, search: 0, full: false, json: false };
   const pos = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--opt") o.opt = args[++i];
     else if (a === "--sweep") o.sweep = Math.min(512, +args[++i]);
+    else if (a === "--search") o.search = Math.min(1e3, +args[++i]);
     else if (a === "--full") o.full = true;
     else if (a === "--json") o.json = true;
     else pos.push(a);
@@ -22185,13 +22507,37 @@ async function check(args) {
         console.log(`${y.fn.pretty || y.fn.name}: not in your source (it defines: ${y.have.slice(0, 8).join(", ")})`);
         continue;
       }
-      console.log(`${(y.fn.pretty || y.fn.name).replace(/turbulenz::boundless::/g, "")}: ${y.exact ? "MATCHES" : pct(y.ratio)}`);
+      console.log(`${(y.fn.pretty || y.fn.name).replace(/turbulenz::boundless::/g, "")}: ${y.exact ? "MATCHES" : pct(y.ratio)}${y.structure ? `  (structure ${pct(y.structure.ratio)}, ${y.structure.changed} lines differ in shape)` : ""}`);
       if (!y.exact) {
         if (y.text) console.log(y.text);
         for (const d of y.diagnosis || []) console.log(`  diagnosis (${d.kind}): ${d.say}`);
       }
     }
   };
+  if (o.search && src.includes("{{")) {
+    const ps = parseSweep(src);
+    const axes = ps.axes.map((a) => a.options.map((x) => x.text));
+    const build = (ch) => ps.parts.map((p) => typeof p === "string" ? p : ps.axes[p.axis].options[ch[p.axis]].text).join("");
+    const sc = async (code) => {
+      const x = await score2(code);
+      if (!x.ok) return -1;
+      const y = x.r.results.filter((z) => !z.missing);
+      if (!y.length) return -1;
+      return x.exact ? 1 : y.reduce((n, z) => n + (z.exact ? 1 : z.structure.ratio * 0.999 + z.ratio * 1e-3), 0) / y.length;
+    };
+    const t02 = Date.now();
+    const r = await climb(axes, build, sc, { budget: o.search, onStep: (n, b) => process.stderr.write(`\rsearch ${n}/${b}`) });
+    const label = (ch) => ch.map((v, i) => ps.axes[i].name + (+v + 1)).join(" ");
+    console.log(`
+search: ${r.tried} of ${axes.reduce((n, a) => n * a.length, 1)} combinations in ${((Date.now() - t02) / 1e3).toFixed(0)} s; best ${label(r.best)} (${r.score >= 1 ? "MATCH" : "structure " + pct(Math.max(0, r.score))})`);
+    console.log("steps: " + r.log.map((x) => `${label(x.ch.split(","))} ${x.s >= 1 ? "\u2713" : pct(Math.max(0, x.s))}`).join(" \u2192 "));
+    const out = file.replace(/(\.\w+)?$/, ".best$1");
+    fs.writeFileSync(out, r.source);
+    console.log(`best written to ${out}
+`);
+    show(await score2(r.source));
+    return;
+  }
   const sw = src.includes("{{") ? expandSweep(src, o.sweep) : null;
   if (!sw) {
     const x = await score2(src);
@@ -22216,14 +22562,95 @@ async function check(args) {
 `);
   show(best);
 }
+function labSetup(args, need = 2) {
+  const o = { raw: false, opt: false, out: null, src: null, n: 0 };
+  const pos = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--raw") o.raw = true;
+    else if (a === "--opt") o.opt = true;
+    else if (a === "--out") o.out = args[++i];
+    else if (a === "--src") o.src = args[++i];
+    else if (a === "-n") o.n = +args[++i];
+    else pos.push(a);
+  }
+  if (pos.length < need) die("see `node mdt.mjs help`");
+  return { o, pos };
+}
+async function labCtx(srcFile, kitp) {
+  const kit = loadKit(kitp);
+  const eng = await engine(kit);
+  return { kit, eng, headers: headersOf(kit), extra: [...kit.include || []], src: fs.readFileSync(srcFile, "utf8") };
+}
+async function ir(args) {
+  const { o, pos } = labSetup(args);
+  const [file, fn] = pos;
+  const c = await labCtx(file, process.env.MDT_KIT);
+  const r = await c.eng.emitIR(c.src, { raw: o.raw, fn, headers: c.headers, extra: c.extra });
+  if (!r.ok) die(String(r.errors).slice(0, 3e3));
+  const text = irNameAll(r.text);
+  const out = o.out || file.replace(/(\.\w+)?$/, o.raw ? ".raw.ll" : ".ll");
+  fs.writeFileSync(out, text);
+  console.log(`${text.split("\n").length} lines of ${o.raw ? "raw" : "optimized"} IR written to ${out} (values and blocks named; edit it, then: node mdt.mjs check-ir ${out} ${fn} --src ${file}${o.raw ? " --opt" : ""})`);
+  if (!o.out) console.log(text.split("\n").slice(0, o.n || 60).join("\n"));
+}
+async function checkIr(args) {
+  const { o, pos } = labSetup(args);
+  const [llFile, fn] = pos;
+  if (!o.src) die("check-ir <f.ll> <fn> --src <src.cpp> [--opt]: the source supplies the module around the function");
+  const c = await labCtx(o.src, process.env.MDT_KIT);
+  let ll = fs.readFileSync(llFile, "utf8");
+  if (!/^target triple/m.test(ll)) {
+    const m = await c.eng.emitIR(c.src, { raw: o.opt, fn, headers: c.headers, extra: c.extra });
+    if (!m.ok) die("module: " + String(m.errors).slice(0, 2e3));
+    ll = m.module.replace(m.text, ll.trim() + "\n");
+  }
+  const r = await c.eng.checkIR(ll, [fn], { opt: o.opt, headers: c.headers, extra: c.extra, report: { context: 3, maxLines: 80 } });
+  if (!r.ok) die("IR compile failed:\n" + String(r.errors).slice(0, 3e3));
+  const y = r.results[0];
+  if (!y || y.missing) die(`${fn} is not defined by that IR`);
+  console.log(`IR ${o.opt ? "through -O3" : "codegen only"}: ${y.exact ? "MATCHES \u2014 now find the C++ that gives this IR" : `${pct(y.ratio)} (structure ${pct(y.structure.ratio)}, ${y.structure.changed} lines differ in shape)
+${y.text}`}`);
+}
+async function passes(args) {
+  const { o, pos } = labSetup(args);
+  const [file, fn, ...p] = pos;
+  const c = await labCtx(file, process.env.MDT_KIT);
+  const r = await c.eng.afterPass(c.src, fn, p.join(" "), { headers: c.headers, extra: c.extra });
+  if (!p.length) {
+    console.log((r.passes || []).join("\n"));
+    return;
+  }
+  if (!r.ok) die(r.errors);
+  const lines = r.text.split("\n");
+  console.log(lines.slice(0, o.n || 400).join("\n") + (lines.length > (o.n || 400) ? `
+\u2026 ${lines.length - (o.n || 400)} more (-n)` : ""));
+}
+async function frameOrLayout(kind, args) {
+  const { o, pos } = labSetup(args);
+  const [file, fn] = pos;
+  const c = await labCtx(file, process.env.MDT_KIT);
+  const p = await c.eng.pair(c.src, fn, { headers: c.headers, extra: c.extra });
+  if (!p.ok) die(String(p.errors).slice(0, 2e3));
+  const s = structure(p.target, p.mine);
+  console.log(`${p.result.exact ? "MATCHES" : pct(p.result.ratio)}, structure ${pct(s.ratio)}`);
+  console.log((kind === "frame" ? frameReport(p.target, p.mine) : layoutReport(p.target, p.mine, { max: o.n || 80 })).text);
+}
 var [cmd, ...rest] = process.argv.slice(2);
-var cmds = { setup, kit: kitInfo, dis, check };
+var cmds = { setup, kit: kitInfo, dis, check, ir, "check-ir": checkIr, passes, frame: (a) => frameOrLayout("frame", a), layout: (a) => frameOrLayout("layout", a) };
 var HELP = `mdt: the device's compiler and differ, in your sandbox. Same Apple clang 10, same scores as the device.
   node mdt.mjs setup                       download the engine (once per sandbox, ~15 MB)
   node mdt.mjs kit [kit.json]              list the kit's functions; write its headers to ./include and sources to ./src
   node mdt.mjs dis <fn> [regex]            the target's instructions
   node mdt.mjs check <src.cpp> [fn\u2026] [--opt -Os] [--sweep N] [--full]
       {{a || b}} and {{perm: s1 ;; s2}} in the source sweep every combination; the best is written to <src>.best.cpp
+      --search N hill-climbs over the choices instead (scored by structure), for spaces too big to sweep
+  node mdt.mjs ir <src.cpp> <fn> [--raw] [--out f.ll]      the function's LLVM IR after -O3 (--raw: before any pass)
+  node mdt.mjs check-ir <f.ll> <fn> --src <src.cpp> [--opt] compile edited IR alone and score it (--opt: through -O3)
+  node mdt.mjs passes <src.cpp> <fn> [pass name]           passes that ran, or the function after one
+  node mdt.mjs frame <src.cpp> <fn>                        stack frame, saved registers, slots: ours vs the target
+  node mdt.mjs layout <src.cpp> <fn>                       the target's blocks in order, ours matched; moved ones starred
+Every score line also gives the structure score (registers, stack slots, branch targets masked).
 The kit is the newest mdt-kit-*.json in /home/user/uploads or ./ (or MDT_KIT=path). Only the device records a
 match: bring the winner back with \`check\` in a dc block.`;
 if (!cmds[cmd]) {

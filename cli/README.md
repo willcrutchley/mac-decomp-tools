@@ -11,6 +11,12 @@ node mdt.mjs setup            # the engine, once per sandbox (~15 MB, from the `
 node mdt.mjs kit              # what the kit holds; headers to ./include, sources to ./src
 node mdt.mjs dis <fn> [re]    # the target's instructions
 node mdt.mjs check src.cpp [fn…] [--opt -Os] [--sweep 64] [--full] [--json]
+node mdt.mjs check src.cpp fn --search 60   # hill-climb over {{a || b}} choices, scored by structure
+node mdt.mjs ir src.cpp fn [--raw]           # the function's LLVM IR (after -O3, or raw), values named, to src.ll
+node mdt.mjs check-ir src.ll fn --src src.cpp [--opt]   # compile edited IR alone and score it
+node mdt.mjs passes src.cpp fn [pass name]   # passes that ran, or the function after one
+node mdt.mjs frame src.cpp fn                # stack frame and slots, ours vs the target
+node mdt.mjs layout src.cpp fn               # the target's blocks in order, ours matched, moved ones starred
 ```
 
 Only the device records a match: send the winner back with `check` in a `dc` block.
