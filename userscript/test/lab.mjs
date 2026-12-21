@@ -3,6 +3,7 @@
 // `check … === ir` / `search=N`, round-tripped on a one-line function.
 // node test/lab.mjs [boundless.dylib clang.wasm cxxfilt.wasm sysroot-dir]
 import fs from 'node:fs';
+import { diagnose } from '../../engine/src/diagnose.js';
 import { shapeOf, structure, frameOf, frameReport, blocksOf, layoutReport, irFunction, irDefined, irNameAll, passDump, passNames, climb } from '../../engine/src/lab.js';
 
 let failed = 0;
@@ -16,6 +17,14 @@ ok(shapeOf({ text: 'call foo' }) !== shapeOf({ text: 'call bar' }), 'shape keeps
 const A = ins(['push rbp', 'mov rbp, rsp', 'mov eax, [rdi+0x8]', 'ret']), B = ins(['push rbp', 'mov rbp, rsp', 'mov ecx, [rsi+0x8]', 'ret']);
 ok(structure(A, B).ratio === 1 && structure(A, B).changed === 0, 'register-only difference scores 100% on structure');
 ok(structure(A, ins(['push rbp', 'mov rbp, rsp', 'ret'])).ratio < 1, 'a missing instruction still shows');
+
+// unity hint: the original calls a library template that yours inlined
+{ const R = '__ZNSt3__16vectorIcNS_9allocatorIcEEE6resizeEm';
+  const T = ins(['push rbp', 'call ' + R, 'ret']).map((i) => i.text.startsWith('call') ? { ...i, ref: { norm: R } } : i);
+  const M = ins(['push rbp', 'call _memcpy', 'ret']).map((i) => i.text.startsWith('call') ? { ...i, ref: { norm: '_memcpy' } } : i);
+  const d = diagnose(T, M, (n) => n === R ? 'std::__1::vector<char, std::__1::allocator<char> >::resize(unsigned long)' : n);
+  ok(d.some((x) => x.kind === 'unity' && /stand-in/.test(x.say)), 'diagnose: an inlined library call suggests unity stand-ins');
+  ok(!diagnose(M, T).some((x) => x.kind === 'unity'), 'diagnose: no unity hint when yours keeps the call'); }
 
 // frame
 const F1 = ins(['push rbp', 'mov rbp, rsp', 'push r15', 'push rbx', 'sub rsp, 0x28', 'mov [rbp-0x20], rdi', 'mov rax, [rbp-0x20]', 'mov [rbp-0x30], 1']);

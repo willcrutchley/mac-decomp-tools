@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 // Built from cli/mdt.src.mjs by esbuild: one file, no dependencies. node mdt.mjs help
 
-// cli/mdt.src.mjs
+// ../cli/mdt.src.mjs
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import crypto2 from "node:crypto";
 import zlib from "node:zlib";
 
-// engine/src/macho.js
+// ../engine/src/macho.js
 var MH_MAGIC_64 = 4277009103;
 var LC_SEGMENT_64 = 25;
 var LC_SYMTAB = 2;
@@ -323,7 +323,7 @@ function parseBinds(m) {
   return out;
 }
 
-// engine/vendor/iced_x86.mjs
+// ../engine/vendor/iced_x86.mjs
 var BlockEncoder = class {
   __destroy_into_raw() {
     const ptr = this.__wbg_ptr;
@@ -14960,7 +14960,7 @@ async function initIced(bytes) {
   __icedReady = true;
 }
 
-// engine/src/x86.js
+// ../engine/src/x86.js
 var initX86 = (wasmBytes) => initIced(wasmBytes);
 var fmt = null;
 function formatter() {
@@ -15040,7 +15040,7 @@ function trimPadding(insns) {
   return insns.slice(0, n);
 }
 
-// engine/src/objc.js
+// ../engine/src/objc.js
 var td = new TextDecoder();
 var quote = (s, max = 60) => JSON.stringify(s.length > max ? s.slice(0, max) + "\u2026" : s);
 var stripClassSym = (n) => n.replace(/^_OBJC_(?:METACLASS|CLASS)_\$_/, "");
@@ -15330,7 +15330,7 @@ function parseObjC(m) {
   return { classes, categories, protocols, gc: !!(flags & 2), swift: flags >> 8 & 255 };
 }
 
-// engine/src/target.js
+// ../engine/src/target.js
 var quote2 = (s, max = 60) => JSON.stringify(s.length > max ? s.slice(0, max) + "\u2026" : s);
 var Target = class {
   constructor(u8) {
@@ -15610,7 +15610,7 @@ var Target = class {
   }
 };
 
-// engine/src/object.js
+// ../engine/src/object.js
 var quote3 = (s, max = 60) => JSON.stringify(s.length > max ? s.slice(0, max) + "\u2026" : s);
 var ObjectFile = class {
   constructor(u8) {
@@ -15782,7 +15782,7 @@ var ObjectFile = class {
   }
 };
 
-// engine/node_modules/@bjorn3/browser_wasi_shim/dist/wasi_defs.js
+// ../engine/node_modules/@bjorn3/browser_wasi_shim/dist/wasi_defs.js
 var CLOCKID_REALTIME = 0;
 var CLOCKID_MONOTONIC = 1;
 var ERRNO_SUCCESS = 0;
@@ -15991,7 +15991,7 @@ var Prestat = class _Prestat {
   }
 };
 
-// engine/node_modules/@bjorn3/browser_wasi_shim/dist/debug.js
+// ../engine/node_modules/@bjorn3/browser_wasi_shim/dist/debug.js
 var Debug = class Debug2 {
   enable(enabled) {
     this.log = createLogger(enabled === void 0 ? true : enabled, this.prefix);
@@ -16016,7 +16016,7 @@ function createLogger(enabled, prefix) {
 }
 var debug = new Debug(false);
 
-// engine/node_modules/@bjorn3/browser_wasi_shim/dist/wasi.js
+// ../engine/node_modules/@bjorn3/browser_wasi_shim/dist/wasi.js
 var WASIProcExit = class extends Error {
   constructor(code) {
     super("exit with exit code " + code);
@@ -16580,7 +16580,7 @@ var WASI = class WASI2 {
   }
 };
 
-// engine/node_modules/@bjorn3/browser_wasi_shim/dist/fd.js
+// ../engine/node_modules/@bjorn3/browser_wasi_shim/dist/fd.js
 var Fd = class {
   fd_allocate(offset, len) {
     return ERRNO_NOTSUP;
@@ -16680,7 +16680,7 @@ var Inode = class _Inode {
 };
 Inode.next_ino = 1n;
 
-// engine/node_modules/@bjorn3/browser_wasi_shim/dist/fs_mem.js
+// ../engine/node_modules/@bjorn3/browser_wasi_shim/dist/fs_mem.js
 var OpenFile = class extends Fd {
   fd_allocate(offset, len) {
     if (this.file.size > offset + len) {
@@ -17165,7 +17165,7 @@ var ConsoleStdout = class _ConsoleStdout extends Fd {
   }
 };
 
-// engine/src/wasi.js
+// ../engine/src/wasi.js
 function buildTree(files, root = /* @__PURE__ */ new Map()) {
   const enc = new TextEncoder();
   for (const [path2, data] of Object.entries(files)) addFile(root, path2, typeof data === "string" ? enc.encode(data) : data);
@@ -17235,7 +17235,7 @@ async function runWasi(module, args, { root = /* @__PURE__ */ new Map(), stdin =
   return { code, stdout, stderr, root, ms: Date.now() - t };
 }
 
-// engine/src/diff.js
+// ../engine/src/diff.js
 function myers(A, B) {
   const N = A.length, M = B.length, MAX = N + M;
   const V = new Int32Array(2 * MAX + 2);
@@ -17335,7 +17335,7 @@ function report(target, mine, { context = 2, maxLines = 160, hunks = Infinity } 
   };
 }
 
-// engine/src/compat.js
+// ../engine/src/compat.js
 var COMPAT_HEADERS = {
   "sys/syslog.h": '/* Stand-in for <sys/syslog.h> (mac-decomp-tools, MIT): the macOS values. */\n#ifndef _SYS_SYSLOG_H_\n#define _SYS_SYSLOG_H_\n#include <sys/cdefs.h>\n#include <stdarg.h>\n#define LOG_EMERG 0\n#define LOG_ALERT 1\n#define LOG_CRIT 2\n#define LOG_ERR 3\n#define LOG_WARNING 4\n#define LOG_NOTICE 5\n#define LOG_INFO 6\n#define LOG_DEBUG 7\n#define LOG_PRIMASK 0x07\n#define LOG_PRI(p) ((p) & LOG_PRIMASK)\n#define LOG_MAKEPRI(fac, pri) ((fac) | (pri))\n#define LOG_KERN (0<<3)\n#define LOG_USER (1<<3)\n#define LOG_MAIL (2<<3)\n#define LOG_DAEMON (3<<3)\n#define LOG_AUTH (4<<3)\n#define LOG_SYSLOG (5<<3)\n#define LOG_LPR (6<<3)\n#define LOG_NEWS (7<<3)\n#define LOG_UUCP (8<<3)\n#define LOG_CRON (9<<3)\n#define LOG_AUTHPRIV (10<<3)\n#define LOG_FTP (11<<3)\n#define LOG_NETINFO (12<<3)\n#define LOG_REMOTEAUTH (13<<3)\n#define LOG_INSTALL (14<<3)\n#define LOG_RAS (15<<3)\n#define LOG_LOCAL0 (16<<3)\n#define LOG_LOCAL1 (17<<3)\n#define LOG_LOCAL2 (18<<3)\n#define LOG_LOCAL3 (19<<3)\n#define LOG_LOCAL4 (20<<3)\n#define LOG_LOCAL5 (21<<3)\n#define LOG_LOCAL6 (22<<3)\n#define LOG_LOCAL7 (23<<3)\n#define LOG_LAUNCHD (24<<3)\n#define LOG_NFACILITIES 25\n#define LOG_FACMASK 0x03f8\n#define LOG_FAC(p) (((p) & LOG_FACMASK) >> 3)\n#define LOG_MASK(pri) (1 << (pri))\n#define LOG_UPTO(pri) ((1 << ((pri)+1)) - 1)\n#define LOG_PID 0x01\n#define LOG_CONS 0x02\n#define LOG_ODELAY 0x04\n#define LOG_NDELAY 0x08\n#define LOG_NOWAIT 0x10\n#define LOG_PERROR 0x20\n#ifdef __cplusplus\nextern "C" {\n#endif\nvoid closelog(void); void openlog(const char *, int, int); int setlogmask(int); void syslog(int, const char *, ...) __attribute__((format(printf, 2, 3))); void vsyslog(int, const char *, va_list);\n#ifdef __cplusplus\n}\n#endif\n#endif\n',
   "ifaddrs.h": '/* Stand-in for <ifaddrs.h> (mac-decomp-tools, MIT): the macOS declarations, same layout. */\n#ifndef _IFADDRS_H_\n#define _IFADDRS_H_\n#include <sys/types.h>\nstruct sockaddr;\nstruct ifaddrs { struct ifaddrs *ifa_next; char *ifa_name; unsigned int ifa_flags; struct sockaddr *ifa_addr; struct sockaddr *ifa_netmask; struct sockaddr *ifa_dstaddr; void *ifa_data; };\n#define ifa_broadaddr ifa_dstaddr\n#ifdef __cplusplus\nextern "C" {\n#endif\nint getifaddrs(struct ifaddrs **); void freeifaddrs(struct ifaddrs *);\n#ifdef __cplusplus\n}\n#endif\n#endif\n',
@@ -21263,7 +21263,7 @@ __END_DECLS
   "sys/uio.h": '#ifndef _SYS_UIO_H_\n#define _SYS_UIO_H_\n#include <sys/types.h>\n#include <sys/_types/_iovec_t.h>\n#ifdef __cplusplus\nextern "C" {\n#endif\nssize_t readv(int, const struct iovec *, int);\nssize_t writev(int, const struct iovec *, int);\n#ifdef __cplusplus\n}\n#endif\n#endif\n'
 };
 
-// engine/src/fingerprint.js
+// ../engine/src/fingerprint.js
 var REG = /* @__PURE__ */ new Map();
 var add = (names, cls) => names.forEach((n) => REG.set(n, cls));
 add(["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"], "Q");
@@ -21293,7 +21293,7 @@ function token(i, mode = "shape", callName = (n) => n) {
   return s.replace(/\b[a-z][a-z0-9]*\b/g, (w, o) => o === 0 ? w : REG.get(w) || w);
 }
 
-// engine/src/diagnose.js
+// ../engine/src/diagnose.js
 var count = (xs) => {
   const m = /* @__PURE__ */ new Map();
   for (const x of xs) m.set(x, (m.get(x) || 0) + 1);
@@ -21363,6 +21363,8 @@ function diagnose(target, mine, fullName = (n) => n) {
   if (gainTail.length) out.push({ kind: "tailcall", say: `The target tail-calls ${gainTail.map(name).join(", ")}; yours calls it and continues. Return the call's result directly, with nothing alive afterwards.` });
   const ta = count(tc.map((c) => c.replace(/^\w+ /, ""))), ma = count(mc.map((c) => c.replace(/^\w+ /, "")));
   const missing = [...ta].filter(([c, n]) => (ma.get(c) || 0) < n).map(([c]) => name(c)), extra = [...ma].filter(([c, n]) => (ta.get(c) || 0) < n).map(([c]) => name(c));
+  const inlinedLib = [...ta].filter(([c, n]) => (ma.get(c) || 0) < n && (/^__ZNK?St3__1/.test(c) || /^std::|</.test(fullName(c) || ""))).map(([c]) => c);
+  if (inlinedLib.length) out.push({ kind: "unity", say: `The original calls ${[...new Set(inlinedLib.map(name))].slice(0, 3).join(", ")} out of line; yours inlined it. A template or inline function with one or two callers in a file gets inlined as its last use, but in a unity build (engine_unity.cpp, the core/ unity) the other files call it too. Add two stand-in functions at the end of your source that each call it (different arguments), as the rest of the unity would; don't change the function you are matching.` });
   if (missing.length || extra.length) out.push({ kind: "calls", say: `Different calls: ${missing.length ? "missing " + missing.slice(0, 4).join(", ") : ""}${missing.length && extra.length ? "; " : ""}${extra.length ? "extra " + extra.slice(0, 4).join(", ") : ""}. This is a difference in logic or in what was inlined, not in style.` });
   const td2 = count(disps(target)), md = count(disps(mine));
   const onlyT = [...td2.keys()].filter((d) => !md.has(d)), onlyM = [...md.keys()].filter((d) => !td2.has(d));
@@ -21375,7 +21377,7 @@ function diagnose(target, mine, fullName = (n) => n) {
   return out;
 }
 
-// engine/src/lab.js
+// ../engine/src/lab.js
 var REG2 = /\b(r(?:[abcd]x|[sd]i|[sb]p|[89]|1[0-5])[dwb]?|e(?:[abcd]x|[sd]i|[sb]p)|[abcd][lh]|[abcd]x|[sd]il?|[sb]pl?|xmm\d+)\b/g;
 function shapeOf(i) {
   return String(i.text || i.norm || "").replace(/\[rbp-0x[0-9a-f]+/g, "[S").replace(/\[rsp\+0x[0-9a-f]+/g, "[S").replace(REG2, "R").replace(/L\+0x[0-9a-f]+/g, "L").replace(/\bshort /, "").replace(/ *;.*$/, "");
@@ -21626,7 +21628,7 @@ async function climb(axes, build, scoreFn, { budget = 60, onStep, shouldStop, se
   return { best, score: bs, tried, log, source: build(best) };
 }
 
-// engine/src/engine.js
+// ../engine/src/engine.js
 var C_DROP = /* @__PURE__ */ new Set([
   "-stdlib=libc++",
   "-std=c++14",
@@ -22140,7 +22142,7 @@ var Engine = class {
   }
 };
 
-// engine/src/slice.js
+// ../engine/src/slice.js
 var SliceTarget = class {
   constructor(kit) {
     if (kit?.kit !== "mac-decomp") throw new Error("Not a mac-decomp kit.");
@@ -22185,7 +22187,7 @@ var SliceTarget = class {
   }
 };
 
-// engine/src/tar.js
+// ../engine/src/tar.js
 function untar(u8, prefix = "") {
   const files = {};
   const dec = new TextDecoder();
@@ -22220,7 +22222,7 @@ function untar(u8, prefix = "") {
   return files;
 }
 
-// userscript/src/wb/sweep.js
+// src/wb/sweep.js
 var permutations = (xs) => xs.length <= 1 ? [xs] : xs.flatMap((x, i) => permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p]));
 function braceRun(s, j, open) {
   let n = 0;
@@ -22371,7 +22373,7 @@ function sweepEffects(axes, runs) {
   });
 }
 
-// cli/mdt.src.mjs
+// ../cli/mdt.src.mjs
 var HOME = process.env.MDT_HOME || path.join(os.homedir(), ".mdt");
 var ENGINE = path.join(HOME, "engine");
 var BASE = process.env.MDT_ENGINE_URL || "https://github.com/willcrutchley/mac-decomp-tools/releases/download/engine/";

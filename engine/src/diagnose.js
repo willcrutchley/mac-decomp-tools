@@ -40,6 +40,10 @@ export function diagnose(target, mine, fullName = (n) => n) {
   if (gainTail.length) out.push({ kind: 'tailcall', say: `The target tail-calls ${gainTail.map(name).join(', ')}; yours calls it and continues. Return the call's result directly, with nothing alive afterwards.` });
   const ta = count(tc.map((c) => c.replace(/^\w+ /, ''))), ma = count(mc.map((c) => c.replace(/^\w+ /, '')));
   const missing = [...ta].filter(([c, n]) => (ma.get(c) || 0) < n).map(([c]) => name(c)), extra = [...ma].filter(([c, n]) => (ta.get(c) || 0) < n).map(([c]) => name(c));
+  // a library template or inline function the original calls but yours inlined: in a unity build it has callers
+  // in the other files, so clang never sees this call as its last use (which it inlines regardless of size)
+  const inlinedLib = [...ta].filter(([c, n]) => (ma.get(c) || 0) < n && (/^__ZNK?St3__1/.test(c) || /^std::|</.test(fullName(c) || ''))).map(([c]) => c);
+  if (inlinedLib.length) out.push({ kind: 'unity', say: `The original calls ${[...new Set(inlinedLib.map(name))].slice(0, 3).join(', ')} out of line; yours inlined it. A template or inline function with one or two callers in a file gets inlined as its last use, but in a unity build (engine_unity.cpp, the core/ unity) the other files call it too. Add two stand-in functions at the end of your source that each call it (different arguments), as the rest of the unity would; don't change the function you are matching.` });
   if (missing.length || extra.length) out.push({ kind: 'calls', say: `Different calls: ${missing.length ? 'missing ' + missing.slice(0, 4).join(', ') : ''}${missing.length && extra.length ? '; ' : ''}${extra.length ? 'extra ' + extra.slice(0, 4).join(', ') : ''}. This is a difference in logic or in what was inlined, not in style.` });
   const td = count(disps(target)), md = count(disps(mine));
   const onlyT = [...td.keys()].filter((d) => !md.has(d)), onlyM = [...md.keys()].filter((d) => !td.has(d));
