@@ -48,7 +48,8 @@ export function makeVerbs(ctx) {
   const I = ctx.internal; const X = I._x; const { claims } = ctx;
   const T = () => X.T();
   const callName = (n) => T().pretty(n) || n;
-  const isMatched = (f) => ctx.project.fns[f.name]?.status === 'matched';
+  // matched: the project record, or the shared record (exact scores and matched sources from anyone): one notion, so a ✓ never ranks as open work
+  const isMatched = (f) => ctx.project.fns[f.name]?.status === 'matched' || !!claims?.matched?.(f.name, fnRefOf(f));
   const scoreOf = (f) => ctx.project.fns[f.name]?.best || 0;
   const sourceOf = (f) => claims.value(fnRefOf(f), 'source', 'source')?.value || ctx.project.fns[f.name]?.source || '';
   const actor = () => ctx.actor?.() || 'lead';
@@ -696,7 +697,12 @@ export function makeVerbs(ctx) {
     rows.slice(0, 12).forEach((r, i) => L.push(`${String(i + 1).padStart(2)}. ${fnRefOf(r.f)}  ${r.f.size} B  ${[r.callers ? `${r.callers} callers` : null, r.siblings ? `${r.siblings} sibling overrides` : null, r.src ? `${Math.round(r.lookalike * 100)}% like ${fnRefOf(r.src)} ✓` : null, r.cov ? `${Math.round(r.cov * 100)}% remembered` : null, scoreOf(r.f) ? `best ${pct(scoreOf(r.f))}` : null].filter(Boolean).join(', ')}`));
     const qs = claims.open().slice(0, 5); if (qs.length) L.push('open questions:', ...qs.map((q) => `  q:${q.q} ${q.subj} ${short(q.text, 70)}`));
     const cf = claims.conflicts().slice(0, 3); if (cf.length) L.push('conflicts to settle:', ...cf.map((cs) => `  ${cs[0].subj} ${cs[0].pred}: ${cs.map((c) => `${short(c.value, 30)} (${c.by})`).join(' vs ')}`));
-    try { const tk = await ctx.agentTools.task({ args: 'list', sections: {} }); if (tk?.output && !/no (open )?tasks/i.test(tk.output)) L.push('tasks:', ...tk.output.split('\n').slice(0, 6).map((l) => '  ' + l)); } catch {}
+    try {
+      const tk = await ctx.agentTools.task({ args: 'list', sections: {} });
+      // a task about a function that is matched by now is finished work, whatever its state says: leave it out
+      const live = (tk?.output || '').split('\n').filter((l) => { const m = / → (fn:\S+)/.exec(l); if (!m) return true; const r = resolve(m[1]); return !(r?.obj && isMatched(r.obj)); });
+      if (live.length && !/no (open )?tasks/i.test(live.join('\n'))) L.push('tasks:', ...live.slice(0, 6).map((l) => '  ' + l));
+    } catch {}
     return out(L.join('\n'), `${rows.length} ranked`, rows.slice(0, 3).map((r) => ({ kind: 'fn', ref: fnRefOf(r.f), obj: r.f })));
   }
 

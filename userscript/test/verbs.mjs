@@ -109,6 +109,10 @@ class InteractionScreen : public Screen { public: virtual bool ValidateInteracti
 class BuyingPlinthScreen : public InteractionScreen { public: GameWorld* m_world; GameWorld* m_world2; Entity* m_player; int m_1c8; Entity* m_plinth; };` } });
 ok(/sizeof 0x1d8/.test(r.output) && /inside padding m_pad8/.test(r.output) && /lie past sizeof = 0x1d8/.test(r.output) && /typed by calls have no field: 0x18 Globals\*/.test(r.output) && /^ok type:BuyingPlinthScreen write struct/m.test(r.output), 'write struct: clang layout checked against field uses and reach');
 [r] = await run('todo unit:buyingplinthscreen.cpp'); ok(/^ 1\. fn:/m.test(r.output) && /q:1/.test(r.output), 'todo: ranked work with open questions');
+{ // a function matched in the shared record only (a teammate's exact score), and one matched in this project: neither may rank
+  const first = /^ 1\. (fn:\S+)/m.exec(r.output)?.[1]; const f1 = first && t.resolveFunction(first.slice(3));
+  if (f1) { await claims.score(f1.name, 1, true, null, 'Network 2'); const [r2] = await run('todo unit:buyingplinthscreen.cpp'); ok(!r2.output.split('\n').some((l) => /^\s*\d+\. /.test(l) && l.includes(first + ' ')), 'todo: a function matched by anyone (shared record) no longer ranks'); }
+  else ok(false, 'todo: no first entry to test with'); }
 [r] = await run('help sql'); ok(/fns\(ref, name/.test(r.output), 'help: the tables');
 const b = brief({ projectId: project.id, info: t.info(), progress: project.progress(12981), headers: [] });
 ok(b.length < 7000 && !/\bdossier\b|\bkb set\b|\bdisasm\b/.test(b), `brief: ${b.length} characters, verbs only`);

@@ -778,11 +778,11 @@ export function makeTools(ctx) {
       // a single function's IR needs the module around it: splice it into our saved source's module
       let mod = ir;
       if (!/^target triple/m.test(ir)) {
-        const L = await labArgs(f.name, {}); const m = await ctx.engine.emitIR(L.source, { ...L.opts, raw: !opt ? false : true, fn: f.name });
+        const L = await labArgs(f.name, { source: sections.source }); const m = await ctx.engine.emitIR(L.source, { ...L.opts, raw: !opt ? false : true, fn: f.name });
         if (!m.ok) throw new Error('could not build the module around the IR: ' + String(m.errors).slice(0, 400));
         mod = m.module.replace(m.text, ir.trim() + '\n');
       }
-      const L = await labArgs(f.name, {}); ctx.onProgress?.('Compiling IR…', 0.3);
+      const L = await labArgs(f.name, { source: sections.source }); ctx.onProgress?.('Compiling IR…', 0.3);
       const r = await ctx.engine.checkIR(mod, [f.name], { ...L.opts, opt, report: { context: 3, maxLines: 80, hunks: 2 } }); ctx.onProgress?.('', 1);
       if (!r.ok) return { output: `IR compile failed:\n${String(r.errors).slice(0, 3000)}`, summary: 'error', data: { ok: false } };
       const x = r.results[0]; if (!x || x.missing) return { output: `${f.name} is not defined by that IR.`, summary: 'missing' };

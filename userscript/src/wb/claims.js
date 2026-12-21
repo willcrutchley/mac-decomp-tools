@@ -117,6 +117,15 @@ export class ClaimLog {
     return null;
   }
   conflicts() { const seen = new Set(), out = []; for (const c of this.claims) { const k = c.subj + '|' + c.pred; if (seen.has(k)) continue; const s = this.stateOf(c); if (s === 'conflict') { seen.add(k); out.push(this.current(c.subj, { pred: c.pred, form: null })); } } return out; }
+  /** Whether a function is matched by the record: an exact score (any actor: agent, harness, teammate) or a matched source claim. */
+  matched(fnName, ref = null) {
+    if (!this._mx || this._mxN !== this.scores.length + this.claims.length) {
+      this._mx = new Set(); this._mxN = this.scores.length + this.claims.length;
+      for (const x of this.scores) if (x.exact) this._mx.add(x.fn);
+      for (const c of this.claims) if (c.pred === 'source' && c.conf === 'matched' && this.stateOf(c) !== 'rejected') this._mx.add(c.subj);
+    }
+    return this._mx.has(fnName) || (ref != null && this._mx.has(ref));
+  }
   stale() { return this.claims.filter((c) => this.stateOf(c) === 'stale'); }
   /** Open questions, including guesses that expired into questions. */
   open(subj = null) {

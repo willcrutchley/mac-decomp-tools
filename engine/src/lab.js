@@ -116,9 +116,22 @@ export const irDefined = (ll) => [...ll.matchAll(/\ndefine [^\n]*@"?([^"(\s]+)"?
 
 /** Give every numbered value and block a name (%5 → %v5) so blocks can be moved by hand without renumbering. */
 export function irNameAll(f) {
-  let s = f.replace(/%(\d+)\b/g, '%v$1').replace(/\n; <label>:(\d+):/g, '\nv$1:').replace(/\n(\d+):/g, '\nv$1:');
-  // an entry block with no label: name it, so branches back to it (rare) and edits have something to point at
-  const open = s.indexOf('{\n'); if (open >= 0 && !/^\s*[\w.\-]+:/.test(s.slice(open + 2).split('\n')[0])) s = s.slice(0, open + 2) + 'entry:\n' + s.slice(open + 2);
+  // unnamed parameters are numbered first (%0, %1 …): give them their names in the signature
+  const open = f.indexOf('{\n'); let head = f.slice(0, open), body = f.slice(open);
+  const lp = head.indexOf('('); let depth = 0, rp = -1;
+  for (let i = lp; i < head.length; i++) { if (head[i] === '(') depth++; else if (head[i] === ')' && --depth === 0) { rp = i; break; } }
+  let unnamed = 0;
+  if (lp >= 0 && rp > lp + 1) {
+    const ps = []; let d = 0, cur = '';
+    for (const c of head.slice(lp + 1, rp)) { if ('([{<'.includes(c)) d++; if (')]}>'.includes(c)) d--; if (c === ',' && !d) { ps.push(cur); cur = ''; } else cur += c; }
+    ps.push(cur);
+    const named = ps.map((p) => (p.trim() === '...' || /%[\w.$"-]/.test(p) ? p : `${p} %${unnamed++}`));
+    head = head.slice(0, lp + 1) + named.join(',') + head.slice(rp);
+  }
+  let s = (head + body).replace(/%(\d+)\b/g, '%v$1').replace(/\n; <label>:(\d+):/g, '\nv$1:').replace(/\n(\d+):/g, '\nv$1:');
+  // an unlabelled entry block takes the next number after the unnamed parameters
+  const o = s.indexOf('{\n');
+  if (o >= 0 && !/^\s*[\w.\-]+:/.test(s.slice(o + 2).split('\n')[0])) s = s.slice(0, o + 2) + `v${unnamed}:\n` + s.slice(o + 2);
   return s;
 }
 
@@ -149,10 +162,11 @@ export async function climb(axes, build, scoreFn, { budget = 60, onStep, shouldS
       if (o === best[i]) continue; const ch = best.slice(); ch[i] = o; const s = await sc(ch);
       if (s > bs + 1e-9) { bs = s; best = ch; improved = true; log.push({ ch: ch.join(','), s }); }
     }
+    if (cache.size >= axes.reduce((n, a) => n * a.length, 1)) break; // every combination tried
     if (!improved) {
       if (++stale > 6) break;
       const ch = best.slice(); for (let k = 0; k < 2; k++) { const i = Math.floor(rnd() * axes.length); ch[i] = Math.floor(rnd() * axes[i].length); }
-      const s = await sc(ch); if (s >= bs) { if (s > bs) stale = 0; bs = s; best = ch; log.push({ ch: ch.join(','), s, kick: true }); }
+      const s = await sc(ch); if (s >= bs && ch.join(',') !== best.join(',')) { if (s > bs) stale = 0; bs = s; best = ch; log.push({ ch: ch.join(','), s, kick: true }); }
     } else stale = 0;
   }
   return { best, score: bs, tried, log, source: build(best) };

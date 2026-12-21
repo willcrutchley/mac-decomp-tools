@@ -19,6 +19,7 @@ for s in agents apiagents agentmode profiler workspace kbreset assetstab lzma st
   case $s in helper-stream) t $s node test/helper-stream.mjs tools/mac-decomp-page.user.js ;; *) t $s node test/$s.mjs ;; esac
 done
 [ -n "$KSC" ] && t kbtab env KSC="$KSC" node test/kbtab.mjs
+t lab node test/lab.mjs
 t zip node test/zip.mjs
 t gamedata node test/gamedata.mjs
 t lean node test/lean.mjs
@@ -27,6 +28,7 @@ t lean node test/lean.mjs
 if [ -n "$BIN" ] && [ -n "$CLANG" ] && [ -n "$CXXFILT" ] && [ -n "$SYSROOT" ]; then
   t kb node test/kb.mjs "$BIN" "$LAUNCHER" "$CLANG" "$CXXFILT" "$SYSROOT"
   [ -n "$LAUNCHER" ] && [ -n "$STEAMLIB" ] && t objc node test/objc.mjs "$BIN" "$LAUNCHER" "$STEAMLIB" "$CLANG" "$CXXFILT" "$SYSROOT"
+  t lab-engine node test/lab.mjs "$BIN" "$CLANG" "$CXXFILT" "$SYSROOT"
   t block-profile node test/block-profile.mjs "$BIN" "$CLANG" "$CXXFILT" "$SYSROOT"
   t classes node test/classes.mjs "$BIN" "$CLANG" "$CXXFILT" "$SYSROOT"
   t tools node test/tools.mjs "$BIN" "$CLANG" "$CXXFILT" "$SYSROOT"
