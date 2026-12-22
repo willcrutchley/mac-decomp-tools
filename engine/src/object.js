@@ -114,7 +114,10 @@ export class ObjectFile {
         // Constant-pool labels (LCPI…) referenced by symbol: compare by value, like the linked image.
         if (kind === 'mem' && sym && (sym.type & N_TYPE) === N_SECT) {
           const ps = this.m.sections[sym.sect - 1];
-          const lit = literalName(ps, this.m.u8, sym.value, memSize);
+          // A table used in pieces is one label plus an offset: read the piece, not the start of the table.
+          const signed = r.type === RELOC.SIGNED || r.type === RELOC.SIGNED_1 || r.type === RELOC.SIGNED_2 || r.type === RELOC.SIGNED_4;
+          const add = signed ? this.m.dv.getInt32(sect.offset + r.address, true) + ((fnOff + off + len) - (r.address + 4)) : 0;
+          const lit = literalName(ps, this.m.u8, sym.value + add, memSize);
           if (lit) return lit;
           if (/^LCPI/.test(name) || /^__literal/.test(ps?.sectname || '')) return { text: name, norm: 'constpool' };
         }
