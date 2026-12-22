@@ -35,6 +35,12 @@ export function disasm(bytes, addr, { resolve = () => null, fnStart = addr, fnEn
     const ins = dec.decode();
     const ip = Number(ins.ip), len = ins.length, off = ip - addr;
     let text = f.format(ins);
+    // The vendored formatter drops the high half of some 64-bit immediates (movabs rax, 0xffffffff00000000
+    // printed as "mov rax, 0"), which made different constants compare as equal. Print the decoded value.
+    if (ins.opCount === 2 && ins.op1Kind === iced.OpKind.Immediate64) {
+      const v = ins.immediate(1);
+      text = text.slice(0, text.lastIndexOf(',') + 2) + (v < 10n ? String(v) : '0x' + v.toString(16));
+    }
     let norm = text;
     let ref = null;
     const fc = ins.flowControl;
