@@ -58,6 +58,12 @@ export function report(target, mine, { context = 2, maxLines = 160, hunks = Infi
     const n = used.get(key) || 0; used.set(key, n + 1);
     if (cands.length) B[k] = cands[Math.min(n, cands.length - 1)];
   }
+  // Our weak D1 destructor where the target names no D1 in this function but does call the D2.
+  for (let k = 0; k < B.length; k++) {
+    if (!mine[k].ref?.weakDtor || A.includes(B[k])) continue;
+    const d2 = B[k].replace(/D1Ev\b/, 'D2Ev');
+    if (A.includes(d2)) B[k] = d2;
+  }
   // Same length and same bytes where neither side has a relocation-dependent operand: data embedded
   // in code (hand-written assembly) or encodings the text form can't tell apart. Treat as equal.
   if (A.length === B.length) {

@@ -144,8 +144,11 @@ export class ObjectFile {
           const add = this.m.dv.getInt32(sect.offset + r.address, true) + (r.type === RELOC.SIGNED_1 ? 1 : r.type === RELOC.SIGNED_2 ? 2 : r.type === RELOC.SIGNED_4 ? 4 : (fnOff + off + len) - (r.address + 4));
           if (add > 0) { const v = viaTarget(name, add, memSize); if (v) return v; const n = `${name}+0x${add.toString(16)}`; return { text: n, norm: n }; }
         }
-        { const v = viaTarget(name, 0, kind === 'mem' ? memSize : 0); if (v) return v; }
-        return { text: name, norm: name };
+        // A call to a weak (inline or implicit) complete-object destructor: the image may call the
+        // identical base-object one instead, and report() then accepts that name.
+        const weakDtor = kind === 'branch' && /D1Ev$/.test(name) && sym && (sym.type & N_TYPE) === N_SECT && (sym.desc & 0x80) !== 0;
+        { const v = viaTarget(name, 0, kind === 'mem' ? memSize : 0); if (v) return weakDtor ? { ...v, weakDtor } : v; }
+        return { text: name, norm: name, ...(weakDtor ? { weakDtor } : {}) };
       }
       // Non-extern: the operand already points at a section address inside this object.
       const s = this.stringAt(t);
